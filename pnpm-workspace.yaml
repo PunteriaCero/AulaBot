@@ -1,0 +1,8 @@
+packages:
+  - apps/*
+  - packages/*
+  - scripts
+
+allowBuilds:
+  "@serialport/bindings-cpp": true
+  esbuild: true

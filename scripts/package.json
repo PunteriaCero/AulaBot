@@ -1,0 +1,15 @@
+{
+  "name": "@aulabot/scripts",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "hw:ports": "node hw-serial-test.mjs --list",
+    "hw:test": "node hw-serial-test.mjs",
+    "hw:test:mock": "node hw-serial-test.mjs --mock"
+  },
+  "dependencies": {
+    "@serialport/parser-readline": "^13.0.0",
+    "serialport": "^13.0.0"
+  }
+}

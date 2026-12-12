@@ -1,0 +1,20 @@
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="icon" href="/icon.svg" />
+    <title>AulaBot</title>
+  </head>
+  <body>
+    <main id="app">
+      <h1>AulaBot</h1>
+      <p id="status" data-testid="status">Desconectado</p>
+      <button id="connect-usb" data-testid="connect-usb">Conectar por USB</button>
+      <button id="connect-virtual" data-testid="connect-virtual">Conectar placa simulada</button>
+      <button id="ping" data-testid="ping" disabled>Probar conexión</button>
+      <pre id="log" data-testid="log"></pre>
+    </main>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

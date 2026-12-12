@@ -1,0 +1,121 @@
+import { z } from 'zod';
+
+export const SCHEMA_VERSION = '1.0';
+export const MAX_PERIPHERALS = 20;
+export const MAX_AUTOMATIONS = 30;
+
+// Reglas de pines del ESP32 clásico (ver docs/protocol-and-schema.md)
+export const FORBIDDEN_PINS = [6, 7, 8, 9, 10, 11] as const;
+export const STRAPPING_PINS = [0, 2, 5, 12, 15] as const;
+export const INPUT_ONLY_PINS = [34, 35, 36, 39] as const;
+const MAX_GPIO = 39;
+
+export type PinIssue = 'out_of_range' | 'forbidden' | 'input_only' | 'strapping';
+
+export function checkPin(pin: number, direction: 'input' | 'output'): PinIssue | null {
+  if (!Number.isInteger(pin) || pin < 0 || pin > MAX_GPIO) return 'out_of_range';
+  if ((FORBIDDEN_PINS as readonly number[]).includes(pin)) return 'forbidden';
+  if (direction === 'output' && (INPUT_ONLY_PINS as readonly number[]).includes(pin)) return 'input_only';
+  if ((STRAPPING_PINS as readonly number[]).includes(pin)) return 'strapping';
+  return null;
+}
+
+const id = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, 'id inválido');
+const pin = z.number().int().min(0).max(MAX_GPIO);
+
+export const peripheralSchema = z.object({
+  id,
+  name: z.string().min(1).max(40),
+  type: z.enum(['led', 'button', 'servo', 'ultrasonic', 'dht', 'buzzer', 'i2c_display']),
+  role: z.enum(['sensor', 'actuator']),
+  pins: z.record(z.string(), pin),
+  config: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).default({}),
+});
+
+const op = z.enum(['lt', 'lte', 'gt', 'gte', 'eq', 'neq']);
+
+export const automationSchema = z.object({
+  id,
+  name: z.string().min(1).max(60),
+  enabled: z.boolean(),
+  authoringMode: z.enum(['form', 'blocks', 'code']),
+  trigger: z.discriminatedUnion('kind', [
+    z.object({ kind: z.literal('reading_changed'), sourceId: id, op, value: z.number() }),
+    z.object({ kind: z.literal('every_ms'), periodMs: z.number().int().min(50) }),
+  ]),
+  conditions: z
+    .array(z.object({ kind: z.literal('state_eq'), sourceId: id, value: z.union([z.boolean(), z.number()]) }))
+    .default([]),
+  actions: z
+    .array(
+      z.discriminatedUnion('type', [
+        z.object({ type: z.literal('set_led'), targetId: id, state: z.boolean() }),
+        z.object({ type: z.literal('set_servo'), targetId: id, angle: z.number().min(0).max(180) }),
+        z.object({ type: z.literal('set_buzzer'), targetId: id, state: z.boolean() }),
+        z.object({ type: z.literal('delay'), durationMs: z.number().int().min(0).max(60000) }),
+      ]),
+    )
+    .min(1),
+  cooldownMs: z.number().int().min(0).default(0),
+});
+
+export const configSchema = z.object({
+  schemaVersion: z.literal(SCHEMA_VERSION),
+  device: z.object({
+    name: z.string().min(1).max(32),
+    wifi: z.object({ enabled: z.boolean(), ssid: z.string(), password: z.string() }),
+  }),
+  peripherals: z.array(peripheralSchema).max(MAX_PERIPHERALS),
+  automations: z.array(automationSchema).max(MAX_AUTOMATIONS),
+});
+
+export type Config = z.infer<typeof configSchema>;
+export type Peripheral = z.infer<typeof peripheralSchema>;
+export type Automation = z.infer<typeof automationSchema>;
+
+export interface ValidationIssue {
+  path: string;
+  message: string;
+}
+
+/** Valida estructura, ids únicos, referencias cruzadas y pines seguros. */
+export function validateConfig(input: unknown): { ok: true; config: Config } | { ok: false; issues: ValidationIssue[] } {
+  const parsed = configSchema.safeParse(input);
+  if (!parsed.success) {
+    return {
+      ok: false,
+      issues: parsed.error.issues.map((i) => ({ path: i.path.join('.'), message: i.message })),
+    };
+  }
+  const config = parsed.data;
+  const issues: ValidationIssue[] = [];
+  const ids = new Set<string>();
+  const usedPins = new Map<number, string>();
+
+  config.peripherals.forEach((p, i) => {
+    if (ids.has(p.id)) issues.push({ path: `peripherals.${i}.id`, message: `id duplicado: ${p.id}` });
+    ids.add(p.id);
+    for (const [name, value] of Object.entries(p.pins)) {
+      const direction = p.role === 'actuator' || name === 'trig' ? 'output' : 'input';
+      const issue = checkPin(value, direction);
+      if (issue && issue !== 'strapping') {
+        issues.push({ path: `peripherals.${i}.pins.${name}`, message: `pin ${value} no permitido (${issue})` });
+      }
+      const owner = usedPins.get(value);
+      if (owner) issues.push({ path: `peripherals.${i}.pins.${name}`, message: `pin ${value} ya usado por ${owner}` });
+      usedPins.set(value, p.id);
+    }
+  });
+
+  config.automations.forEach((a, i) => {
+    const refs: string[] = [];
+    if (a.trigger.kind === 'reading_changed') refs.push(a.trigger.sourceId);
+    a.conditions.forEach((c) => refs.push(c.sourceId));
+    a.actions.forEach((act) => 'targetId' in act && refs.push(act.targetId));
+    for (const ref of refs) {
+      if (!ids.has(ref)) issues.push({ path: `automations.${i}`, message: `referencia a periférico inexistente: ${ref}` });
+    }
+  });
+
+  return issues.length ? { ok: false, issues } : { ok: true, config };
+}

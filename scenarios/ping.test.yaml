@@ -1,0 +1,8 @@
+name: ping y status por serie
+version: 1
+steps:
+  - wait-serial: '{"event":"boot"}'
+  - write-serial: '{"cmd":"ping"}\n'
+  - wait-serial: '"pong":true'
+  - write-serial: '{"cmd":"get_status"}\n'
+  - wait-serial: '"schemaVersion":"1.0"'

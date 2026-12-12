@@ -1,0 +1,25 @@
+{
+  "name": "aulabot",
+  "version": "0.0.1",
+  "private": true,
+  "description": "Plataforma educativa de robótica con ESP32: PWA guiada + firmware único con motor de reglas",
+  "packageManager": "pnpm@12.29.0",
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "pnpm --filter @aulabot/pwa dev",
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm test:unit && pnpm test:fw:native",
+    "test:unit": "pnpm -r --if-present test:unit",
+    "test:e2e": "pnpm --filter @aulabot/pwa test:e2e",
+    "test:fw:native": "pio test -d firmware/esp32-base -e native",
+    "fw:build": "pio run -d firmware/esp32-base -e esp32dev",
+    "fw:upload": "pio run -d firmware/esp32-base -e esp32dev -t upload",
+    "hw:ports": "pnpm --filter @aulabot/scripts hw:ports",
+    "hw:test": "pnpm --filter @aulabot/scripts hw:test",
+    "hw:test:mock": "pnpm --filter @aulabot/scripts hw:test:mock",
+    "sim:test": "wokwi-cli firmware/esp32-base --scenario scenarios/ping.test.yaml"
+  }
+}
