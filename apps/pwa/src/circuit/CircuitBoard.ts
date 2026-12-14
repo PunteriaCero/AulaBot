@@ -42,6 +42,10 @@ export interface ExternalLoadEstimate {
   totalBudgetMa: number;
 }
 
+export function isExternalLoadAtOrAboveLimit(totalBudgetMa: number): boolean {
+  return totalBudgetMa >= EXTERNAL_SUPPLY_LIMIT_MA;
+}
+
 export function estimateExternalLoad(peripherals: readonly Peripheral[]): ExternalLoadEstimate {
   const servoCount = peripherals.filter((item) => item.type === 'servo').length;
   const ultrasonicCount = peripherals.filter((item) => item.type === 'ultrasonic').length;
@@ -395,9 +399,9 @@ export function renderCircuitEditor(
   const externalLoad = estimateExternalLoad(peripherals);
   const hasExternalLoad = externalLoad.servoCount > 0 || externalLoad.ultrasonicCount > 0;
   const externalPowerWarning = hasExternalLoad
-    ? `Presupuesto de diseño para la fuente 5 V/2 A: ${externalLoad.servoCount} SG90 × ${SG90_SOURCE_BUDGET_MA} mA + ${externalLoad.ultrasonicCount} HC-SR04 × ${HC_SR04_SOURCE_BUDGET_MA} mA = ${externalLoad.totalBudgetMa} mA de ${EXTERNAL_SUPPLY_LIMIT_MA} mA. ${
-        externalLoad.totalBudgetMa >= EXTERNAL_SUPPLY_LIMIT_MA
-          ? 'ADVERTENCIA: la carga estimada alcanza o supera el límite de la fuente; esta combinación no pasa la validación.'
+    ? `Presupuesto de diseño para la fuente representada de 5 V/2 A: ${externalLoad.servoCount} SG90 × ${SG90_SOURCE_BUDGET_MA} mA + ${externalLoad.ultrasonicCount} HC-SR04 × ${HC_SR04_SOURCE_BUDGET_MA} mA = ${externalLoad.totalBudgetMa} mA de ${EXTERNAL_SUPPLY_LIMIT_MA} mA. ${
+        isExternalLoadAtOrAboveLimit(externalLoad.totalBudgetMa)
+          ? 'ADVERTENCIA: el presupuesto alcanza o supera la capacidad nominal; no conectes esta combinación a una sola fuente de 5 V/2 A sin redimensionarla.'
           : 'La estimación queda bajo el límite, pero no certifica el consumo real.'
       }`
     : 'Usá la fuente externa de 5 V/2 A para cargas de 5 V y uní su GND con GND de la ESP32.';
@@ -439,7 +443,7 @@ export function renderCircuitEditor(
         </svg>
       </div>
       <div class="circuit-component-list">${componentControls || '<p class="muted">Todavía no agregaste componentes.</p>'}</div>
-      <p class="hint circuit-safety">Cada componente muestra sus terminales SIG/TRIG/ECHO, VCC y GND. Los accesorios pasivos se agregan automáticamente dentro del grupo visual del componente; al moverlo o quitarlo, se mueven o quitan con él. ${escapeMarkup(externalPowerWarning)} Reserva presupuestaria: ${SG90_SOURCE_BUDGET_MA} mA por servo a la entrada de 5 V (margen de diseño, no máximo publicado) y ${HC_SR04_SOURCE_BUDGET_MA} mA por HC-SR04 (15 mA de corriente de trabajo en la hoja citada más margen). DHT11, potenciómetro y fotoresistencia se alimentan desde 3,3 V y no se suman a esta fuente. TowerPro no publica la corriente de bloqueo del SG90: un valor bajo ${EXTERNAL_SUPPLY_LIMIT_MA} mA no garantiza que la fuente/regulador real alcance. Las conexiones y componentes se guardan en el mismo config.json.</p>
+      <p class="hint circuit-safety">Cada componente muestra sus terminales SIG/TRIG/ECHO, VCC y GND. Los accesorios pasivos se agregan automáticamente dentro del grupo visual del componente; al moverlo o quitarlo, se mueven o quitan con él. ${escapeMarkup(externalPowerWarning)} La fuente es una representación del diagrama, no se detecta ni se valida el equipo físico. Reserva presupuestaria: ${SG90_SOURCE_BUDGET_MA} mA por servo a la entrada de 5 V (margen de diseño, no máximo publicado) y ${HC_SR04_SOURCE_BUDGET_MA} mA por HC-SR04 (15 mA de corriente de trabajo en la hoja citada más margen). DHT11, potenciómetro y fotoresistencia se alimentan desde 3,3 V y no se suman a esta fuente. TowerPro no publica la corriente de bloqueo del SG90: un valor bajo ${EXTERNAL_SUPPLY_LIMIT_MA} mA no garantiza que la fuente/regulador real alcance. Las conexiones y componentes se guardan en el mismo config.json.</p>
     </div>`;
 }
 

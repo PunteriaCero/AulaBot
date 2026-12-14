@@ -4,6 +4,7 @@ import type { ProjectRecord } from '../projects/ProjectStore';
 import {
   estimateExternalLoad,
   EXTERNAL_SUPPLY_LIMIT_MA,
+  isExternalLoadAtOrAboveLimit,
   renderCircuitEditor,
 } from './CircuitBoard';
 
@@ -72,7 +73,7 @@ describe('shared external supply budget', () => {
     })),
   ];
 
-  it('sums the per-component source budget and flags totals at or above 2 A', () => {
+  it('sums the per-component source budget below and above 2 A', () => {
     const underBudget = estimateExternalLoad(peripherals(2, 18));
     const overBudget = estimateExternalLoad(peripherals(3, 17));
 
@@ -80,6 +81,12 @@ describe('shared external supply budget', () => {
     expect(underBudget.totalBudgetMa).toBeLessThan(EXTERNAL_SUPPLY_LIMIT_MA);
     expect(overBudget.totalBudgetMa).toBe(2590);
     expect(overBudget.totalBudgetMa).toBeGreaterThan(EXTERNAL_SUPPLY_LIMIT_MA);
+  });
+
+  it('treats a budget equal to the nominal limit as reaching the limit', () => {
+    expect(isExternalLoadAtOrAboveLimit(EXTERNAL_SUPPLY_LIMIT_MA - 1)).toBe(false);
+    expect(isExternalLoadAtOrAboveLimit(EXTERNAL_SUPPLY_LIMIT_MA)).toBe(true);
+    expect(isExternalLoadAtOrAboveLimit(EXTERNAL_SUPPLY_LIMIT_MA + 1)).toBe(true);
   });
 
   it('shows the SG90 4.8 V regulator requirement and the below-budget estimate', () => {
@@ -90,7 +97,8 @@ describe('shared external supply budget', () => {
     expect(markup).toContain('Regulador externo 5 V → 4,8 V');
     expect(markup).toContain('VCC · 4,8V REG.');
     expect(markup).toContain('1 SG90 × 750 mA + 0 HC-SR04 × 20 mA = 750 mA de 2000 mA');
-    expect(markup).not.toContain('ADVERTENCIA: la carga estimada alcanza o supera el límite de la fuente');
+    expect(markup).toContain('La estimación queda bajo el límite, pero no certifica el consumo real.');
+    expect(markup).not.toContain('ADVERTENCIA: el presupuesto alcanza o supera la capacidad nominal');
   });
 
   it('renders the aggregate and an explicit warning when the source budget is exceeded', () => {
@@ -99,7 +107,9 @@ describe('shared external supply budget', () => {
     const markup = renderCircuitEditor(record, state, undefined);
 
     expect(markup).toContain('3 SG90 × 750 mA + 17 HC-SR04 × 20 mA = 2590 mA de 2000 mA');
-    expect(markup).toContain('ADVERTENCIA: la carga estimada alcanza o supera el límite de la fuente');
+    expect(markup).toContain('ADVERTENCIA: el presupuesto alcanza o supera la capacidad nominal');
+    expect(markup).toContain('no conectes esta combinación a una sola fuente de 5 V/2 A sin redimensionarla.');
+    expect(markup).toContain('no se detecta ni se valida el equipo físico');
     expect(markup).toContain('no máximo publicado');
   });
 });
