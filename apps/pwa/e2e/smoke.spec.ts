@@ -386,6 +386,8 @@ test('marca como incompatible el firmware que no coincide con la PWA', async ({ 
 
 test('guía docente permite armar, guardar y preparar para imprimir un plan anual', async ({ page }) => {
   await page.goto('/');
+  await expect(page.getByTestId('teacher-open')).toBeVisible();
+  await expect(page.locator('.connection [data-testid="teacher-open"]')).toHaveCount(0);
   await page.getByTestId('teacher-open').click();
 
   await expect(page.getByTestId('teacher-screen')).toBeVisible();

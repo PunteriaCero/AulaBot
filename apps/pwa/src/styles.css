@@ -58,6 +58,8 @@ p { line-height: 1.55; }
 .brand-mark { display: grid; width: 45px; height: 45px; place-items: center; border-radius: 14px; background: var(--sun); font-size: 25px; }
 .brand-name { font-family: 'Space Grotesk', sans-serif; font-size: 1.25rem; font-weight: 700; }
 .brand-tag { color: var(--muted); font-size: .78rem; }
+.topbar-controls { display: flex; align-items: center; justify-content: flex-end; gap: 20px; }
+.topbar-navigation { display: flex; align-items: center; }
 .connection { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
 .connection .icon-button { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
 .connection .icon-button.with-label { display: inline-flex; width: auto; gap: 8px; padding: 0 12px; }
@@ -281,6 +283,7 @@ p { line-height: 1.55; }
 
 @media (max-width: 720px) {
   .topbar, .workspace-head { align-items: stretch; flex-direction: column; }
+  .topbar-controls { justify-content: space-between; gap: 12px; }
   .workspace-title { align-items: flex-start; flex-direction: column; }
   .project-statusbar { align-items: stretch; flex-direction: column; }
   .connection { justify-content: start; }

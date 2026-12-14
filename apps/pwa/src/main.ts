@@ -1095,17 +1095,25 @@ function render(): void {
   const connectLabel = connected ? 'Desconectar' : 'Conectar';
   const firmwareActionLabel = connectionStatus === 'outdated' ? 'Actualizar firmware' : 'Firmware y almacenamiento';
   const screenActionMarkup = activeScreen === 'project'
-    ? `<button class="secondary" data-action="show-teacher" data-testid="teacher-open">Para docentes</button>
-      <button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
+    ? `<nav class="topbar-navigation" aria-label="Navegación principal">
+        <button class="secondary" data-action="show-teacher" data-testid="teacher-open">Para docentes</button>
+      </nav>`
+    : `<nav class="topbar-navigation" aria-label="Navegación principal">
+        <button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
+        </button>
+      </nav>`;
+  const firmwareActionMarkup = activeScreen === 'project'
+    ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
       </button>`
-    : `<button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
-      </button>`;
+    : '';
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></div>
+        <div class="topbar-controls">
+          ${screenActionMarkup}
         <div class="connection">
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
           <button class="secondary icon-button ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
@@ -1118,7 +1126,8 @@ function render(): void {
           <button class="ghost icon-button" data-action="show-history" data-testid="communication-history" aria-label="Historial de comunicación" title="Historial de comunicación">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>
           </button>
-          ${screenActionMarkup}
+          ${firmwareActionMarkup}
+        </div>
         </div>
       </header>
       ${activeScreen === 'firmware'
