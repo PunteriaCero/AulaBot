@@ -17,6 +17,7 @@ import './styles.css';
 import { ProjectStore, type CircuitEditorLayout, type ProjectRecord } from './projects/ProjectStore';
 import {
   clampCircuitPosition,
+  componentTitle,
   pointInCircuitSvg,
   renderBoardPreview,
   renderCircuitEditor,
@@ -48,7 +49,7 @@ import {
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
-const CURRENT_FIRMWARE_VERSION = '0.0.3';
+const CURRENT_FIRMWARE_VERSION = '0.0.4';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
 const store = new ProjectStore();
 const teacherPlanStore = new TeacherPlanStore();
@@ -86,6 +87,7 @@ let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
 let boardButtonPressed = false;
 let boardLedOn = false;
 let sensorValues: Record<string, unknown> = {};
+let componentValues: Record<string, unknown> = {};
 let runtimeStateAvailable = false;
 let flashInProgress = false;
 let flashProgress = 0;
@@ -153,6 +155,7 @@ function recordCommunication(direction: SerialTrafficDirection | 'firmware' | 's
 function handleDeviceEvent(event: Record<string, unknown>): void {
   if (event.event !== 'sensors' || !isRecord(event.values)) return;
   sensorValues = { ...sensorValues, ...event.values };
+  componentValues = { ...componentValues, ...event.values };
   if (connected && compatible && storageReady && syncText === 'Sincronizada') {
     runtimeStateAvailable = true;
   }
@@ -161,7 +164,12 @@ function handleDeviceEvent(event: Record<string, unknown>): void {
   if (firstButton && typeof event.values[firstButton.id] === 'boolean') {
     boardButtonPressed = event.values[firstButton.id] as boolean;
   }
-  if (activeScreen === 'project' && tab === 'circuit' && !draggingComponent) render();
+  if (activeScreen === 'project' && tab === 'circuit' && !draggingComponent && !isServoSliderFocused()) render();
+}
+
+function isServoSliderFocused(): boolean {
+  return document.activeElement instanceof HTMLInputElement &&
+    document.activeElement.matches('[data-servo-angle]');
 }
 
 function communicationHistoryMarkup(): string {
@@ -301,6 +309,7 @@ function updateProject(
   loadedProjectIds.delete(project.projectId);
   runtimeStateAvailable = false;
   sensorValues = {};
+  componentValues = {};
   sensorPollingFailed = false;
   if (connected) syncText = 'Pendiente de envío';
   return saved;
@@ -458,6 +467,8 @@ function connect(t: SerialTransport): Promise<void> {
       await t.connect();
       transport = t;
       runtimeStateAvailable = false;
+      sensorValues = {};
+      componentValues = {};
       connected = true;
       compatible = false;
       connectionText = 'Conectado';
@@ -474,6 +485,8 @@ function connect(t: SerialTransport): Promise<void> {
         loadedProjectIds.clear();
         connectionStatus = 'disconnected';
         runtimeStateAvailable = false;
+        sensorValues = {};
+        componentValues = {};
         if (activeDialog === 'device-info') activeDialog = undefined;
         connectionText = 'Se desconectó el cable, revisá la conexión';
         boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
@@ -730,11 +743,13 @@ async function sendProjectConfig(): Promise<void> {
   if (!window.confirm(`Se reemplazará la configuración de la placa con “${project.projectName}”. La placa quedará pausada. ¿Continuar?`)) return;
   const response = await sendToDevice(transport, { cmd: 'set_config', config: project.config });
   if (response.ok !== true) throw new Error(`La placa rechazó el proyecto (${String(response.error ?? 'error_desconocido')}).`);
+  runtimeStateAvailable = false;
+  sensorValues = {};
+  componentValues = {};
   await checkSync();
   if (syncText !== 'Sincronizada') throw new Error('La configuración se guardó, pero no se pudo verificar el hash.');
-  runtimeStateAvailable = false;
   await refreshAutomationPaused();
-  setFeedback(`Proyecto enviado y verificado (${String(response.configHash)}). La automatización quedó pausada.`, 'hint');
+  setFeedback(`Proyecto enviado y verificado (${String(response.configHash)}). Las automatizaciones quedaron pausadas y las lecturas siguen activas.`, 'hint');
 }
 
 function libraryMarkup(projects: ProjectRecord[]): string {
@@ -797,94 +812,77 @@ function currentRuntimeStateAvailable(): boolean {
   return runtimeStateAvailable && connected && compatible && storageReady && syncText === 'Sincronizada';
 }
 
-function ledControlMarkup(project: ProjectRecord): string {
-  const led = project.config.peripherals.find((item) => item.type === 'led' && item.role === 'actuator');
-  if (!led) {
-    return `
-      <section class="output-control-panel" aria-labelledby="output-control-title" data-testid="led-control-panel">
-        <h3 id="output-control-title">Control de salidas</h3>
-        <p class="muted">Agregá un LED al circuito para controlar una salida compatible.</p>
-      </section>`;
-  }
-
-  const connectionReady = connected && compatible && storageReady && syncText === 'Sincronizada';
-  const canControl = connectionReady && automationPaused === true;
-  const stateAvailable = currentRuntimeStateAvailable();
-  const disabledReason = !connected
-    ? 'Conectá una placa ESP32 para habilitar el control.'
-    : !compatible
-      ? 'El firmware de la placa no es compatible.'
-      : !storageReady
-        ? 'Inicializá el almacenamiento de la placa.'
-        : syncText !== 'Sincronizada'
-          ? 'Sincronizá el proyecto con el ESP32.'
-          : automationPaused === false
-            ? 'Pausá las automatizaciones antes de controlar el LED.'
-            : automationPaused !== true
-              ? 'Esperá a que se confirme que las automatizaciones están pausadas.'
-              : '';
-  const controls = stateAvailable
-    ? `<button class="output-state-switch" type="button" role="switch" aria-label="LED" aria-checked="${boardLedOn}" data-action="set-led-state" data-value="${!boardLedOn}" data-testid="led-state-switch" ${canControl ? '' : 'disabled'}>
-        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
-        <span>${boardLedOn ? 'Encendido' : 'Apagado'}</span>
-      </button>`
-    : `<div class="output-control-actions">
-        <button type="button" data-action="set-led-state" data-value="true" data-testid="led-set-on" ${canControl ? '' : 'disabled'}>Encender</button>
-        <button class="secondary" type="button" data-action="set-led-state" data-value="false" data-testid="led-set-off" ${canControl ? '' : 'disabled'}>Apagar</button>
-      </div>`;
-  const pauseAction = connectionReady && automationPaused === false
-    ? '<button class="secondary" type="button" data-action="pause-board" data-testid="pause-led-control">Pausar automatizaciones</button>'
-    : '';
-
-  return `
-    <section class="output-control-panel" aria-labelledby="output-control-title" data-testid="led-control-panel">
-      <h3 id="output-control-title">Control de salidas</h3>
-      <div class="output-control-device">
-        <strong>LED · ${escapeHtml(led.name)}</strong>
-        <p class="muted output-control-state" data-testid="led-control-state" aria-live="polite">${stateAvailable ? `Estado leído de la placa: ${boardLedOn ? 'encendido' : 'apagado'}.` : 'Estado desconocido; esperando una lectura de la placa.'}</p>
-        ${controls}
-        ${disabledReason ? `<p class="muted output-control-reason" data-testid="led-control-reason">${disabledReason}</p>` : ''}
-        ${pauseAction}
-      </div>
-    </section>`;
+function canManuallyControlComponents(): boolean {
+  return connected && compatible && storageReady &&
+    syncText === 'Sincronizada' && automationPaused === true;
 }
 
-function expandedActuatorControlsMarkup(project: ProjectRecord): string {
-  const actuators = project.config.peripherals.filter((item) =>
-    item.type === 'servo' || item.type === 'buzzer' || item.type === 'passive_buzzer',
-  );
-  if (!actuators.length) return '';
-  const canTest = connected && compatible && storageReady &&
-    syncText === 'Sincronizada' && automationPaused === true;
+function componentValueText(peripheral: Peripheral, value: unknown, available: boolean): string {
+  if (!available || value === undefined || value === null) return 'Sin lectura';
+  if (peripheral.type === 'button') return value === true ? 'Presionado' : 'Suelto';
+  if (peripheral.type === 'led') return value === true ? 'Encendido' : 'Apagado';
+  if (peripheral.type === 'servo') return typeof value === 'number' ? `Ángulo ${value}°` : 'Sin lectura';
+  if (peripheral.type === 'buzzer' || peripheral.type === 'passive_buzzer') {
+    return value === true ? 'Activo' : 'Apagado';
+  }
+  if (peripheral.type === 'ultrasonic') {
+    return typeof value === 'number' ? `${value.toFixed(1)} cm` : 'Sin lectura';
+  }
+  if (peripheral.type === 'potentiometer' || peripheral.type === 'photoresistor') {
+    return typeof value === 'number' ? `RAW ${Math.round(value)}` : 'Sin lectura';
+  }
+  if ((peripheral.type === 'dht' || peripheral.type === 'dht11') && isRecord(value)) {
+    return `${String(value.temperatureC ?? '—')} °C · ${String(value.humidityPct ?? '—')} %RH`;
+  }
+  return 'Sin lectura';
+}
+
+function componentWidgetsMarkup(project: ProjectRecord): string {
+  if (project.config.peripherals.length === 0) return '';
+  const canControl = canManuallyControlComponents();
+  const stateAvailable = currentRuntimeStateAvailable();
   return `
-    <section class="output-control-panel" data-testid="expanded-actuator-controls">
-      <h3>Pruebas breves de actuadores</h3>
-      <p class="muted">Solo funcionan con el proyecto sincronizado y pausado.</p>
-      ${actuators.map((peripheral) => peripheral.type === 'servo'
-        ? `<div class="expanded-actuator-row" data-testid="servo-control-${peripheral.id}">
-            <strong>Servo SG90 · ${escapeHtml(peripheral.name)}</strong>
-            <label>Ángulo de prueba
-              <input type="range" min="0" max="180" step="1" value="90" data-servo-angle="${peripheral.id}" aria-label="Ángulo de prueba de ${escapeHtml(peripheral.name)}" />
-            </label>
-            <div class="action-line">
-              <button data-action="servo-test" data-component-id="${peripheral.id}" data-testid="servo-test-${peripheral.id}" ${canTest ? '' : 'disabled'}>Probar 1 segundo</button>
-              <button class="secondary" data-action="servo-reset" data-component-id="${peripheral.id}" data-testid="servo-reset-${peripheral.id}" ${canTest ? '' : 'disabled'}>Detener y centrar</button>
-            </div>
-          </div>`
-        : `<div class="expanded-actuator-row" data-testid="buzzer-control-${peripheral.id}">
-            <strong>Zumbador pasivo · ${escapeHtml(peripheral.name)}</strong>
-            <div class="action-line">
-              <button data-action="buzzer-test" data-component-id="${peripheral.id}" data-testid="buzzer-test-${peripheral.id}" ${canTest ? '' : 'disabled'}>Tocar tono breve</button>
-              <button class="secondary" data-action="buzzer-stop" data-component-id="${peripheral.id}" data-testid="buzzer-stop-${peripheral.id}" ${canTest ? '' : 'disabled'}>Detener</button>
-            </div>
-          </div>`).join('')}
-    </section>`;
+    <div class="component-state-widgets" aria-label="Estado de los componentes">
+      ${project.config.peripherals.map((peripheral) => {
+        const value = componentValues[peripheral.id];
+        const stateText = componentValueText(peripheral, value, stateAvailable);
+        const removeButton = `<button class="secondary component-remove" type="button" data-action="remove-component" data-component-id="${peripheral.id}" data-testid="remove-component-${peripheral.id}" aria-label="Quitar ${escapeHtml(peripheral.name)}">Quitar</button>`;
+        let control = '';
+        if (peripheral.type === 'led') {
+          control = stateAvailable && typeof value === 'boolean'
+            ? `<button class="output-state-switch" type="button" role="switch" aria-label="${escapeHtml(peripheral.name)}" aria-checked="${value}" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="${!value}" data-testid="led-state-switch-${peripheral.id}" ${canControl ? '' : 'disabled'}>
+                <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+                <span>${value ? 'Apagar' : 'Encender'}</span>
+              </button>`
+            : `<div class="component-widget-actions">
+                <button type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="true" data-testid="led-set-on-${peripheral.id}" ${canControl ? '' : 'disabled'}>Encender</button>
+                <button class="secondary" type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="false" data-testid="led-set-off-${peripheral.id}" ${canControl ? '' : 'disabled'}>Apagar</button>
+              </div>`;
+        } else if (peripheral.type === 'servo') {
+          const angle = typeof value === 'number' ? value : 90;
+          control = `<label class="component-servo-control">Posición
+              <input type="range" min="0" max="180" step="1" value="${angle}" data-servo-angle="${peripheral.id}" data-testid="servo-angle-${peripheral.id}" aria-label="Posición de ${escapeHtml(peripheral.name)}" ${canControl ? '' : 'disabled'} />
+              <output data-servo-value="${peripheral.id}">${angle}°</output>
+            </label>`;
+        } else if (peripheral.type === 'buzzer' || peripheral.type === 'passive_buzzer') {
+          control = `<button type="button" data-action="buzzer-test" data-component-id="${peripheral.id}" data-testid="buzzer-test-${peripheral.id}" ${canControl ? '' : 'disabled'}>Tocar tono breve</button>`;
+        }
+        return `
+          <article class="component-state-widget" data-testid="component-widget-${peripheral.id}">
+            <header class="component-widget-heading">
+              <span><strong>${escapeHtml(peripheral.name)}</strong><small>${componentTitle(peripheral.type as CircuitComponentType)}</small></span>
+              ${removeButton}
+            </header>
+            <p class="component-widget-value" aria-live="polite">Estado: <output data-component-value="${peripheral.id}">${escapeHtml(stateText)}</output></p>
+            ${control}
+          </article>`;
+      }).join('')}
+    </div>`;
 }
 
 function circuitMarkup(project: ProjectRecord): string {
   const hasButton = project.config.peripherals.some((item) => item.type === 'button');
   const hasLed = project.config.peripherals.some((item) => item.type === 'led');
-  const ready = hasButton && hasLed;
   return `
     <p class="eyebrow">Circuito</p>
     <h2>Armá tu circuito</h2>
@@ -898,15 +896,15 @@ function circuitMarkup(project: ProjectRecord): string {
       </select>
       <span class="muted">El circuito usa el pinout del modelo seleccionado. No hace falta conectar un ESP32.</span>
     </div>
+    ${hasButton && hasLed ? '<p class="muted">La automatización disponible conserva el comportamiento fijo: el primer botón alterna el primer LED.</p>' : ''}
     ${renderCircuitEditor(project, {
       available: currentRuntimeStateAvailable(),
       buttonPressed: boardButtonPressed,
       ledOn: boardLedOn,
       sensorValues,
+      componentValues,
     }, selectedWirePeripheral)}
-    ${ledControlMarkup(project)}
-    ${expandedActuatorControlsMarkup(project)}
-    ${ready ? '<p class="muted">La automatización disponible conserva el comportamiento fijo: el primer botón alterna el primer LED.</p>' : ''}`;
+    ${componentWidgetsMarkup(project)}`;
 }
 
 function runtimeStatusMarkup(): string {
@@ -978,8 +976,8 @@ function projectStatusMarkup(project: ProjectRecord): string {
   const runLabel = typeof automationPaused !== 'boolean'
     ? 'Estado de ejecución no verificado'
     : automationPaused
-      ? hasEnabledAutomation ? 'Iniciar automatizaciones' : 'Iniciar lecturas'
-      : hasEnabledAutomation ? 'Pausar automatizaciones' : 'Detener lecturas';
+      ? hasEnabledAutomation ? 'Iniciar automatizaciones' : 'Iniciar circuito'
+      : hasEnabledAutomation ? 'Pausar automatizaciones' : 'Pausar circuito';
   const syncStatusClass = !connected || !compatible || !storageReady
     ? 'unavailable'
     : syncText === 'Sincronizada'
@@ -1564,8 +1562,7 @@ function refreshSensorPolling(): void {
     compatible &&
     storageReady &&
     syncText === 'Sincronizada' &&
-    project?.config.peripherals.some((item) => item.type === 'button') &&
-    project.config.peripherals.some((item) => item.type === 'led') &&
+    project?.config.peripherals.length &&
     !sensorPollingFailed,
   );
   if (!shouldPoll) {
@@ -1578,20 +1575,19 @@ function refreshSensorPolling(): void {
     sensorPollingBusy = true;
     try {
       const response = await sendToDevice(transport, { cmd: 'get_runtime_state' }, 750);
-      if (response.ok !== true || typeof response.buttonPressed !== 'boolean' || typeof response.ledOn !== 'boolean') {
+      if (response.ok !== true || typeof response.buttonPressed !== 'boolean' ||
+          typeof response.ledOn !== 'boolean' || !isRecord(response.components)) {
         throw new Error(`No se pudo leer el estado de los componentes (${String(response.error ?? 'respuesta_invalida')}).`);
       }
-      const project = currentProject();
-      if (project?.config.peripherals.some((item) => item.type === 'button') &&
-          project.config.peripherals.some((item) => item.type === 'led')) {
-        const changed = !runtimeStateAvailable ||
-          boardButtonPressed !== response.buttonPressed ||
-          boardLedOn !== response.ledOn;
-        boardButtonPressed = response.buttonPressed;
-        boardLedOn = response.ledOn;
-        runtimeStateAvailable = true;
-        if (changed && !draggingComponent) render();
-      }
+      const changed = !runtimeStateAvailable ||
+        boardButtonPressed !== response.buttonPressed ||
+        boardLedOn !== response.ledOn ||
+        JSON.stringify(componentValues) !== JSON.stringify(response.components);
+      boardButtonPressed = response.buttonPressed;
+      boardLedOn = response.ledOn;
+      componentValues = response.components;
+      runtimeStateAvailable = true;
+      if (changed && !draggingComponent && !isServoSliderFocused()) render();
     } catch (error) {
       sensorPollingFailed = true;
       runtimeStateAvailable = false;
@@ -1741,6 +1737,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       currentProjectId = project.projectId;
       tab = 'circuit';
       runtimeStateAvailable = false;
+      sensorValues = {};
+      componentValues = {};
       selectedWirePeripheral = undefined;
       feedback = '';
       if (connected) await checkSync();
@@ -1749,6 +1747,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       currentProjectId = button.dataset.id;
       tab = 'circuit';
       runtimeStateAvailable = false;
+      sensorValues = {};
+      componentValues = {};
       selectedWirePeripheral = undefined;
       feedback = '';
       if (connected) await checkSync();
@@ -1876,17 +1876,6 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       updateProject(project, addAutomation(project.config));
       tab = 'automation';
       render();
-    } else if (action === 'manual-led') {
-      const on = button.dataset.value === 'true';
-      if (transport) {
-        const ledId = currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id;
-        if (ledId) {
-          await sendToDevice(transport, { cmd: 'test_actuator', id: ledId, value: on });
-          boardLedOn = on;
-          runtimeStateAvailable = true;
-          render();
-        }
-      }
     } else if (action === 'connect-usb') {
       flashPort = undefined;
       if (connected) {
@@ -1906,6 +1895,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         syncText = 'No verificable';
         automationPaused = undefined;
         runtimeStateAvailable = false;
+        sensorValues = {};
+        componentValues = {};
         activeDialog = undefined;
         render();
       } else {
@@ -2011,15 +2002,20 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       const response = await sendToDevice(transport, { cmd: 'safe_mode', enabled: pause });
       if (response.ok !== true) throw new Error(`No se pudo cambiar el estado (${String(response.error ?? 'error_desconocido')}).`);
       runtimeStateAvailable = false;
-      if (pause) sensorValues = {};
-      const stream = await sendToDevice(transport, pause
-        ? { cmd: 'stream_sensors', enabled: false }
-        : { cmd: 'stream_sensors', enabled: true, periodMs: 1000 });
-      if (stream.ok !== true) throw new Error(`No se pudo ${pause ? 'detener' : 'iniciar'} el streaming de sensores (${String(stream.error ?? 'respuesta_invalida')}).`);
-      if (stream.enabled !== !pause) throw new Error('La placa no confirmó el estado del streaming solicitado.');
+      componentValues = {};
+      const stream = await sendToDevice(transport, { cmd: 'stream_sensors', enabled: true, periodMs: 1000 });
+      if (stream.ok !== true) throw new Error(`No se pudo mantener la lectura de sensores (${String(stream.error ?? 'respuesta_invalida')}).`);
+      if (stream.enabled !== true) throw new Error('La placa no confirmó que las lecturas sigan activas.');
       const paused = await refreshAutomationPaused();
       if (paused !== pause) throw new Error('La placa no confirmó el estado solicitado.');
-      setFeedback(paused ? 'Automatizaciones y lecturas pausadas en la placa.' : 'Automatizaciones y lecturas iniciadas en la placa.', 'hint');
+      const hasEnabledAutomation = currentProject()?.config.automations.some((item) => item.enabled) ?? false;
+      setFeedback(paused
+        ? hasEnabledAutomation
+          ? 'Automatizaciones pausadas; las lecturas continúan en la placa.'
+          : 'Circuito pausado; las lecturas continúan en la placa.'
+        : hasEnabledAutomation
+          ? 'Automatizaciones iniciadas; las lecturas están activas en la placa.'
+          : 'Circuito iniciado; las lecturas están activas en la placa.', 'hint');
     } else if (action === 'read-button') {
       if (!transport) throw new Error('Conectá una placa primero.');
       const buttonId = currentProject()?.config.peripherals.find((item) => item.type === 'button')?.id;
@@ -2029,51 +2025,36 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       boardButtonPressed = response.value === true;
       sensorPollingFailed = false;
       render();
-    } else if (action === 'toggle-test-led') {
-      if (!transport) throw new Error('Conectá una placa primero.');
-      const ledId = currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id;
-      if (!ledId) throw new Error('Agregá un LED al proyecto.');
-      const nextLedState = !boardLedOn;
-      const response = await sendToDevice(transport, { cmd: 'test_actuator', id: ledId, value: nextLedState });
-      if (response.ok !== true) throw new Error(`No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`);
-      boardLedOn = nextLedState;
-      runtimeStateAvailable = true;
-      setFeedback(`Prueba manual del LED: ${boardLedOn ? 'encendido' : 'apagado'}.`, 'hint');
-    } else if (action === 'set-led-state') {
+    } else if (action === 'set-actuator-state') {
       const value = button.dataset.value;
       if (value !== 'true' && value !== 'false') throw new Error('El estado solicitado para el LED no es válido.');
       if (!transport || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
       if (!storageReady) throw new Error('Inicializá el almacenamiento de la placa.');
       if (syncText !== 'Sincronizada') throw new Error('Sincronizá el proyecto con el ESP32.');
       if (automationPaused !== true) throw new Error('Pausá las automatizaciones antes de controlar el LED.');
-      const led = currentProject()?.config.peripherals.find((item) => item.type === 'led' && item.role === 'actuator');
-      if (!led) throw new Error('Agregá un LED al proyecto.');
+      const id = button.dataset.componentId;
+      const led = currentProject()?.config.peripherals.find((item) => item.id === id && item.type === 'led');
+      if (!id || !led) throw new Error('No se encontró el LED que querés controlar.');
       const nextLedState = value === 'true';
-      const response = await sendToDevice(transport, { cmd: 'test_actuator', id: led.id, value: nextLedState });
+      const response = await sendToDevice(transport, { cmd: 'set_actuator_state', id, value: nextLedState });
       if (response.ok !== true) throw new Error(`No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`);
-      runtimeStateAvailable = false;
-      sensorPollingFailed = false;
-      setFeedback(`Orden enviada para ${nextLedState ? 'encender' : 'apagar'} el LED; esperando confirmación de la placa.`, 'hint');
-    } else if (action === 'servo-test' || action === 'servo-reset' ||
-               action === 'buzzer-test' || action === 'buzzer-stop') {
+      componentValues = { ...componentValues, [id]: nextLedState };
+      if (currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id === id) {
+        boardLedOn = nextLedState;
+      }
+      runtimeStateAvailable = true;
+      setFeedback(`Estado de ${led.name}: ${nextLedState ? 'encendido' : 'apagado'}.`, 'hint');
+    } else if (action === 'buzzer-test') {
       const id = button.dataset.componentId;
       if (!id || !transport || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
       if (!storageReady || syncText !== 'Sincronizada') throw new Error('Sincronizá el proyecto antes de probar actuadores.');
       if (automationPaused !== true) throw new Error('Pausá las automatizaciones antes de probar actuadores.');
-      const slider = root!.querySelector<HTMLInputElement>(`[data-servo-angle="${id}"]`);
-      const value = action === 'servo-test'
-        ? Number(slider?.value ?? 90)
-        : action === 'servo-reset' ? 90
-          : action === 'buzzer-test';
-      const response = await sendToDevice(transport, { cmd: 'test_actuator', id, value });
+      const buzzer = currentProject()?.config.peripherals.find((item) => item.id === id &&
+        (item.type === 'buzzer' || item.type === 'passive_buzzer'));
+      if (!buzzer) throw new Error('No se encontró el zumbador que querés probar.');
+      const response = await sendToDevice(transport, { cmd: 'test_actuator', id, value: true });
       if (response.ok !== true) throw new Error(`No se pudo probar el actuador (${String(response.error ?? 'respuesta_invalida')}).`);
-      setFeedback(action === 'servo-test'
-        ? `Prueba breve del servo en ${value}°.`
-        : action === 'servo-reset'
-          ? 'Servo detenido y centrado a 90°.'
-          : action === 'buzzer-test'
-            ? 'Señal breve enviada al zumbador.'
-            : 'Zumbador detenido.', 'hint');
+      setFeedback(`Señal breve enviada a ${buzzer.name}.`, 'hint');
     }
   } catch (error) {
     setFeedback(errorText(error), 'error');
@@ -2095,9 +2076,41 @@ root.addEventListener('submit', (event) => {
   }
 });
 
+async function setServoAngle(id: string, angle: number): Promise<void> {
+  const project = currentProject();
+  const servo = project?.config.peripherals.find((item) => item.id === id && item.type === 'servo');
+  if (!servo || !transport || !canManuallyControlComponents()) {
+    setFeedback('El servo solo se puede controlar con el proyecto sincronizado y pausado.', 'error');
+    return;
+  }
+  try {
+    const response = await sendToDevice(transport, { cmd: 'set_actuator_state', id, value: angle });
+    if (response.ok !== true) {
+      throw new Error(`No se pudo mover el servo (${String(response.error ?? 'respuesta_invalida')}).`);
+    }
+    componentValues = { ...componentValues, [id]: angle };
+    runtimeStateAvailable = true;
+  } catch (error) {
+    setFeedback(errorText(error), 'error');
+  }
+}
+
 root.addEventListener('input', (event) => {
-  if (activeScreen !== 'teacher' || !teacherPlanDraft) return;
   const target = event.target;
+  if (target instanceof HTMLInputElement && target.matches('[data-servo-angle]')) {
+    const id = target.dataset.servoAngle;
+    const angle = Number(target.value);
+    if (!id || !Number.isInteger(angle) || angle < 0 || angle > 180) return;
+    const valueOutput = [...root!.querySelectorAll<HTMLOutputElement>('[data-servo-value]')]
+      .find((output) => output.dataset.servoValue === id);
+    if (valueOutput) valueOutput.textContent = `${angle}°`;
+    const stateOutput = [...root!.querySelectorAll<HTMLOutputElement>('[data-component-value]')]
+      .find((output) => output.dataset.componentValue === id);
+    if (stateOutput) stateOutput.textContent = `Ángulo ${angle}°`;
+    void setServoAngle(id, angle);
+    return;
+  }
+  if (activeScreen !== 'teacher' || !teacherPlanDraft) return;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) ||
       !target.matches('[data-plan-field], [data-sequence-field]')) return;
   try {
@@ -2110,6 +2123,12 @@ root.addEventListener('input', (event) => {
       status.setAttribute('role', 'alert');
     }
   }
+});
+
+root.addEventListener('focusout', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement) || !target.matches('[data-servo-angle]')) return;
+  if (activeScreen === 'project' && tab === 'circuit') render();
 });
 
 root.addEventListener('click', (event) => {
@@ -2316,6 +2335,8 @@ root.addEventListener('change', async (event) => {
       currentProjectId = imported.projectId;
       tab = 'circuit';
       runtimeStateAvailable = false;
+      sensorValues = {};
+      componentValues = {};
       selectedWirePeripheral = undefined;
       target.value = '';
       if (connected) await checkSync();

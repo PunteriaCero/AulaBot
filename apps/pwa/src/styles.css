@@ -239,11 +239,19 @@ p { line-height: 1.55; }
 .legend-dot.led-dot { background: #dce5e8; border: 1px solid #869da6; }
 .legend-dot.led-dot.is-on { background: #f4c95d; box-shadow: 0 0 8px #f4c95d; }
 .circuit-safety { margin-top: 4px; }
-.output-control-panel { display: grid; gap: 12px; margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }
-.output-control-panel h3, .output-control-device p { margin: 0; }
-.output-control-device { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.output-control-state, .output-control-reason { flex-basis: 100%; }
-.output-control-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.component-state-widgets { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; margin-top: 14px; }
+.component-state-widget { display: grid; align-content: start; gap: 10px; min-width: 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }
+.component-widget-heading { display: flex; align-items: start; justify-content: space-between; gap: 10px; }
+.component-widget-heading strong, .component-widget-heading small { display: block; }
+.component-widget-heading small { margin-top: 3px; color: var(--muted); font-size: .75rem; }
+.component-widget-value { margin: 0; color: var(--muted); font-size: .9rem; }
+.component-widget-value output { color: var(--ink); font-weight: 700; }
+.component-widget-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.component-widget-actions button { flex: 1 1 100px; }
+.component-servo-control { grid-template-columns: 1fr; }
+.component-servo-control input[type="range"] { width: 100%; padding: 0; accent-color: var(--teal); }
+.component-servo-control output { color: var(--ink); font-weight: 700; }
+.component-remove { padding: 7px 10px; font-size: .78rem; }
 .output-state-switch { display: inline-flex; align-items: center; gap: 10px; min-width: 140px; color: var(--ink); background: #edf3f4; }
 .output-state-switch:hover { background: #e2edef; }
 .switch-track { position: relative; width: 38px; height: 22px; border-radius: 12px; background: #9eb4bd; transition: background .15s ease; }

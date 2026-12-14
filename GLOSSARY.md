@@ -32,8 +32,14 @@ Pin analógico que el perfil de placa declara disponible para lectura en el conv
 **Periférico**:
 Componente definido en `config.json` con un identificador estable, tipo, rol y mapa de pines. Se pueden usar varios del mismo tipo siempre que haya pines y recursos disponibles.
 
+**Estado observado de un periférico**:
+Valor actual informado por la placa: una lectura física para sensores o el estado de salida para actuadores.
+
+**Control manual**:
+Acción directa sobre un actuador mientras las automatizaciones están pausadas. No modifica la configuración del proyecto ni simula el valor de un sensor.
+
 **Streaming de sensores**:
-Lecturas periódicas que el firmware emite como eventos JSON mientras el dispositivo está iniciado. Incluye distancia HC-SR04 en cm, DHT11 en °C/%RH y valores ADC crudos.
+Lecturas periódicas que el firmware emite como eventos JSON tanto con las automatizaciones activas como pausadas. Incluye distancia HC-SR04 en cm, DHT11 en °C/%RH y valores ADC crudos.
 
 **Fuente externa compartida**:
 Alimentación de 5 V/2 A usada por las cargas que no deben alimentarse desde los GPIO. Todas las masas deben unirse; la capacidad se dimensiona por la suma de corrientes máximas de los componentes.

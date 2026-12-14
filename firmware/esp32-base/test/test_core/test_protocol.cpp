@@ -123,14 +123,18 @@ void test_get_runtime_state_reports_debounced_button_and_led() {
     DeviceState st;
     std::string errorCode;
     TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
-    updateButtonState(st, false, 0);
-    updateButtonState(st, true, 10);
-    updateButtonState(st, true, 60);
+    updatePeripheralButtonState(st, st.peripherals[0], false, 0);
+    updatePeripheralButtonState(st, st.peripherals[0], true, 10);
+    updatePeripheralButtonState(st, st.peripherals[0], true, 60);
+    st.peripherals[1].actuatorOn = true;
+    st.ledOn = true;
 
     auto response = parse(handleCommand("{\"cmd\":\"get_runtime_state\"}", st, 60));
     TEST_ASSERT_TRUE(response["ok"].as<bool>());
     TEST_ASSERT_TRUE(response["buttonPressed"].as<bool>());
     TEST_ASSERT_TRUE(response["ledOn"].as<bool>());
+    TEST_ASSERT_TRUE(response["components"]["boton"].as<bool>());
+    TEST_ASSERT_TRUE(response["components"]["luz"].as<bool>());
 }
 
 void test_get_runtime_state_requires_configuration() {
@@ -168,6 +172,7 @@ void test_set_config_persists_and_pauses() {
     TEST_ASSERT_TRUE(st.configLoaded);
     TEST_ASSERT_TRUE(st.safeMode);
     TEST_ASSERT_TRUE(st.automationEnabled);
+    TEST_ASSERT_TRUE(st.sensorStreamEnabled);
     TEST_ASSERT_EQUAL(26, st.buttonPin);
     TEST_ASSERT_EQUAL(25, st.ledPin);
     TEST_ASSERT_EQUAL_STRING(st.configHash.c_str(), response["configHash"] | "");
@@ -368,8 +373,12 @@ void test_sensor_stream_and_typed_sensor_readings() {
     TEST_ASSERT_FALSE(fastDht["ok"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("invalid_config", fastDht["error"] | "");
 
+    st.safeMode = true;
     JsonDocument started = parse(handleCommand("{\"cmd\":\"stream_sensors\",\"enabled\":true,\"periodMs\":1000}", st, 0));
     TEST_ASSERT_TRUE(started["ok"].as<bool>());
+    TEST_ASSERT_TRUE(st.sensorStreamEnabled);
+    TEST_ASSERT_TRUE(started["enabled"].as<bool>());
+    parse(handleCommand("{\"cmd\":\"safe_mode\",\"enabled\":true}", st, 1));
     TEST_ASSERT_TRUE(st.sensorStreamEnabled);
     JsonDocument event = parse(sensorEventJson(st));
     TEST_ASSERT_EQUAL_STRING("sensors", event["event"] | "");
@@ -396,6 +405,33 @@ void test_actuator_tests_are_typed_and_bounded() {
     JsonDocument invalidServo = parse(handleCommand("{\"cmd\":\"test_actuator\",\"id\":\"servo\",\"value\":181}", st, 60));
     TEST_ASSERT_FALSE(invalidServo["ok"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("invalid_config", invalidServo["error"] | "");
+
+    JsonDocument persistentServo = parse(handleCommand(
+        "{\"cmd\":\"set_actuator_state\",\"id\":\"servo\",\"value\":135}", st, 70
+    ));
+    TEST_ASSERT_TRUE(persistentServo["ok"].as<bool>());
+    TEST_ASSERT_EQUAL(135, st.peripherals[4].servoAngle);
+    TEST_ASSERT_EQUAL_UINT32(0, st.peripherals[4].servoTestUntilMs);
+    expireActuatorTests(st, 2000);
+    TEST_ASSERT_EQUAL(135, st.peripherals[4].servoAngle);
+    DeviceState ledState;
+    std::string ledErrorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, ledState, ledErrorCode));
+    ledState.safeMode = true;
+    JsonDocument persistentLed = parse(handleCommand(
+        "{\"cmd\":\"set_actuator_state\",\"id\":\"luz\",\"value\":true}", ledState, 2001
+    ));
+    TEST_ASSERT_TRUE(persistentLed["ok"].as<bool>());
+    TEST_ASSERT_TRUE(ledState.peripherals[1].actuatorOn);
+    TEST_ASSERT_TRUE(ledState.ledOn);
+
+    st.safeMode = false;
+    JsonDocument activeServo = parse(handleCommand(
+        "{\"cmd\":\"set_actuator_state\",\"id\":\"servo\",\"value\":45}", st, 2100
+    ));
+    TEST_ASSERT_FALSE(activeServo["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("busy", activeServo["error"] | "");
+    st.safeMode = true;
 
     JsonDocument buzzer = parse(handleCommand("{\"cmd\":\"test_actuator\",\"id\":\"tono\",\"value\":true}", st, 100));
     TEST_ASSERT_TRUE(buzzer["ok"].as<bool>());

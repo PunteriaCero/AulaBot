@@ -28,6 +28,7 @@ export interface RuntimeDisplayState {
   buttonPressed: boolean;
   ledOn: boolean;
   sensorValues?: Record<string, unknown>;
+  componentValues?: Record<string, unknown>;
 }
 
 export const EXTERNAL_SUPPLY_LIMIT_MA = 2000;
@@ -145,7 +146,7 @@ function escapeMarkup(value: string): string {
   })[character]!);
 }
 
-function componentTitle(type: CircuitComponentType): string {
+export function componentTitle(type: CircuitComponentType): string {
   const titles: Record<CircuitComponentType, string> = {
     button: 'BOTÓN',
     led: 'LED',
@@ -179,7 +180,9 @@ function requiredAccessories(type: CircuitComponentType): string {
 }
 
 function sensorValueText(peripheral: Peripheral, state: RuntimeDisplayState): string {
-  const value = state.sensorValues?.[peripheral.id];
+  const value = state.componentValues && Object.hasOwn(state.componentValues, peripheral.id)
+    ? state.componentValues[peripheral.id]
+    : state.sensorValues?.[peripheral.id];
   if (!state.available || value === undefined || value === null) return 'SIN LECTURA';
   if (peripheral.type === 'button') return value === true ? 'PRESIONADO' : 'SUELTO';
   if (peripheral.type === 'ultrasonic') return `${Number(value).toFixed(1)} cm`;
@@ -198,8 +201,11 @@ function componentMarkup(
   selectedWire: SelectedCircuitWire | undefined,
 ): string {
   const type = peripheral.type as CircuitComponentType;
-  const pressed = type === 'button' && state.available && state.buttonPressed;
-  const ledOn = type === 'led' && state.available && state.ledOn;
+  const value = state.componentValues?.[peripheral.id];
+  const pressed = type === 'button' && state.available &&
+    (typeof value === 'boolean' ? value : state.buttonPressed);
+  const ledOn = type === 'led' && state.available &&
+    (typeof value === 'boolean' ? value : state.ledOn);
   const pinEntries = Object.entries(peripheral.pins);
   const terminalX = position.x < 500 ? 74 : -74;
   const signalTerminals = pinEntries.map(([pinName, pin], index) => {
@@ -217,8 +223,9 @@ function componentMarkup(
     ? sensorValueText(peripheral, state)
     : type === 'led'
       ? state.available ? (ledOn ? 'ENCENDIDO' : 'APAGADO') : 'SIN LECTURA'
-      : type === 'servo' ? 'ÁNGULO DE PRUEBA'
-        : 'PRUEBA CORTA';
+      : type === 'servo'
+        ? state.available && typeof value === 'number' ? `${value}°` : 'SIN LECTURA'
+        : state.available ? (value === true ? 'ACTIVADO' : 'APAGADO') : 'SIN LECTURA';
   const vcc = type === 'servo'
     ? 'VCC · 4,8V REG.'
     : type === 'ultrasonic' ? 'VCC · 5V EXT.' : 'VCC · 3V3';
@@ -227,8 +234,8 @@ function componentMarkup(
     <g class="circuit-component ${selectedWire?.peripheralId === peripheral.id ? 'wire-selected' : ''} ${pressed ? 'button-pressed' : ''} ${ledOn ? 'led-on' : ''}"
        data-circuit-component="${type}" data-circuit-component-id="${peripheral.id}"
        data-testid="component-${type}" data-peripheral-id="${peripheral.id}"
-       data-pressed="${state.available && type === 'button' ? String(state.buttonPressed) : 'unknown'}"
-       data-on="${state.available && type === 'led' ? String(state.ledOn) : 'unknown'}"
+       data-pressed="${state.available && type === 'button' ? String(pressed) : 'unknown'}"
+       data-on="${state.available && type === 'led' ? String(ledOn) : 'unknown'}"
        transform="translate(${position.x} ${position.y})" tabindex="0" role="group" aria-label="${escapeMarkup(title)}">
       <rect class="component-body" x="-72" y="-54" width="144" height="108" rx="14" />
       <text class="component-title" x="0" y="-36" text-anchor="middle">${componentTitle(type)}</text>
@@ -412,12 +419,6 @@ export function renderCircuitEditor(
     ['button', 'Botón'], ['led', 'LED'], ['buzzer', 'Zumbador pasivo'], ['servo', 'Servo SG90'],
     ['ultrasonic', 'HC-SR04'], ['potentiometer', 'Potenciómetro'], ['photoresistor', 'Fotoresistencia'], ['dht', 'DHT11'],
   ];
-  const componentControls = peripherals.map((peripheral) => `
-    <article class="circuit-component-row" data-testid="component-row-${peripheral.id}">
-      <strong>${escapeMarkup(peripheral.name)}</strong>
-      <span>${componentTitle(peripheral.type as CircuitComponentType)} · ${Object.entries(peripheral.pins).map(([name, pin]) => `${name.toUpperCase()} GPIO${pin}`).join(' · ')}</span>
-      <button class="secondary" data-action="remove-component" data-component-id="${peripheral.id}">Quitar</button>
-    </article>`).join('');
   const supply = `
     <g class="external-power-source" data-testid="external-power-source" transform="translate(1010 ${height - 110})">
       <rect x="-82" y="-38" width="164" height="76" rx="12" />
@@ -432,6 +433,7 @@ export function renderCircuitEditor(
         ${paletteItems.map(([type, label]) => `<button data-action="add-component" data-component-type="${type}" data-component-palette="${type}" draggable="true" ${peripherals.length >= 20 ? 'disabled' : ''}>＋ ${label}</button>`).join('')}
         <span class="muted">${selectionHint}</span>
       </div>
+      <p class="hint circuit-safety">Cada componente muestra sus terminales SIG/TRIG/ECHO, VCC y GND. Los accesorios pasivos se agregan automáticamente dentro del grupo visual del componente; al moverlo o quitarlo, se mueven o quitan con él. ${escapeMarkup(externalPowerWarning)} La fuente es una representación del diagrama, no se detecta ni se valida el equipo físico. Reserva presupuestaria: ${SG90_SOURCE_BUDGET_MA} mA por servo a la entrada de 5 V (margen de diseño, no máximo publicado) y ${HC_SR04_SOURCE_BUDGET_MA} mA por HC-SR04 (15 mA de corriente de trabajo en la hoja citada más margen). DHT11, potenciómetro y fotoresistencia se alimentan desde 3,3 V y no se suman a esta fuente. TowerPro no publica la corriente de bloqueo del SG90: un valor bajo ${EXTERNAL_SUPPLY_LIMIT_MA} mA no garantiza que la fuente/regulador real alcance. Las conexiones y componentes se guardan en el mismo config.json.</p>
       <div class="circuit-canvas-scroll">
         <svg class="circuit-canvas" data-board-profile="${profile.id}" viewBox="0 0 ${VIEW_WIDTH} ${height}" role="img" aria-label="Diagrama simplificado de componentes, pines y alimentación externa">
           <rect class="canvas-background" x="0" y="0" width="${VIEW_WIDTH}" height="${height}" rx="18" />
@@ -442,8 +444,6 @@ export function renderCircuitEditor(
           <text class="canvas-note" x="500" y="${height - 18}" text-anchor="middle">Vista simplificada, sin protoboard · confirmar el pinout físico antes de alimentar</text>
         </svg>
       </div>
-      <div class="circuit-component-list">${componentControls || '<p class="muted">Todavía no agregaste componentes.</p>'}</div>
-      <p class="hint circuit-safety">Cada componente muestra sus terminales SIG/TRIG/ECHO, VCC y GND. Los accesorios pasivos se agregan automáticamente dentro del grupo visual del componente; al moverlo o quitarlo, se mueven o quitan con él. ${escapeMarkup(externalPowerWarning)} La fuente es una representación del diagrama, no se detecta ni se valida el equipo físico. Reserva presupuestaria: ${SG90_SOURCE_BUDGET_MA} mA por servo a la entrada de 5 V (margen de diseño, no máximo publicado) y ${HC_SR04_SOURCE_BUDGET_MA} mA por HC-SR04 (15 mA de corriente de trabajo en la hoja citada más margen). DHT11, potenciómetro y fotoresistencia se alimentan desde 3,3 V y no se suman a esta fuente. TowerPro no publica la corriente de bloqueo del SG90: un valor bajo ${EXTERNAL_SUPPLY_LIMIT_MA} mA no garantiza que la fuente/regulador real alcance. Las conexiones y componentes se guardan en el mismo config.json.</p>
     </div>`;
 }
 

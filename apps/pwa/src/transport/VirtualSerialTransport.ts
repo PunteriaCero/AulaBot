@@ -97,7 +97,7 @@ export function defaultDevice(line: string): string {
     case 'get_status':
       return JSON.stringify({
         ok: true,
-        fw: '0.0.3',
+        fw: '0.0.4',
         schemaVersion: '1.0',
         chipFamily: 'ESP32',
         boardProfileId: DEFAULT_BOARD_PROFILE_ID,

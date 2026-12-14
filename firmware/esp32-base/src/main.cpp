@@ -293,6 +293,8 @@ void setup() {
     }
     state.storageReady = fsReady;
     configurePins();
+    state.sensorStreamEnabled = state.configLoaded;
+    state.nextSensorStreamMs = millis();
     writeOutputs();
     Serial.println("{\"event\":\"boot\"}");
 }

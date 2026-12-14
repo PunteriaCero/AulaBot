@@ -485,6 +485,24 @@ std::string handleCommand(
         res["ok"] = true;
         res["buttonPressed"] = state.stableButtonPressed;
         res["ledOn"] = state.ledOn;
+        JsonObject components = res["components"].to<JsonObject>();
+        for (const PeripheralState& peripheral : state.peripherals) {
+            if (peripheral.type == "button") {
+                components[peripheral.id] = peripheral.booleanReading;
+            } else if (peripheral.type == "led" || isBuzzerType(peripheral.type)) {
+                components[peripheral.id] = peripheral.actuatorOn;
+            } else if (peripheral.type == "servo") {
+                components[peripheral.id] = peripheral.servoAngle;
+            } else if (!peripheral.hasReading) {
+                components[peripheral.id] = nullptr;
+            } else if (isDhtType(peripheral.type)) {
+                JsonObject reading = components[peripheral.id].to<JsonObject>();
+                reading["temperatureC"] = peripheral.reading;
+                reading["humidityPct"] = peripheral.humidityPct;
+            } else {
+                components[peripheral.id] = peripheral.reading;
+            }
+        }
     } else if (std::string(cmd) == "set_config") {
         if (!req["config"].is<JsonObjectConst>()) return error("invalid_config");
         DeviceState candidate = state;
@@ -499,6 +517,8 @@ std::string handleCommand(
         candidate.configHash = sha256Hex(candidate.configJson);
         candidate.safeMode = true;
         candidate.storageReady = state.storageReady;
+        candidate.sensorStreamEnabled = true;
+        candidate.nextSensorStreamMs = nowMs;
         if (!persistConfig) return error("not_implemented");
         if (!persistConfig(candidate.configJson)) return error("storage_error");
         state = candidate;
@@ -522,7 +542,6 @@ std::string handleCommand(
     } else if (std::string(cmd) == "safe_mode") {
         if (!req["enabled"].is<bool>()) return error("invalid_config");
         state.safeMode = req["enabled"].as<bool>();
-        state.sensorStreamEnabled = !state.safeMode;
         state.nextSensorStreamMs = nowMs;
         if (state.safeMode) {
             state.ledOn = false;
@@ -532,6 +551,34 @@ std::string handleCommand(
                 peripheral.buzzerUntilMs = 0;
                 if (peripheral.type == "servo") peripheral.servoAngle = 90;
             }
+        }
+        res["ok"] = true;
+    } else if (std::string(cmd) == "set_actuator_state") {
+        std::string id;
+        if (!getId(req, id)) return error("invalid_config");
+        if (!state.configLoaded) return error("invalid_config");
+        if (!state.safeMode) return error("busy");
+        PeripheralState* peripheral = nullptr;
+        for (PeripheralState& item : state.peripherals) {
+            if (item.id == id) {
+                peripheral = &item;
+                break;
+            }
+        }
+        if (!peripheral || (peripheral->type != "led" && peripheral->type != "servo")) {
+            return error("unknown_id");
+        }
+        if (peripheral->type == "led") {
+            if (!req["value"].is<bool>()) return error("invalid_config");
+            peripheral->actuatorOn = req["value"].as<bool>();
+            if (id == state.ledId) state.ledOn = peripheral->actuatorOn;
+        } else {
+            if (!req["value"].is<int>()) return error("invalid_config");
+            const int angle = req["value"].as<int>();
+            if (angle < 0 || angle > 180) return error("invalid_config");
+            peripheral->servoAngle = angle;
+            peripheral->servoTestUntilMs = 0;
+            peripheral->actuatorOn = true;
         }
         res["ok"] = true;
     } else if (std::string(cmd) == "test_actuator") {
@@ -603,7 +650,7 @@ std::string handleCommand(
                 if (isDhtType(peripheral.type) && periodMs < 1000) return error("invalid_config");
             }
         }
-        state.sensorStreamEnabled = enabled && !state.safeMode;
+        state.sensorStreamEnabled = enabled;
         state.sensorStreamPeriodMs = periodMs;
         state.nextSensorStreamMs = nowMs;
         res["ok"] = true;
