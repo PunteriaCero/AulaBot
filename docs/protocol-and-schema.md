@@ -33,6 +33,8 @@ Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `p
 
 `get_config_hash` permite comparar el proyecto local con la configuración activa sin leerla desde el ESP32. El valor se calcula con SHA-256 sobre los bytes UTF-8 compactos de `/config.json`; `set_config` devuelve la misma huella tras una escritura correcta. Si no está cargada una configuración, el hash es `null`.
 
+`get_config` devuelve la configuración persistida completa como `{"ok":true,"config":{...}}` y no modifica el dispositivo. La PWA lo consulta únicamente desde el detalle del dispositivo cuando existe una configuración cargada. Ese detalle muestra todos los valores, incluidas las credenciales Wi-Fi; el historial de comunicación de la PWA redacta `device.wifi.password` en pantalla y exportaciones.
+
 El envío de `set_config` no inicia la automatización. La PWA requiere una acción explícita para enviar y otra para iniciar (`safe_mode: false`). Una vez iniciadas, las automatizaciones continúan en el ESP32 aunque se desconecte el USB. Al reiniciar, el firmware reanuda las automatizaciones habilitadas de la última configuración válida.
 
 **Persistencia y ejecución:** el firmware monta LittleFS sin formatearlo automáticamente. Si no puede montarlo, informa `storageReady:false`; la PWA ofrece `format_storage` tras una confirmación explícita que advierte de la pérdida de datos inaccesibles. `set_config` valida el caso MVP, escribe `/config.tmp`, conserva temporalmente `/config.bak` y reemplaza `/config.json`; ante fallo, responde `storage_error` y no cambia el estado en memoria. Al arrancar, intenta recuperar un reemplazo interrumpido, valida la configuración y reanuda las automatizaciones habilitadas. La escritura no depende de que USB siga conectado.

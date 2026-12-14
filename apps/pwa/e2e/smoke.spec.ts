@@ -10,6 +10,29 @@ async function connectTestBoard(page: Page): Promise<void> {
   });
 }
 
+async function connectOutdatedBoard(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const w = window as any;
+    const outdatedBoard = new w.__aulabot.VirtualSerialTransport((line: string) => {
+      const request = JSON.parse(line);
+      if (request.cmd === 'ping') return '{"ok":true,"pong":true}';
+      if (request.cmd === 'get_status') {
+        return JSON.stringify({
+          ok: true,
+          fw: '0.0.1',
+          schemaVersion: '1.0',
+          storageReady: true,
+          configLoaded: false,
+          safeMode: true,
+          uptimeMs: 1000,
+        });
+      }
+      return '{"ok":false,"error":"unknown_cmd"}';
+    });
+    await w.__aulabot.useVirtual(outdatedBoard);
+  });
+}
+
 async function addButtonAndLed(page: Page): Promise<void> {
   await page.getByRole('button', { name: '＋ Botón' }).click();
   await page.getByRole('button', { name: '＋ LED' }).click();
@@ -17,13 +40,27 @@ async function addButtonAndLed(page: Page): Promise<void> {
 
 test('usa un transporte virtual solo en tests y responde ping', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByTestId('status')).toHaveText('Desconectado');
+  await expect(page.getByTestId('status')).toHaveText('');
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+  await expect(page.getByTestId('connect-usb')).toHaveText('');
+  await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Conectar');
+  await expect(page.getByTestId('connect-usb')).toHaveAttribute('title', 'Conectar');
+  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Placa simulada' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Simulador' })).toHaveCount(0);
   await connectTestBoard(page);
-  await expect(page.getByTestId('status')).toHaveText('Conectado');
-  await page.getByTestId('ping').click();
-  await expect(page.getByTestId('log')).toContainText('"pong":true');
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+  await expect(page.getByTestId('connect-usb')).toHaveText('');
+  await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Desconectar');
+  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
+  await page.getByTestId('communication-history').click();
+  await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
+  await expect(page.getByTestId('history-dialog')).toContainText('"pong":true');
+  await page.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+  await page.getByTestId('communication-history').click();
+  await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
 });
 
 test('muestra mensaje amigable al desenchufar el cable', async ({ page }) => {
@@ -34,9 +71,9 @@ test('muestra mensaje amigable al desenchufar el cable', async ({ page }) => {
     w.__unplug = () => t.unplug();
     return w.__aulabot.useVirtual(t);
   });
-  await expect(page.getByTestId('status')).toHaveText('Conectado');
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
   await page.evaluate(() => (window as any).__unplug());
-  await expect(page.getByTestId('status')).toContainText('Se desconectó el cable');
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
 });
 
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
@@ -46,10 +83,9 @@ test('explica cómo resolver un ping sin respuesta del firmware', async ({ page 
     const silentBoard = new w.__aulabot.VirtualSerialTransport(() => null);
     await w.__aulabot.useVirtual(silentBoard);
   });
-  await page.getByTestId('ping').click();
-  await expect(page.getByTestId('log')).toContainText(
-    'Verificá que seleccionaste el puerto del ESP32 y que tiene cargado el firmware AulaBot',
-  );
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Error de conexión');
+  await page.getByTestId('device-info').click();
+  await expect(page.getByTestId('device-info-dialog')).toContainText('timeout');
 });
 
 test('guarda un proyecto y conserva sus cambios al recargar', async ({ page }) => {
@@ -104,11 +140,19 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByRole('button', { name: 'Crear esta regla' }).click();
   await page.getByRole('button', { name: 'Probar proyecto →' }).click();
   await expect(page.getByText('Firmware AulaBot 0.0.2 · esquema 1.0')).toBeVisible();
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
 
   page.once('dialog', async (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Enviar proyecto' }).click();
   await expect(page.getByText('Sincronizada')).toBeVisible();
   await expect(page.getByText(/La automatización quedó pausada/)).toBeVisible();
+
+  await page.getByTestId('device-info').click();
+  const deviceInfo = page.getByTestId('device-info-dialog');
+  await expect(deviceInfo).toContainText('Firmware');
+  await expect(deviceInfo).toContainText('0.0.2');
+  await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
+  await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   await page.getByRole('button', { name: 'Iniciar' }).click();
   await expect(page.getByText('Automatización iniciada en la placa.')).toBeVisible();
@@ -158,4 +202,28 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   expect(manifest.firmwareVersion).toBe('0.0.2');
   expect(manifest.eraseAll).toBe(false);
   expect(manifest.images).toHaveLength(4);
+});
+
+test('muestra la actualización de firmware en una pantalla guiada', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
+  await connectOutdatedBoard(page);
+  await expect(page.getByTestId('open-firmware')).toBeVisible();
+  await page.getByTestId('open-firmware').click();
+
+  await expect(page.getByTestId('firmware-screen')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Actualizar firmware' })).toBeVisible();
+  await expect(page.locator('.firmware-steps')).toContainText('reutiliza el mismo puerto serie autorizado');
+  await expect(page.locator('.firmware-steps')).toContainText('no abre otro selector de dispositivo');
+  await expect(page.getByText(/mantené presionado BOOT/i)).toBeVisible();
+  await expect(page.getByTestId('flash-firmware')).toBeVisible();
+});
+
+test('marca como incompatible el firmware que no coincide con la PWA', async ({ page }) => {
+  await page.goto('/');
+  await connectOutdatedBoard(page);
+
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Firmware o esquema desactualizado/incompatible');
+  await expect(page.getByTestId('status')).toHaveClass(/outdated/);
+  await expect(page.getByTestId('open-firmware')).toBeVisible();
 });

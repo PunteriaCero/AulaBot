@@ -59,10 +59,16 @@ p { line-height: 1.55; }
 .brand-name { font-family: 'Space Grotesk', sans-serif; font-size: 1.25rem; font-weight: 700; }
 .brand-tag { color: var(--muted); font-size: .78rem; }
 .connection { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.connection .icon-button { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
+.icon-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
+.icon-button:focus-visible { outline: 3px solid #f4c95d; outline-offset: 2px; }
 .status { display: inline-flex; align-items: center; gap: 7px; color: var(--muted); font-size: .86rem; font-weight: 700; }
 .status::before { width: 8px; height: 8px; border-radius: 99px; content: ''; background: #a7b3b8; }
+.status.disconnected::before { background: #a7b3b8; }
 .status.connected { color: var(--teal-dark); }
 .status.connected::before { background: #25ab86; box-shadow: 0 0 0 3px #def3eb; }
+.status.connecting::before { background: #3385c6; box-shadow: 0 0 0 3px #e3f0fb; }
+.status.outdated::before, .status.error::before { background: #d89022; box-shadow: 0 0 0 3px #fff0d3; }
 .hero { position: relative; overflow: hidden; display: flex; justify-content: space-between; align-items: center; gap: 24px; padding: clamp(24px, 5vw, 54px); border-radius: 26px; background: #dff2ef; }
 .hero::after { position: absolute; right: 7%; bottom: -90px; width: 270px; height: 270px; border: 35px solid rgba(12,139,131,.08); border-radius: 50%; content: ''; }
 .hero-copy { position: relative; z-index: 1; max-width: 600px; }
@@ -153,6 +159,22 @@ p { line-height: 1.55; }
 .rule-arrow { color: var(--teal); font-size: 26px; }
 .feedback { margin-top: 16px; }
 .log { max-height: 150px; overflow: auto; padding: 12px; border-radius: 10px; background: #152e3b; color: #d1e5e6; font: .78rem/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+.app-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 18px; background: var(--paper); color: var(--ink); box-shadow: 0 24px 80px rgba(24,60,87,.24); }
+.app-dialog::backdrop { background: rgba(15,35,46,.52); backdrop-filter: blur(2px); }
+.dialog-head { display: flex; justify-content: space-between; align-items: start; gap: 16px; margin-bottom: 16px; }
+.dialog-head h2 { margin: 0; }
+.device-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(180px, 1fr)); gap: 10px; margin: 18px 0 24px; }
+.device-details div { padding: 12px; border: 1px solid var(--line); border-radius: 12px; background: #fbfdfd; }
+.device-details dt { color: var(--muted); font-size: .82rem; }
+.device-details dd { margin: 4px 0 0; font-weight: 700; }
+.config-json { max-height: 300px; }
+.history-dialog { width: min(900px, calc(100vw - 32px)); }
+.communication-history-log { max-height: min(55vh, 560px); }
+.firmware-screen { max-width: 860px; margin: 24px auto; }
+.firmware-steps { display: grid; gap: 14px; padding-left: 24px; margin: 22px 0; }
+.firmware-steps li { padding-left: 5px; line-height: 1.6; }
+.flash-progress { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
+.flash-progress progress { width: 100%; }
 .footer-note { margin-top: 30px; color: var(--muted); font-size: .82rem; text-align: center; }
 .hidden { display: none !important; }
 

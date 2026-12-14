@@ -12,7 +12,8 @@ import {
 } from './circuit/CircuitBoard';
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
-import { sendCommand, type SerialTransport } from './transport/SerialTransport';
+import { sendCommand, type SerialTrafficDirection, type SerialTransport } from './transport/SerialTransport';
+import { redactCommunicationLine } from './transport/communicationHistory';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
 import { WebSerialTransport } from './transport/WebSerialTransport';
@@ -23,9 +24,12 @@ if (!root) throw new Error('app_root_missing');
 const store = new ProjectStore();
 let currentProjectId: string | undefined;
 let tab: 'circuit' | 'automation' | 'test' = 'circuit';
+let activeScreen: 'project' | 'firmware' = 'project';
+let activeDialog: 'device-info' | 'history' | undefined;
 let transport: SerialTransport | undefined;
 let connected = false;
 let compatible = false;
+let connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'outdated' | 'error' = 'disconnected';
 let storageReady = false;
 let connectionText = 'Desconectado';
 let boardInfo = 'Conectá una placa ESP32 por USB.';
@@ -42,6 +46,15 @@ let commandQueue: Promise<void> = Promise.resolve();
 let sensorPollingTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingBusy = false;
 let sensorPollingFailed = false;
+let deviceInfoLoading = false;
+let deviceInfoError = '';
+let deviceStatus: Record<string, unknown> | undefined;
+let deviceConfig: unknown;
+let communicationHistory: Array<{
+  timestamp: string;
+  direction: SerialTrafficDirection | 'firmware';
+  message: string;
+}> = [];
 let selectedWirePeripheral: CircuitComponentType | undefined;
 let draggingPaletteComponent: { type: CircuitComponentType; pointerId: number } | undefined;
 let draggingComponent: {
@@ -70,6 +83,49 @@ const escapeHtml = (value: string) =>
     '"': '&quot;',
     "'": '&#39;',
   })[character]!);
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function recordCommunication(direction: SerialTrafficDirection | 'firmware', line: string) {
+  const message = redactCommunicationLine(line);
+  communicationHistory.push({ timestamp: new Date().toISOString(), direction, message });
+  const history = document.querySelector<HTMLElement>('#communication-history-log');
+  if (history) history.textContent = communicationHistoryMarkup();
+}
+
+function communicationHistoryMarkup(): string {
+  return communicationHistory
+    .map(({ timestamp, direction, message }) => {
+      const label = direction === 'sent' ? 'ENVIADO' : direction === 'received' ? 'RECIBIDO' : 'FIRMWARE';
+      return `${new Date(timestamp).toLocaleString('es-AR')} [${label}] ${message}`;
+    })
+    .join('\n');
+}
+
+function connectionStatusLabel(): string {
+  switch (connectionStatus) {
+    case 'connecting': return 'Conectando';
+    case 'connected': return 'Conectado';
+    case 'outdated': return 'Firmware o esquema desactualizado/incompatible';
+    case 'error': return 'Error de conexión';
+    default: return 'Desconectado';
+  }
+}
+
+function formatUptime(value: unknown): string {
+  if (typeof value !== 'number' || !Number.isFinite(value) || value < 0) return 'No disponible';
+  const seconds = Math.floor(value / 1000);
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const remainingSeconds = seconds % 60;
+  return hours
+    ? `${hours} h ${minutes} min`
+    : minutes
+      ? `${minutes} min ${remainingSeconds} s`
+      : `${remainingSeconds} s`;
+}
 
 function currentProject(): ProjectRecord | undefined {
   return currentProjectId ? store.get(currentProjectId) : undefined;
@@ -255,6 +311,10 @@ function removeCircuitComponent(type: CircuitComponentType): void {
 function connect(t: SerialTransport): Promise<void> {
   return (async () => {
     try {
+      connectionStatus = 'connecting';
+      connectionText = 'Conectando';
+      t.onTraffic((direction, line) => recordCommunication(direction, line));
+      render();
       await t.connect();
       transport = t;
       runtimeStateAvailable = false;
@@ -266,7 +326,9 @@ function connect(t: SerialTransport): Promise<void> {
       t.onDisconnect(() => {
         connected = false;
         compatible = false;
+        connectionStatus = 'disconnected';
         runtimeStateAvailable = false;
+        if (activeDialog === 'device-info') activeDialog = undefined;
         connectionText = 'Se desconectó el cable, revisá la conexión';
         boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
         syncText = 'No verificable';
@@ -276,12 +338,14 @@ function connect(t: SerialTransport): Promise<void> {
       sensorPollingFailed = false;
       const ping = await sendToDevice(t, { cmd: 'ping' });
       if (ping.ok !== true || ping.pong !== true) {
+        connectionStatus = 'error';
         boardInfo = 'Puerto abierto, pero la placa no respondió al ping.';
         render();
         return;
       }
       const status = await sendToDevice(t, { cmd: 'get_status' });
       compatible = status.fw === '0.0.2' && status.schemaVersion === '1.0';
+      connectionStatus = compatible ? 'connected' : 'outdated';
       storageReady = status.storageReady === true;
       boardInfo = compatible
         ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}`
@@ -291,6 +355,7 @@ function connect(t: SerialTransport): Promise<void> {
       render();
       print(JSON.stringify(status));
     } catch (error) {
+      connectionStatus = 'error';
       if (connected) {
         compatible = false;
         boardInfo = `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}`;
@@ -451,10 +516,6 @@ function testMarkup(project: ProjectRecord): string {
       <p id="board-info" class="muted">${escapeHtml(boardInfo)}</p>
       <p>Estado de sincronización: <strong>${escapeHtml(syncText)}</strong></p>
       ${runtimeStatusMarkup()}
-      <div class="action-line">
-        <button data-action="connect-usb">Conectar por USB</button>
-        <button class="secondary" data-action="ping" ${connected ? '' : 'disabled'}>Probar conexión</button>
-      </div>
       ${compatible && !storageReady ? `
         <div class="warning" style="margin-top:14px">
           El ESP32 no puede montar su almacenamiento. La inicialización puede borrar datos inaccesibles de la placa; tus proyectos locales no se modifican.
@@ -470,12 +531,6 @@ function testMarkup(project: ProjectRecord): string {
           <button class="secondary" data-action="pause-board">Pausar</button>
         </div>
       ` : ''}
-      <div class="hint" style="margin-top:18px">
-        <strong>Firmware AulaBot</strong>
-        <p>El instalador usa un binario incluido para trabajar offline y no borra LittleFS. Si el ESP32 no entra en modo de arranque, seguí la guía de BOOT y reintentá manualmente.</p>
-        <button class="secondary" data-action="flash" ${flashInProgress ? 'disabled' : ''}>${flashInProgress ? 'Instalando firmware…' : 'Instalar / actualizar firmware'}</button>
-        ${flashInProgress ? `<div style="margin-top:12px"><progress id="flash-progress" max="100" value="${flashProgress}" style="width:100%"></progress><span id="flash-progress-label">${flashProgress}%</span></div>` : ''}
-      </div>
     </div>
     <div class="action-line"><button class="secondary" data-action="go-automation">← Automatización</button></div>
   `;
@@ -528,6 +583,85 @@ function workspaceMarkup(project: ProjectRecord): string {
     <div class="action-line"><button class="secondary" data-action="back-library">← Biblioteca</button></div>`;
 }
 
+function deviceInfoMarkup(): string {
+  const status = deviceStatus;
+  const configMarkup = status?.configLoaded === true
+    ? deviceConfig === undefined
+      ? '<p class="muted">No se pudo leer la configuración instalada.</p>'
+      : `<pre class="log config-json">${escapeHtml(JSON.stringify(deviceConfig, null, 2))}</pre>`
+    : '<p class="muted">La placa no tiene una configuración instalada.</p>';
+  return `
+    <dialog class="app-dialog" aria-labelledby="device-info-title" data-testid="device-info-dialog">
+      <div class="dialog-head">
+        <div><p class="eyebrow">ESP32 conectado</p><h2 id="device-info-title">Información del dispositivo</h2></div>
+        <button class="ghost" data-action="close-dialog" aria-label="Cerrar información">×</button>
+      </div>
+      ${deviceInfoLoading ? '<p role="status">Consultando la placa…</p>' : ''}
+      ${deviceInfoError ? `<div class="error" role="alert">${escapeHtml(deviceInfoError)}</div>` : ''}
+      ${status ? `
+        <dl class="device-details">
+          <div><dt>Firmware</dt><dd>${escapeHtml(String(status.fw ?? 'No disponible'))}</dd></div>
+          <div><dt>Versión de esquema</dt><dd>${escapeHtml(String(status.schemaVersion ?? 'No disponible'))}</dd></div>
+          <div><dt>Almacenamiento</dt><dd>${status.storageReady === true ? 'Listo' : status.storageReady === false ? 'No disponible' : 'Desconocido'}</dd></div>
+          <div><dt>Configuración instalada</dt><dd>${status.configLoaded === true ? 'Sí' : 'No'}</dd></div>
+          <div><dt>Ejecución</dt><dd>${status.safeMode === true ? 'Pausada' : status.safeMode === false ? 'Activa' : 'Desconocida'}</dd></div>
+          <div><dt>Tiempo encendido</dt><dd>${escapeHtml(formatUptime(status.uptimeMs))}</dd></div>
+        </dl>
+        <h3>Configuración instalada</h3>
+        <p class="warning">Se mostrarán todos los valores de la placa, incluidas las credenciales Wi-Fi.</p>
+        ${configMarkup}
+      ` : ''}
+      <div class="action-line">
+        <button class="secondary" data-action="refresh-device-info" ${deviceInfoLoading ? 'disabled' : ''}>Actualizar información</button>
+        <button data-action="close-dialog">Cerrar</button>
+      </div>
+    </dialog>`;
+}
+
+function historyDialogMarkup(): string {
+  return `
+    <dialog class="app-dialog history-dialog" aria-labelledby="history-title" data-testid="history-dialog">
+      <div class="dialog-head">
+        <div><p class="eyebrow">Sesión actual</p><h2 id="history-title">Historial de comunicación</h2></div>
+        <button class="ghost" data-action="close-dialog" aria-label="Cerrar historial">×</button>
+      </div>
+      <p class="muted">Las contraseñas Wi‑Fi se redactan. El historial no se conserva al recargar la página.</p>
+      ${communicationHistory.length
+        ? `<pre class="log communication-history-log" id="communication-history-log">${escapeHtml(communicationHistoryMarkup())}</pre>`
+        : '<p class="muted">Todavía no hay mensajes de comunicación en esta sesión.</p>'}
+      <div class="action-line">
+        <button class="secondary" data-action="clear-history" ${communicationHistory.length ? '' : 'disabled'}>Limpiar historial</button>
+        <button class="secondary" data-action="export-history" ${communicationHistory.length ? '' : 'disabled'}>Exportar historial</button>
+        <button data-action="close-dialog">Cerrar</button>
+      </div>
+    </dialog>`;
+}
+
+function firmwareMarkup(): string {
+  return `
+    <section class="step-panel firmware-screen" data-testid="firmware-screen">
+      <p class="eyebrow">Mantenimiento del ESP32</p>
+      <h1>Actualizar firmware</h1>
+      <p class="muted">Instalá el firmware AulaBot incluido en esta PWA en la placa conectada. La configuración y los proyectos guardados en LittleFS no se borran.</p>
+      <ol class="firmware-steps">
+        <li><strong>Confirmá la conexión.</strong> La placa debe aparecer como conectada y con firmware incompatible. El actualizador reutiliza el mismo puerto serie autorizado al conectar; no abre otro selector de dispositivo.</li>
+        <li><strong>Iniciá la actualización.</strong> AulaBot liberará el puerto para flashear. Si la placa no entra en modo de arranque, mantené presionado BOOT durante la conexión y soltalo cuando comience el flasheo.</li>
+        <li><strong>Esperá la verificación.</strong> No cierres la página ni desconectes la placa. Al terminar, AulaBot se reconectará y comprobará la versión; no enviará ni iniciará tu proyecto automáticamente.</li>
+      </ol>
+      <div class="warning">El flasheo conserva LittleFS y los proyectos locales. La actualización debe iniciarse explícitamente y puede requerir mantener BOOT.</div>
+      ${flashInProgress ? `<div class="flash-progress" role="status"><progress id="flash-progress" max="100" value="${flashProgress}"></progress><span id="flash-progress-label">${flashProgress}%</span></div>` : ''}
+      ${feedback ? `<div class="feedback ${feedbackKind === 'error' ? 'error' : feedbackKind === 'warning' ? 'warning' : 'hint'}" role="status">${escapeHtml(feedback)}</div>` : ''}
+      <div class="action-line">
+        ${flashInProgress
+          ? ''
+          : connectionStatus === 'outdated' && connected
+          ? '<button class="primary" data-action="flash" data-testid="flash-firmware">Actualizar firmware</button>'
+          : `<p class="muted">${connected ? 'El firmware es compatible; no hace falta actualizarlo.' : 'Conectá nuevamente la placa para verificar y actualizar el firmware.'}</p>`}
+        <button class="secondary" data-action="show-project">Volver a la aplicación</button>
+      </div>
+    </section>`;
+}
+
 function readyClass(issue: string): string {
   return issue ? '' : 'connected';
 }
@@ -543,21 +677,43 @@ function render(): void {
 
   const project = currentProject();
   if (currentProjectId && !project) currentProjectId = undefined;
+  const statusLabel = connectionStatusLabel();
+  const connectLabel = connected ? 'Desconectar' : 'Conectar';
+  const screenActionMarkup = activeScreen === 'firmware'
+    ? `<button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
+      </button>`
+    : connectionStatus === 'outdated'
+      ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="Actualizar firmware" title="Actualizar firmware" data-testid="open-firmware">
+          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
+        </button>`
+      : '';
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></div>
         <div class="connection">
-          <span class="status ${connected ? 'connected' : ''}" data-testid="status">${escapeHtml(connectionText)}</span>
-          <button class="secondary" data-action="connect-usb" data-testid="connect-usb">USB</button>
-          <button class="ghost" data-action="ping" data-testid="ping" ${connected ? '' : 'disabled'}>Probar conexión</button>
+          <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
+          <button class="secondary icon-button" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
+          </button>
+          ${connected ? `<button class="secondary icon-button" data-action="show-device-info" data-testid="device-info" aria-label="Información del dispositivo" title="Información del dispositivo">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
+          </button>` : ''}
+          <button class="ghost icon-button" data-action="show-history" data-testid="communication-history" aria-label="Historial de comunicación" title="Historial de comunicación">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>
+          </button>
+          ${screenActionMarkup}
         </div>
       </header>
-      ${project ? workspaceMarkup(project) : libraryMarkup(projects)}
+      ${activeScreen === 'firmware' ? firmwareMarkup() : project ? workspaceMarkup(project) : libraryMarkup(projects)}
+      ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : ''}
       <div class="feedback" aria-live="polite"></div>
       ${logs.length ? `<details style="margin-top:24px"><summary class="muted">Registro de conexión</summary><pre class="log" id="log" data-testid="log">${escapeHtml(logs.join('\n'))}</pre></details>` : `<pre id="log" data-testid="log" class="hidden"></pre>`}
       <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.</p>
     </main>`;
+  const dialog = root!.querySelector<HTMLDialogElement>('dialog.app-dialog');
+  if (dialog && !dialog.open) dialog.showModal();
   refreshSensorPolling();
 }
 
@@ -622,6 +778,45 @@ function downloadProject(project: ProjectRecord): void {
   URL.revokeObjectURL(url);
 }
 
+async function openDeviceInfo(): Promise<void> {
+  if (!transport || !connected) throw new Error('Conectá el ESP32 antes de consultar su información.');
+  activeDialog = 'device-info';
+  deviceInfoLoading = true;
+  deviceInfoError = '';
+  deviceStatus = undefined;
+  deviceConfig = undefined;
+  render();
+  try {
+    const ping = await sendToDevice(transport, { cmd: 'ping' });
+    if (ping.ok !== true || ping.pong !== true) throw new Error('La placa no respondió al ping.');
+    const status = await sendToDevice(transport, { cmd: 'get_status' });
+    if (status.ok !== true) throw new Error(`No se pudo leer el estado (${String(status.error ?? 'error_desconocido')}).`);
+    deviceStatus = status;
+    if (status.configLoaded === true) {
+      const response = await sendToDevice(transport, { cmd: 'get_config' });
+      if (response.ok !== true || !isRecord(response.config)) {
+        throw new Error(`No se pudo leer la configuración instalada (${String(response.error ?? 'respuesta_invalida')}).`);
+      }
+      deviceConfig = response.config;
+    }
+  } catch (error) {
+    deviceInfoError = errorText(error);
+  } finally {
+    deviceInfoLoading = false;
+    render();
+  }
+}
+
+function downloadCommunicationHistory(): void {
+  const blob = new Blob([JSON.stringify(communicationHistory, null, 2)], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'aulabot-communication-history.json';
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 async function handleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.action;
   stopSensorPolling();
@@ -660,6 +855,27 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       if (project) downloadProject(project);
     } else if (action === 'import-project') {
       root!.querySelector<HTMLInputElement>('#import-file')?.click();
+    } else if (action === 'show-firmware') {
+      activeScreen = 'firmware';
+      feedback = '';
+      render();
+    } else if (action === 'show-project') {
+      activeScreen = 'project';
+      feedback = '';
+      render();
+    } else if (action === 'show-device-info' || action === 'refresh-device-info') {
+      await openDeviceInfo();
+    } else if (action === 'show-history') {
+      activeDialog = 'history';
+      render();
+    } else if (action === 'close-dialog') {
+      activeDialog = undefined;
+      render();
+    } else if (action === 'clear-history') {
+      communicationHistory = [];
+      render();
+    } else if (action === 'export-history') {
+      downloadCommunicationHistory();
     } else if (action === 'navigate') {
       tab = button.dataset.tab as typeof tab;
       feedback = '';
@@ -711,9 +927,20 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         }
       }
     } else if (action === 'connect-usb') {
-      tab = currentProject() ? 'test' : tab;
-      render();
-      await connect(new WebSerialTransport());
+      if (connected) {
+        await transport?.disconnect();
+        transport = undefined;
+        connected = false;
+        compatible = false;
+        connectionStatus = 'disconnected';
+        connectionText = 'Desconectado';
+        boardInfo = 'Conectá una placa ESP32 por USB.';
+        syncText = 'No verificable';
+        activeDialog = undefined;
+        render();
+      } else {
+        await connect(new WebSerialTransport());
+      }
     } else if (action === 'ping') {
       if (!transport) throw new Error('not_connected');
       try {
@@ -727,17 +954,25 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         );
       }
     } else if (action === 'flash') {
+      const connectedTransport = transport;
+      if (!connected || connectionStatus !== 'outdated' || !(connectedTransport instanceof WebSerialTransport)) {
+        throw new Error('Conectá un ESP32 con firmware incompatible antes de iniciar la actualización.');
+      }
+      const selectedPort = connectedTransport.getConnectedPort();
       if (!window.confirm('Se escribirá el firmware AulaBot en el ESP32. La PWA no borrará LittleFS ni tus proyectos locales. ¿Continuar?')) return;
-      if (transport && connected) await transport.disconnect();
+      await connectedTransport.disconnect();
       transport = undefined;
       connected = false;
       compatible = false;
+      connectionStatus = 'connecting';
       connectionText = 'Preparando flasheo';
+      activeScreen = 'firmware';
       flashInProgress = true;
       flashProgress = 0;
       render();
       try {
         const result = await flashFirmware(
+          selectedPort,
           (progress) => {
             flashProgress = progress;
             const progressElement = document.querySelector<HTMLProgressElement>('#flash-progress');
@@ -745,18 +980,22 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
             if (progressElement) progressElement.value = progress;
             if (label) label.textContent = `${progress}%`;
           },
-          (message) => print(message),
+          (message) => {
+            recordCommunication('firmware', message);
+            print(message);
+          },
         );
         connectionText = 'Firmware instalado';
         boardInfo = `AulaBot ${result.firmwareVersion} instalado. Reconectando y verificando…`;
-        flashInProgress = false;
         render();
         await new Promise((resolve) => setTimeout(resolve, 1200));
         await connect(new WebSerialTransport(115200, result.port));
+        flashInProgress = false;
         if (compatible) setFeedback(`Firmware AulaBot ${result.firmwareVersion} verificado. El proyecto no se envió ni se inició.`, 'hint');
         else setFeedback('El flasheo terminó, pero no se pudo verificar el firmware. Revisá la conexión y probá de nuevo.', 'warning');
       } catch (error) {
         flashInProgress = false;
+        connectionStatus = 'error';
         connectionText = 'Flasheo no completado';
         const message = errorText(error);
         const bootHelp = /connect|timeout|sync/i.test(message)
@@ -808,6 +1047,13 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     refreshSensorPolling();
   }
 }
+
+root.addEventListener('cancel', (event) => {
+  if (!(event.target instanceof HTMLDialogElement)) return;
+  event.preventDefault();
+  activeDialog = undefined;
+  render();
+}, true);
 
 root.addEventListener('click', (event) => {
   const target = event.target;

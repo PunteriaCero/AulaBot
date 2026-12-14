@@ -15,6 +15,21 @@ describe('VirtualSerialTransport + sendCommand', () => {
     expect(await sendCommand(t, { cmd: 'ping' })).toEqual({ ok: true, pong: true });
   });
 
+  it('registra líneas enviadas y recibidas, incluidos logs de arranque', async () => {
+    const t = new VirtualSerialTransport(() => ['ets boot', '{"ok":true,"pong":true}']);
+    const traffic: Array<[string, string]> = [];
+    t.onTraffic((direction, line) => traffic.push([direction, line]));
+    await t.connect();
+
+    await sendCommand(t, { cmd: 'ping' });
+
+    expect(traffic).toEqual([
+      ['sent', '{"cmd":"ping"}'],
+      ['received', 'ets boot'],
+      ['received', '{"ok":true,"pong":true}'],
+    ]);
+  });
+
   it('da timeout si la placa no responde', async () => {
     const t = new VirtualSerialTransport(() => null);
     await t.connect();

@@ -163,15 +163,17 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Tras abrir el puerto, la PWA verifica `ping` y consulta `get_status`. Un puerto abierto no prueba que el firmware sea AulaBot.
 - Si Web Serial no está disponible, se explica que se requiere un navegador compatible para conectar la placa.
 - Si la placa no responde o informa firmware/esquema incompatible, se bloquea el envío del proyecto y se ofrece el paso **Actualizar firmware**.
-- `get_config_hash` compara la configuración activa sin transferir su contenido. `get_config` no forma parte del flujo MVP.
+- `get_config_hash` compara la configuración activa sin transferir su contenido y sigue siendo el mecanismo para mostrar sincronización.
+- El diálogo de información del dispositivo usa `get_config` para leer la configuración instalada cuando `configLoaded` es verdadero; la lectura no modifica la placa.
 
 ### 5.7 Flasheo desde la PWA
 
 - La PWA empaqueta una imagen de firmware precompilada, versionada y disponible offline.
-- El flasheo se inicia solo desde una acción explícita con información de la placa y una confirmación.
+- La acción para actualizar firmware solo aparece cuando la PWA detecta firmware o esquema incompatible. Abre una pantalla dedicada con confirmación; no forma parte de **Enviar proyecto**.
+- La actualización reutiliza el puerto serie ya conectado y autorizado; no vuelve a solicitar selección de dispositivo. La pantalla guía el uso del botón BOOT cuando haga falta, el progreso y la verificación posterior.
 - Si la conexión no entra en modo de arranque, la PWA explica cómo mantener BOOT y permite un reintento manual; no reintenta en bucle.
 - No se borra LittleFS por defecto. Si una operación requiere borrarlo, se advierte y se pide confirmación; el proyecto local permanece disponible para recargar.
-- Al terminar se reconecta y verifica la versión. La PWA regresa al proyecto; no envía ni inicia automáticamente su configuración.
+- Al terminar se reconecta y verifica la versión. La PWA no envía ni inicia automáticamente la configuración del proyecto.
 
 ### 5.8 Enviar, iniciar y observar
 
@@ -181,6 +183,14 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - La PWA consulta `get_config_hash` para mostrar **sincronizada**, **pendiente de envío** o **no verificable**. Una huella no equivale a leer/editar la configuración de la placa.
 - **Iniciar** y **Pausar** son acciones explícitas y separadas. Al reiniciar, el firmware reanuda la última configuración válida con automatizaciones habilitadas.
 - Si se desconecta el USB durante la ejecución, la placa continúa y la PWA marca que ya no recibe monitoreo.
+
+### 5.9 Estado, información del dispositivo e historial serie
+
+- El encabezado muestra un indicador sin texto; su tooltip y nombre accesible describen el estado. Desconectado es gris, conectando azul, compatible conectado verde, e incompatibilidad de firmware/esquema o error de conexión ámbar.
+- El botón de conexión alterna entre **Conectar** y **Desconectar**. La información del dispositivo solo se ofrece con el puerto conectado e incluye versiones, almacenamiento, configuración cargada, estado de ejecución, tiempo encendido y configuración leída con `get_config`.
+- La configuración se muestra completa, incluidos los valores Wi-Fi. El usuario debe tener la placa bajo su control al consultar y mostrar esos datos.
+- El historial está disponible conectado o desconectado durante la sesión actual. Registra líneas serie enviadas/recibidas y progreso textual del flasheo, con fecha/hora y dirección; no registra el payload binario del firmware.
+- El historial redacta `device.wifi.password` tanto en pantalla como en la exportación JSON; permite limpiar y exportar y no se conserva al recargar la PWA.
 
 ## 6. Modelo de datos y protocolo del MVP
 
@@ -197,6 +207,9 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 
 | Situación | Comportamiento esperado |
 |---|---|
+| ESP32 desconectado, conectando o conectado compatible | El indicador del encabezado usa gris, azul o verde respectivamente y explica su estado mediante tooltip. |
+| Firmware/schema incompatible o error de conexión | El indicador usa ámbar; ante incompatibilidad se bloquea el envío y se ofrece la pantalla dedicada de actualización. |
+| Historial de comunicación con credenciales Wi-Fi | Se redacta `device.wifi.password` en pantalla y exportación; el historial no persiste tras recargar. |
 | Proyecto incompleto | Se guarda localmente; se indican pasos pendientes y se bloquean validación/envío. |
 | Pin prohibido, ocupado o incompatible | Se marca el componente/pin y se ofrece corregirlo; no se escanea ni fuerza otra opción. |
 | Navegador sin Web Serial o permiso denegado | Explicar que para probar el proyecto se requiere Web Serial y una ESP32 compatible. |
@@ -220,14 +233,16 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 6. El formulario crea la regla botón presionado → `toggle_led`; el LED inicia apagado y una pulsación estable genera una sola alternancia.
 7. La prueba funcional requiere una ESP32 compatible; la PWA no muestra un modo simulador ni una opción de placa virtual. El transporte virtual existe solo en las pruebas automatizadas.
 8. El proyecto local es el mismo `Config` que se valida y envía al ESP32, sin crear una variante de simulación.
-9. Antes de enviar al hardware, la PWA detecta firmware incompatible, bloquea el envío y permite abrir el paso explícito de flasheo.
-10. El flasheo usa el binario incluido, presenta progreso y guía BOOT si hace falta; no borra LittleFS sin advertir y confirmar.
+9. Antes de enviar al hardware, la PWA detecta firmware incompatible, bloquea el envío y permite abrir la pantalla dedicada de actualización.
+10. La pantalla dedicada de actualización usa el binario incluido, guía el puerto y BOOT, presenta progreso y verificación; no borra LittleFS sin advertir y confirmar.
 11. Tras flashear, la PWA verifica firmware y no envía ni inicia automáticamente la configuración.
 12. El envío exige validación y confirmación; guarda la configuración, informa su hash y deja la automatización pausada.
 13. Iniciar/Pausar son acciones distintas; la automatización activa continúa en la placa al desconectar USB y se reanuda tras reiniciar.
 14. Un hash coincidente indica configuración sincronizada; ante hash distinto o no verificable, la UI nunca afirma sincronización.
 15. La exportación e importación conservan proyectos y borradores; un nombre repetido no reemplaza datos existentes.
 16. Un alumno puede completar el flujo sin terminal con una ESP32 compatible, guardar/exportar el proyecto y comprender el estado de sincronización.
+17. El detalle del dispositivo lee y muestra la configuración instalada; el historial permite revisar, limpiar y exportar la comunicación de la sesión con contraseñas Wi-Fi redactadas.
+18. La acción de actualización solo está disponible ante firmware/schema incompatible y reutiliza el puerto conectado sin volver a abrir el selector de dispositivo.
 
 ## 9. Decisiones para etapas posteriores
 

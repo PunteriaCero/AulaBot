@@ -56,4 +56,28 @@ describe('WebSerialTransport', () => {
     await expect(transport.connect()).resolves.toBeUndefined();
     await transport.disconnect();
   });
+
+  it('reuses the connected port without requesting device selection again', async () => {
+    const port = {
+      open: vi.fn().mockResolvedValue(undefined),
+      readable: new ReadableStream<Uint8Array>(),
+      writable: new WritableStream<Uint8Array>(),
+      setSignals: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    const requestPort = vi.fn().mockResolvedValue(port);
+    vi.stubGlobal('navigator', { serial: { requestPort } });
+
+    const connection = new WebSerialTransport();
+    await connection.connect();
+    const selectedPort = connection.getConnectedPort();
+    await connection.disconnect();
+
+    const flasherConnection = new WebSerialTransport(115200, selectedPort);
+    await flasherConnection.connect();
+
+    expect(requestPort).toHaveBeenCalledTimes(1);
+    await flasherConnection.disconnect();
+  });
 });

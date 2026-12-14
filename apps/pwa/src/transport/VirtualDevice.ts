@@ -35,6 +35,10 @@ export function createVirtualDevice(): VirtualDeviceHandler {
           safeMode,
           uptimeMs: 0,
         });
+      case 'get_config':
+        return config
+          ? JSON.stringify({ ok: true, config })
+          : JSON.stringify({ ok: false, error: 'invalid_config' });
       case 'get_config_hash':
         return JSON.stringify({ ok: true, configLoaded: Boolean(config), configHash: configHash ?? null });
       case 'get_runtime_state':

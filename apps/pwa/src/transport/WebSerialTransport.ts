@@ -9,6 +9,7 @@ export class WebSerialTransport implements SerialTransport {
   private lines: string[] = [];
   private buffer = '';
   private disconnectCbs: Array<() => void> = [];
+  private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
 
   constructor(private baudRate = 115200, private readonly selectedPort?: SerialPort) {}
 
@@ -29,6 +30,7 @@ export class WebSerialTransport implements SerialTransport {
   async write(line: string) {
     if (!this.writer) throw new Error('not_connected');
     await this.writer.write(new TextEncoder().encode(line + '\n'));
+    this.notifyTraffic('sent', line);
   }
 
   async readLine(timeoutMs = 2000) {
@@ -72,8 +74,22 @@ export class WebSerialTransport implements SerialTransport {
     if (cleanupError) throw cleanupError;
   }
 
+  getConnectedPort(): SerialPort {
+    if (!this.port || !this.reader || !this.writer) throw new Error('not_connected');
+    return this.port;
+  }
+
   onDisconnect(cb: () => void) {
     this.disconnectCbs.push(cb);
+  }
+
+  onTraffic(cb: (direction: 'sent' | 'received', line: string) => void) {
+    this.trafficCbs.push(cb);
+  }
+
+  private notifyTraffic(direction: 'sent' | 'received', line: string) {
+    if (!line) return;
+    this.trafficCbs.forEach((cb) => cb(direction, line));
   }
 
   private notifyDisconnect() {
@@ -88,6 +104,7 @@ export class WebSerialTransport implements SerialTransport {
         this.buffer += value;
         const parts = this.buffer.split(/\r?\n/);
         this.buffer = parts.pop() ?? '';
+        parts.forEach((line) => this.notifyTraffic('received', line));
         this.lines.push(...parts);
       }
     } catch {

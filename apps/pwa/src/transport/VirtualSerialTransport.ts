@@ -7,6 +7,7 @@ export class VirtualSerialTransport implements SerialTransport {
   private queue: string[] = [];
   private waiters: Array<(line: string) => void> = [];
   private disconnectCbs: Array<() => void> = [];
+  private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
   private connected = false;
 
   constructor(private handler: DeviceHandler = defaultDevice) {}
@@ -17,6 +18,7 @@ export class VirtualSerialTransport implements SerialTransport {
 
   async write(line: string) {
     if (!this.connected) throw new Error('not_connected');
+    this.notifyTraffic('sent', line);
     const reply = await this.handler(line);
     for (const l of reply === null ? [] : Array.isArray(reply) ? reply : [reply]) this.push(l);
   }
@@ -45,6 +47,10 @@ export class VirtualSerialTransport implements SerialTransport {
     this.disconnectCbs.push(cb);
   }
 
+  onTraffic(cb: (direction: 'sent' | 'received', line: string) => void) {
+    this.trafficCbs.push(cb);
+  }
+
   /** Simula que se desenchufa el cable USB. */
   unplug() {
     this.connected = false;
@@ -52,9 +58,15 @@ export class VirtualSerialTransport implements SerialTransport {
   }
 
   private push(line: string) {
+    this.notifyTraffic('received', line);
     const w = this.waiters.shift();
     if (w) w(line);
     else this.queue.push(line);
+  }
+
+  private notifyTraffic(direction: 'sent' | 'received', line: string) {
+    if (!line) return;
+    this.trafficCbs.forEach((cb) => cb(direction, line));
   }
 }
 

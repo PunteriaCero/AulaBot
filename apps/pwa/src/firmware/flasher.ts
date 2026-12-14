@@ -65,12 +65,12 @@ async function loadFirmwareBundle(): Promise<{ manifest: FirmwareManifest; files
 }
 
 export async function flashFirmware(
+  port: SerialPort,
   onProgress: (progress: number) => void,
   onLog: (message: string) => void,
 ): Promise<{ firmwareVersion: string; port: SerialPort }> {
   if (!('serial' in navigator)) throw new Error('Este navegador no permite flashear por USB. Usá Chrome o Edge de escritorio.');
   const { manifest, files } = await loadFirmwareBundle();
-  const port = await navigator.serial.requestPort();
   const serialTransport = new Transport(port, false);
   const sizes = manifest.images.map((image) => image.size);
   const totalSize = sizes.reduce((sum, size) => sum + size, 0);

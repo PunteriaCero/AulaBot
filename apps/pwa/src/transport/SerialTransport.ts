@@ -1,3 +1,5 @@
+export type SerialTrafficDirection = 'sent' | 'received';
+
 export interface SerialTransport {
   connect(): Promise<void>;
   /** Envía una línea (se agrega "\n"). */
@@ -6,6 +8,7 @@ export interface SerialTransport {
   readLine(timeoutMs?: number): Promise<string>;
   disconnect(): Promise<void>;
   onDisconnect(cb: () => void): void;
+  onTraffic(cb: (direction: SerialTrafficDirection, line: string) => void): void;
 }
 
 /** Envía un comando y devuelve la primera respuesta JSON, ignorando logs de arranque. */

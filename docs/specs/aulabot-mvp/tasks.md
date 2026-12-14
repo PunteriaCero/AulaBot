@@ -119,7 +119,7 @@ El simulador funcional botón/LED y la conexión de placa virtual se retiraron d
 - [x] Usar `esptool-js` sobre Web Serial; no flashear automáticamente al detectar incompatibilidad.
 - [x] Preservar LittleFS por defecto y mantener los proyectos locales.
 - [x] Si falla el modo de arranque, instruir cómo mantener BOOT y permitir reintento manual.
-- [x] Al completar, reconectar, consultar versión y volver al proyecto; no enviar ni iniciar automáticamente.
+- [x] Al completar, reconectar y consultar versión en la pantalla de firmware; no enviar ni iniciar automáticamente.
 - [ ] Añadir pruebas de estados de error y un procedimiento HIL para validar en ESP32.
 
 **Criterio de aceptación:** el firmware se instala desde la PWA sin internet, los fallos no provocan reintentos infinitos y los datos no se borran sin confirmación.
@@ -144,3 +144,16 @@ El simulador funcional botón/LED y la conexión de placa virtual se retiraron d
 - [x] Documentar requisitos de navegador/placa y pasos de recuperación de firmware.
 
 **Criterio de aceptación:** un alumno completa el flujo con una ESP32 compatible sin terminal, puede guardar/exportar el proyecto y comprende el estado de la placa.
+
+## T13. Completar diagnóstico y mantenimiento del dispositivo
+
+**Depende de:** T9, T10.
+
+- [x] Simplificar el encabezado con estados visuales y tooltips, controles Conectar/Desconectar e información/historial.
+- [x] Mostrar versiones, estado y configuración instalada completa mediante `get_config`.
+- [x] Mover el flasheo a una pantalla dedicada con guía, progreso y verificación posterior; reutilizar el puerto conectado y no volver a abrir el selector de dispositivo.
+- [x] Registrar comunicación serie de texto y progreso de flasheo durante la sesión, con limpiar/exportar y redacción de la contraseña Wi-Fi.
+- [x] Añadir pruebas focalizadas de transporte, lectura de configuración, estados e historial.
+- [x] Actualizar SPEC y contrato/documentación del protocolo.
+
+**Criterio de aceptación:** la información del dispositivo y la comunicación pueden consultarse desde la PWA; el envío del proyecto sigue limitándose a la configuración y no activa el flasheo.
