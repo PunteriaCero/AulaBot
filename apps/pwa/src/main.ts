@@ -23,7 +23,7 @@ if (!root) throw new Error('app_root_missing');
 
 const store = new ProjectStore();
 let currentProjectId: string | undefined;
-let tab: 'circuit' | 'automation' | 'test' = 'circuit';
+let tab: 'circuit' | 'automation' = 'circuit';
 let activeScreen: 'project' | 'firmware' = 'project';
 let activeDialog: 'device-info' | 'history' | undefined;
 let transport: SerialTransport | undefined;
@@ -34,6 +34,7 @@ let storageReady = false;
 let connectionText = 'Desconectado';
 let boardInfo = 'Conectá una placa ESP32 por USB.';
 let syncText = 'No verificable';
+let automationPaused: boolean | undefined;
 let feedback = '';
 let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
 let boardButtonPressed = false;
@@ -312,6 +313,7 @@ function connect(t: SerialTransport): Promise<void> {
     try {
       connectionStatus = 'connecting';
       connectionText = 'Conectando';
+      automationPaused = undefined;
       t.onTraffic((direction, line) => recordCommunication(direction, line));
       render();
       await t.connect();
@@ -331,6 +333,7 @@ function connect(t: SerialTransport): Promise<void> {
         connectionText = 'Se desconectó el cable, revisá la conexión';
         boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
         syncText = 'No verificable';
+        automationPaused = undefined;
         render();
       });
       render();
@@ -346,6 +349,7 @@ function connect(t: SerialTransport): Promise<void> {
       compatible = status.fw === '0.0.2' && status.schemaVersion === '1.0';
       connectionStatus = compatible ? 'connected' : 'outdated';
       storageReady = status.storageReady === true;
+      automationPaused = typeof status.safeMode === 'boolean' ? status.safeMode : undefined;
       boardInfo = compatible
         ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}`
         : 'Puerto abierto, pero el firmware o el esquema no son compatibles.';
@@ -381,18 +385,46 @@ async function checkSync(): Promise<void> {
   syncText = response.configHash === localHash ? 'Sincronizada' : 'Pendiente de envío';
 }
 
-async function sendProjectConfig(testOnly = false): Promise<void> {
+async function refreshAutomationPaused(): Promise<boolean> {
+  if (!transport || !compatible) {
+    automationPaused = undefined;
+    throw new Error('Conectá primero un ESP32 compatible.');
+  }
+  const status = await sendToDevice(transport, { cmd: 'get_status' });
+  if (typeof status.safeMode !== 'boolean') {
+    automationPaused = undefined;
+    throw new Error('No se pudo verificar el estado de las automatizaciones.');
+  }
+  automationPaused = status.safeMode;
+  return automationPaused;
+}
+
+async function initializeStorage(): Promise<boolean> {
+  if (!transport || !compatible || storageReady) {
+    throw new Error('El almacenamiento no requiere inicialización.');
+  }
+  if (!window.confirm('El sistema de archivos de la placa no se pudo montar. Formatearlo puede borrar los datos inaccesibles que queden en LittleFS. Tus proyectos locales se conservan. ¿Inicializar?')) return false;
+  const response = await sendToDevice(transport, { cmd: 'format_storage', confirm: true });
+  if (response.ok !== true) throw new Error(`No se pudo inicializar LittleFS (${String(response.error ?? 'error_desconocido')}).`);
+  const status = await sendToDevice(transport, { cmd: 'get_status' });
+  storageReady = status.storageReady === true;
+  if (!storageReady) throw new Error('LittleFS respondió a la inicialización, pero sigue sin estar disponible.');
+  await checkSync();
+  return true;
+}
+
+async function sendProjectConfig(): Promise<void> {
   const project = currentProject();
   if (!project || !transport || !compatible) throw new Error('Conectá una placa compatible antes de enviar.');
   if (!storageReady) throw new Error('El almacenamiento de la placa no está inicializado. Confirmá su inicialización primero.');
   const issue = configValidationMessage(project.config);
-  if (issue && !(testOnly && circuitReady(project.config))) throw new Error(issue);
-  const actionText = testOnly ? 'Se preparará el circuito para pruebas y quedará pausado.' : 'La placa quedará pausada.';
-  if (!window.confirm(`Se reemplazará la configuración de la placa con “${project.projectName}”. ${actionText} ¿Continuar?`)) return;
+  if (issue) throw new Error(issue);
+  if (!window.confirm(`Se reemplazará la configuración de la placa con “${project.projectName}”. La placa quedará pausada. ¿Continuar?`)) return;
   const response = await sendToDevice(transport, { cmd: 'set_config', config: project.config });
   if (response.ok !== true) throw new Error(`La placa rechazó el proyecto (${String(response.error ?? 'error_desconocido')}).`);
   await checkSync();
   if (syncText !== 'Sincronizada') throw new Error('La configuración se guardó, pero no se pudo verificar el hash.');
+  await refreshAutomationPaused();
   setFeedback(`Proyecto enviado y verificado (${String(response.configHash)}). La automatización quedó pausada.`, 'hint');
 }
 
@@ -404,8 +436,15 @@ function libraryMarkup(projects: ProjectRecord[]): string {
           <h3>${escapeHtml(project.projectName)}</h3>
           <p>Actualizado ${new Date(project.updatedAt).toLocaleDateString('es-AR')}</p>
           <div class="card-actions">
-            <button data-action="open-project" data-id="${escapeHtml(project.projectId)}">Continuar</button>
-            <button class="ghost" data-action="export-project" data-id="${escapeHtml(project.projectId)}" aria-label="Exportar ${escapeHtml(project.projectName)}">⇩</button>
+            <button data-action="open-project" data-id="${escapeHtml(project.projectId)}">Abrir proyecto</button>
+            <details class="project-menu">
+              <summary aria-label="Acciones para ${escapeHtml(project.projectName)}" title="Acciones del proyecto">⋮</summary>
+              <div class="project-menu-items" role="menu">
+                <button role="menuitem" data-action="rename-project" data-id="${escapeHtml(project.projectId)}">Cambiar nombre</button>
+                <button role="menuitem" data-action="export-project" data-id="${escapeHtml(project.projectId)}">Exportar JSON</button>
+                <button class="danger" role="menuitem" data-action="delete-project" data-id="${escapeHtml(project.projectId)}">Eliminar</button>
+              </div>
+            </details>
           </div>
         </article>`).join('')}</div>`
     : `<div class="empty-state"><div style="font-size:2.4rem">🛠️</div><h3>Tu primer invento empieza acá</h3><p>Creá un proyecto y armá una actividad con botón y LED.</p></div>`;
@@ -435,7 +474,7 @@ function circuitMarkup(project: ProjectRecord): string {
   const hasLed = project.config.peripherals.some((item) => item.type === 'led');
   const ready = hasButton && hasLed;
   return `
-    <p class="eyebrow">Paso 1 de 3 · Circuito</p>
+    <p class="eyebrow">Circuito</p>
     <h2>Armá tu circuito</h2>
     <p class="muted">Agregá componentes, arrastralos al tablero y conectá su terminal SIG a un GPIO.</p>
     ${renderCircuitEditor(project, {
@@ -443,10 +482,7 @@ function circuitMarkup(project: ProjectRecord): string {
       buttonPressed: boardButtonPressed,
       ledOn: boardLedOn,
     }, selectedWirePeripheral)}
-    <div class="action-line">
-      <button data-action="go-automation" ${ready ? '' : 'disabled'}>Siguiente: crear regla →</button>
-    </div>
-    ${ready ? '' : '<p class="muted">Agregá un botón y un LED para continuar. Podés moverlos y cambiar sus conexiones cuando quieras.</p>'}`;
+    ${ready ? '' : '<p class="muted">Agregá un botón y un LED para ver la automatización sugerida. Podés moverlos y cambiar sus conexiones cuando quieras.</p>'}`;
 }
 
 function runtimeStatusMarkup(): string {
@@ -471,24 +507,24 @@ function automationMarkup(project: ProjectRecord): string {
     project.config.peripherals.some((item) => item.type === 'led');
   if (!hasCircuit) {
     return `
-      <p class="eyebrow">Paso 2 de 3 · Automatización</p><h2>¿Qué querés que haga tu circuito?</h2>
-      <p class="muted">Primero agregá el botón y el LED en el paso Circuito. Después vas a crear la regla.</p>
-      <div class="action-line"><button data-action="go-circuit">← Volver al circuito</button></div>`;
+      <p class="eyebrow">Automatizaciones</p><h2>¿Qué querés que haga tu circuito?</h2>
+      <p class="muted">Agregá un botón y un LED en Circuito para crear la regla sugerida.</p>
+      <div class="action-line"><button data-action="go-circuit">Ir a Circuito</button></div>`;
   }
   if (!automation) {
     return `
-      <p class="eyebrow">Paso 2 de 3 · Formulario</p>
+      <p class="eyebrow">Automatizaciones</p>
       <h2>Inventá una regla</h2>
-      <p class="muted">Elegí qué evento ocurre y qué debería hacer el proyecto. La regla todavía no está creada.</p>
+      <p class="muted">Las automatizaciones son opcionales. Si querés, agregá una regla para que el proyecto reaccione al botón.</p>
       <div class="rule-card">
         <div class="rule-part"><span class="eyebrow">CUANDO</span><strong>Se presiona el botón</strong></div>
         <div class="rule-arrow" aria-hidden="true">→</div>
         <div class="rule-part"><span class="eyebrow">HACER</span><strong>Alternar el LED</strong></div>
       </div>
-      <div class="action-line"><button class="primary" data-action="add-automation">Crear esta regla</button><button class="secondary" data-action="go-circuit">← Circuito</button></div>`;
+      <div class="action-line"><button class="primary" data-action="add-automation">Agregar esta automatización</button><button class="secondary" data-action="go-circuit">Circuito</button></div>`;
   }
   return `
-    <p class="eyebrow">Paso 2 de 3 · Formulario</p>
+    <p class="eyebrow">Automatizaciones</p>
     <h2>Inventá una regla</h2>
     <p class="muted">Completá la idea: qué evento ocurre y qué debería hacer el proyecto.</p>
     <div class="rule-card">
@@ -497,88 +533,98 @@ function automationMarkup(project: ProjectRecord): string {
       <div class="rule-part"><span class="eyebrow">HACER</span><strong>Alternar el LED</strong><span class="muted">Encendido ↔ apagado</span></div>
     </div>
     <label class="hint"><span><input data-field="rule-enabled" type="checkbox" ${automation.enabled ? 'checked' : ''} style="width:auto;margin-right:8px" /> Activar esta regla cuando inicie el proyecto</span></label>
-    <div class="action-line"><button class="secondary" data-action="go-circuit">← Circuito</button><button data-action="go-test">Probar proyecto →</button></div>`;
+    <div class="action-line"><button class="secondary" data-action="go-circuit">Volver a Circuito</button></div>`;
 }
 
-function testMarkup(project: ProjectRecord): string {
-  const ready = configValidationMessage(project.config) === '';
-  const buttonId = project.config.peripherals.find((item) => item.type === 'button')?.id;
-  const ledId = project.config.peripherals.find((item) => item.type === 'led')?.id;
-  const canPrepare = circuitReady(project.config);
+function projectStatusMarkup(project: ProjectRecord): string {
+  const validationIssue = configValidationMessage(project.config);
+  const hasEnabledAutomation = project.config.automations.some((automation) => automation.enabled);
+  const canSync = connected && compatible && storageReady && syncText !== 'Sincronizada' && !validationIssue;
+  const showSyncAction = !connected || !compatible || !storageReady || syncText !== 'Sincronizada';
+  const canControlAutomation = connected && compatible && storageReady &&
+    syncText === 'Sincronizada' && hasEnabledAutomation && typeof automationPaused === 'boolean';
+  const automationAction = automationPaused === false ? 'pause-board' : 'start-board';
+  const automationLabel = !hasEnabledAutomation
+    ? 'Sin automatizaciones activas'
+    : typeof automationPaused !== 'boolean'
+      ? 'Estado de automatización no verificado'
+      : automationPaused
+        ? 'Iniciar automatizaciones'
+        : 'Pausar automatizaciones';
+  const syncStatusClass = !connected || !compatible || !storageReady
+    ? 'unavailable'
+    : syncText === 'Sincronizada'
+      ? 'synced'
+      : 'pending';
+  const syncStatusText = !connected
+    ? 'Desconectado · sincronización no verificada'
+    : !compatible
+      ? 'Firmware no compatible'
+      : !storageReady
+        ? 'Almacenamiento no disponible · revisá Firmware'
+        : syncText === 'Sincronizada'
+          ? 'Sincronizado con este ESP32'
+          : 'Cambios pendientes de sincronizar';
+  const syncHint = !connected
+    ? 'Usá Conectar en la cabecera para verificar y sincronizar.'
+    : !compatible
+      ? 'Revisá el firmware desde la pantalla Firmware.'
+      : !storageReady
+        ? 'La inicialización del dispositivo está disponible en Firmware.'
+        : validationIssue
+          ? validationIssue
+          : '';
   return `
-    <p class="eyebrow">Paso 3 de 3 · Prueba</p>
-    <h2>Probá el proyecto con tu ESP32</h2>
-    <p class="muted">Conectá una placa compatible por USB para probar los componentes y ejecutar la regla. También podés ver su estado en el paso Circuito.</p>
-    <div class="panel" style="padding:18px;margin-top:16px">
-      <p class="status ${connected ? 'connected' : ''}">${escapeHtml(connectionText)}</p>
-      <p id="board-info" class="muted">${escapeHtml(boardInfo)}</p>
-      <p>Estado de sincronización: <strong>${escapeHtml(syncText)}</strong></p>
-      ${runtimeStatusMarkup()}
-      ${compatible && !storageReady ? `
-        <div class="warning" style="margin-top:14px">
-          El ESP32 no puede montar su almacenamiento. La inicialización puede borrar datos inaccesibles de la placa; tus proyectos locales no se modifican.
-          <div class="action-line"><button class="danger" data-action="format-storage">Inicializar almacenamiento</button></div>
-        </div>
-      ` : ''}
-      ${compatible && storageReady ? `
-        <div class="action-line">
-          <button class="secondary" data-action="read-button" ${buttonId && syncText === 'Sincronizada' ? '' : 'disabled'}>Leer botón</button>
-          <button class="secondary" data-action="toggle-test-led" ${ledId && syncText === 'Sincronizada' ? '' : 'disabled'}>Probar LED (${boardLedOn ? 'encendido' : 'apagado'})</button>
-          ${ready ? `<button data-action="send-config">Enviar proyecto</button>` : canPrepare ? `<button data-action="prepare-circuit">Preparar placa para pruebas</button>` : ''}
-          <button class="primary" data-action="start-board" ${ready && syncText === 'Sincronizada' ? '' : 'disabled'}>Iniciar</button>
-          <button class="secondary" data-action="pause-board">Pausar</button>
-        </div>
-      ` : ''}
-    </div>
-    <div class="action-line"><button class="secondary" data-action="go-automation">← Automatización</button></div>
+    <section class="project-statusbar" aria-label="Estado del proyecto" aria-live="polite">
+      <div class="project-status-copy">
+        <strong class="project-sync-indicator ${syncStatusClass}">${syncStatusText}</strong>
+        ${syncHint ? `<span class="muted">${escapeHtml(syncHint)}</span>` : ''}
+      </div>
+      <div class="project-status-actions">
+        ${showSyncAction ? `<button class="secondary" data-action="send-config" data-testid="project-sync" ${canSync ? '' : 'disabled'}>Sincronizar</button>` : ''}
+        <button class="${automationPaused === false ? 'secondary' : 'primary'}" data-action="${automationAction}" data-testid="automation-toggle" ${canControlAutomation ? '' : 'disabled'}>${automationLabel}</button>
+      </div>
+    </section>
   `;
 }
 
 function workspaceMarkup(project: ProjectRecord): string {
   const validationIssue = configValidationMessage(project.config);
   const tabMarkup = `
-    <nav class="tabs" aria-label="Pasos del proyecto">
-      <button class="${tab === 'circuit' ? 'active' : ''}" data-action="navigate" data-tab="circuit">1 · Circuito</button>
-      <button class="${tab === 'automation' ? 'active' : ''}" data-action="navigate" data-tab="automation">2 · Regla</button>
-      <button class="${tab === 'test' ? 'active' : ''}" data-action="navigate" data-tab="test">3 · Probar</button>
+    <nav class="tabs" aria-label="Secciones del proyecto">
+      <button class="${tab === 'circuit' ? 'active' : ''}" data-action="navigate" data-tab="circuit">Circuito</button>
+      <button class="${tab === 'automation' ? 'active' : ''}" data-action="navigate" data-tab="automation">Automatizaciones</button>
     </nav>`;
   const content = tab === 'circuit'
     ? circuitMarkup(project)
-    : tab === 'automation'
-      ? automationMarkup(project)
-      : testMarkup(project);
+    : automationMarkup(project);
   return `
     <div class="workspace-head">
-      <div>
-        <p class="eyebrow">Proyecto local</p>
-        <input aria-label="Nombre del proyecto" data-field="project-name" value="${escapeHtml(project.projectName)}" />
-        <p class="muted">El nombre del proyecto y el nombre del dispositivo se guardan por separado.</p>
-      </div>
-      <div class="action-line">
-        <button class="secondary" data-action="export-project" data-id="${escapeHtml(project.projectId)}">Exportar</button>
-        <button class="ghost danger" data-action="delete-project" data-id="${escapeHtml(project.projectId)}">Eliminar</button>
-        <button class="ghost" data-action="back-library">Biblioteca</button>
+      <div class="workspace-title">
+        <button class="ghost library-link" data-action="back-library"><span aria-hidden="true">←</span> Biblioteca</button>
+        <div>
+          <p class="eyebrow">Proyecto</p>
+          <h1>${escapeHtml(project.projectName)}</h1>
+        </div>
       </div>
     </div>
+    ${projectStatusMarkup(project)}
     <div class="section-head" style="margin-top:0">
       ${tabMarkup}
-      <span class="status ${readyClass(validationIssue)}">${validationIssue ? 'Borrador' : 'Listo para probar'}</span>
+      <span class="status ${readyClass(validationIssue)}">${validationIssue ? 'Borrador' : 'Listo'}</span>
     </div>
     <section class="step-panel">
       ${content}
       ${tab === 'circuit' ? `
-        <div class="form-row" style="margin-top:22px;max-width:620px">
+        <div class="device-name-setting">
           <label>Nombre del dispositivo
             <input data-field="device-name" value="${escapeHtml(project.config.device.name)}" maxlength="32" />
-          </label>
-          <label>Guardar una copia
-            <button class="secondary" data-action="export-project">Exportar proyecto JSON</button>
           </label>
         </div>` : ''}
       ${validationIssue ? `<div class="feedback ${feedbackKind === 'error' ? 'error' : 'warning'}">${escapeHtml(validationIssue)}</div>` : ''}
       ${feedback ? `<div class="feedback ${feedbackKind === 'error' ? 'error' : feedbackKind === 'warning' ? 'warning' : 'hint'}">${escapeHtml(feedback)}</div>` : ''}
     </section>
-    <div class="action-line"><button class="secondary" data-action="back-library">← Biblioteca</button></div>`;
+  `;
 }
 
 function deviceInfoMarkup(): string {
@@ -647,6 +693,11 @@ function firmwareMarkup(): string {
         <li><strong>Esperá la verificación.</strong> No cierres la página ni desconectes la placa. Al terminar, AulaBot se reconectará y comprobará la versión; no enviará ni iniciará tu proyecto automáticamente.</li>
       </ol>
       <div class="warning">El flasheo conserva LittleFS y los proyectos locales. La actualización debe iniciarse explícitamente y puede requerir mantener BOOT.</div>
+      ${connected && compatible && !storageReady ? `
+        <div class="warning storage-warning" role="status">
+          El ESP32 no pudo montar LittleFS. Inicializarlo puede borrar los datos inaccesibles que queden en la placa; tus proyectos locales no se modifican.
+          <div class="action-line"><button class="danger" data-action="format-storage" data-testid="format-storage">Inicializar almacenamiento</button></div>
+        </div>` : ''}
       ${flashInProgress ? `<div class="flash-progress" role="status"><progress id="flash-progress" max="100" value="${flashProgress}"></progress><span id="flash-progress-label">${flashProgress}%</span></div>` : ''}
       ${feedback ? `<div class="feedback ${feedbackKind === 'error' ? 'error' : feedbackKind === 'warning' ? 'warning' : 'hint'}" role="status">${escapeHtml(feedback)}</div>` : ''}
       <div class="action-line">
@@ -677,23 +728,23 @@ function render(): void {
   if (currentProjectId && !project) currentProjectId = undefined;
   const statusLabel = connectionStatusLabel();
   const connectLabel = connected ? 'Desconectar' : 'Conectar';
+  const firmwareActionLabel = connectionStatus === 'outdated' ? 'Actualizar firmware' : 'Firmware y almacenamiento';
   const screenActionMarkup = activeScreen === 'firmware'
     ? `<button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
       </button>`
-    : connectionStatus === 'outdated'
-      ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="Actualizar firmware" title="Actualizar firmware" data-testid="open-firmware">
+    : `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
           <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
-        </button>`
-      : '';
+        </button>`;
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
         <div class="brand"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></div>
         <div class="connection">
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
-          <button class="secondary icon-button" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
+          <button class="secondary icon-button ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
+            ${connected ? '' : '<span>Conectar</span>'}
           </button>
           ${connected ? `<button class="secondary icon-button" data-action="show-device-info" data-testid="device-info" aria-label="Información del dispositivo" title="Información del dispositivo">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
@@ -847,6 +898,14 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         currentProjectId = undefined;
         render();
       }
+    } else if (action === 'rename-project') {
+      const project = store.get(button.dataset.id ?? '');
+      if (project) {
+        const name = window.prompt('¿Cómo se va a llamar tu proyecto?', project.projectName);
+        if (name === null) return;
+        store.rename(project.projectId, name);
+        render();
+      }
     } else if (action === 'export-project') {
       const project = store.get(button.dataset.id ?? '') ?? currentProject();
       if (project) downloadProject(project);
@@ -904,14 +963,6 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       updateProject(project, addAutomation(project.config));
       tab = 'automation';
       render();
-    } else if (action === 'go-test') {
-      const project = currentProject();
-      if (!project) return;
-      if (project.config.automations.length === 0) {
-        updateProject(project, addAutomation(project.config));
-      }
-      tab = 'test';
-      render();
     } else if (action === 'manual-led') {
       const on = button.dataset.value === 'true';
       if (transport) {
@@ -933,6 +984,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         connectionText = 'Desconectado';
         boardInfo = 'Conectá una placa ESP32 por USB.';
         syncText = 'No verificable';
+        automationPaused = undefined;
         activeDialog = undefined;
         render();
       } else {
@@ -962,6 +1014,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       transport = undefined;
       connected = false;
       compatible = false;
+      automationPaused = undefined;
       connectionStatus = 'connecting';
       connectionText = 'Preparando flasheo';
       activeScreen = 'firmware';
@@ -988,8 +1041,6 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         await new Promise((resolve) => setTimeout(resolve, 1200));
         await connect(new WebSerialTransport(115200, result.port));
         flashInProgress = false;
-        if (compatible) setFeedback(`Firmware AulaBot ${result.firmwareVersion} verificado. El proyecto no se envió ni se inició.`, 'hint');
-        else setFeedback('El flasheo terminó, pero no se pudo verificar el firmware. Revisá la conexión y probá de nuevo.', 'warning');
       } catch (error) {
         flashInProgress = false;
         connectionStatus = 'error';
@@ -1001,23 +1052,34 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         setFeedback(`${message}${bootHelp}`, 'error');
         render();
       }
+      if (compatible) {
+        if (storageReady) {
+          setFeedback(`Firmware AulaBot verificado. LittleFS y el proyecto se conservaron; no se envió ni se inició el proyecto.`, 'hint');
+        } else {
+          const initialized = await initializeStorage();
+          setFeedback(
+            initialized
+              ? `Firmware AulaBot verificado e inicialización de LittleFS comprobada. El proyecto no se envió ni se inició.`
+              : `Firmware AulaBot verificado. LittleFS sigue sin inicializar; podés reintentarlo desde esta pantalla.`,
+            initialized ? 'hint' : 'warning',
+          );
+        }
+      } else if (connectionStatus !== 'error') {
+        setFeedback('El flasheo terminó, pero no se pudo verificar el firmware. Revisá la conexión y probá de nuevo.', 'warning');
+      }
     } else if (action === 'send-config') {
       await sendProjectConfig();
-    } else if (action === 'prepare-circuit') {
-      await sendProjectConfig(true);
     } else if (action === 'format-storage') {
-      if (!transport || !compatible || storageReady) throw new Error('El almacenamiento no requiere inicialización.');
-      if (!window.confirm('El sistema de archivos de la placa no se pudo montar. Formatearlo puede borrar los datos inaccesibles que queden en LittleFS. Tus proyectos locales se conservan. ¿Inicializar?')) return;
-      const response = await sendToDevice(transport, { cmd: 'format_storage', confirm: true });
-      if (response.ok !== true) throw new Error(`No se pudo inicializar LittleFS (${String(response.error ?? 'error_desconocido')}).`);
-      storageReady = true;
-      await checkSync();
-      setFeedback('Almacenamiento inicializado. Ya podés preparar el circuito o enviar el proyecto.', 'hint');
+      if (await initializeStorage()) {
+        setFeedback('Almacenamiento inicializado y verificado. Ya podés sincronizar el proyecto.', 'hint');
+      }
     } else if (action === 'start-board' || action === 'pause-board') {
       if (!transport || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
       const response = await sendToDevice(transport, { cmd: 'safe_mode', enabled: action === 'pause-board' });
       if (response.ok !== true) throw new Error(`No se pudo cambiar el estado (${String(response.error ?? 'error_desconocido')}).`);
-      setFeedback(action === 'start-board' ? 'Automatización iniciada en la placa.' : 'Automatización pausada.', 'hint');
+      const paused = await refreshAutomationPaused();
+      if (paused !== (action === 'pause-board')) throw new Error('La placa no confirmó el estado solicitado.');
+      setFeedback(paused ? 'Automatizaciones pausadas en la placa.' : 'Automatizaciones iniciadas en la placa.', 'hint');
     } else if (action === 'read-button') {
       if (!transport) throw new Error('Conectá una placa primero.');
       const buttonId = currentProject()?.config.peripherals.find((item) => item.type === 'button')?.id;
@@ -1209,10 +1271,7 @@ root.addEventListener('change', async (event) => {
   if (!(target instanceof HTMLInputElement)) return;
   try {
     const project = currentProject();
-    if (target.dataset.field === 'project-name' && project) {
-      store.rename(project.projectId, target.value);
-      render();
-    } else if (target.dataset.field === 'device-name' && project) {
+    if (target.dataset.field === 'device-name' && project) {
       updateProject(project, { ...project.config, device: { ...project.config.device, name: target.value } });
       render();
     } else if (target.dataset.field === 'rule-enabled' && project) {

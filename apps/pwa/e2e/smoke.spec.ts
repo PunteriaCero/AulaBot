@@ -42,7 +42,7 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await page.goto('/');
   await expect(page.getByTestId('status')).toHaveText('');
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
-  await expect(page.getByTestId('connect-usb')).toHaveText('');
+  await expect(page.getByTestId('connect-usb')).toContainText('Conectar');
   await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Conectar');
   await expect(page.getByTestId('connect-usb')).toHaveAttribute('title', 'Conectar');
   await expect(page.getByTestId('open-firmware')).toHaveCount(0);
@@ -59,6 +59,7 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await page.getByRole('button', { name: 'Cerrar', exact: true }).click();
   await page.getByTestId('connect-usb').click();
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+  await expect(page.getByTestId('connect-usb')).toContainText('Conectar');
   await page.getByTestId('communication-history').click();
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
 });
