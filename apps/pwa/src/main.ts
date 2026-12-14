@@ -36,7 +36,6 @@ let boardInfo = 'Conectá una placa ESP32 por USB.';
 let syncText = 'No verificable';
 let feedback = '';
 let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
-let logs: string[] = [];
 let boardButtonPressed = false;
 let boardLedOn = false;
 let runtimeStateAvailable = false;
@@ -52,7 +51,7 @@ let deviceStatus: Record<string, unknown> | undefined;
 let deviceConfig: unknown;
 let communicationHistory: Array<{
   timestamp: string;
-  direction: SerialTrafficDirection | 'firmware';
+  direction: SerialTrafficDirection | 'firmware' | 'system';
   message: string;
 }> = [];
 let selectedWirePeripheral: CircuitComponentType | undefined;
@@ -88,7 +87,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
-function recordCommunication(direction: SerialTrafficDirection | 'firmware', line: string) {
+function recordCommunication(direction: SerialTrafficDirection | 'firmware' | 'system', line: string) {
   const message = redactCommunicationLine(line);
   communicationHistory.push({ timestamp: new Date().toISOString(), direction, message });
   const history = document.querySelector<HTMLElement>('#communication-history-log');
@@ -98,7 +97,13 @@ function recordCommunication(direction: SerialTrafficDirection | 'firmware', lin
 function communicationHistoryMarkup(): string {
   return communicationHistory
     .map(({ timestamp, direction, message }) => {
-      const label = direction === 'sent' ? 'ENVIADO' : direction === 'received' ? 'RECIBIDO' : 'FIRMWARE';
+      const label = direction === 'sent'
+        ? 'ENVIADO'
+        : direction === 'received'
+          ? 'RECIBIDO'
+          : direction === 'firmware'
+            ? 'FIRMWARE'
+            : 'INFO';
       return `${new Date(timestamp).toLocaleString('es-AR')} [${label}] ${message}`;
     })
     .join('\n');
@@ -135,12 +140,6 @@ function setFeedback(message: string, kind: 'hint' | 'error' | 'warning' = 'hint
   feedback = message;
   feedbackKind = kind;
   render();
-}
-
-function print(message: string) {
-  logs = [...logs, message].slice(-30);
-  const log = document.querySelector<HTMLElement>('#log');
-  if (log) log.textContent = logs.join('\n');
 }
 
 function errorText(error: unknown): string {
@@ -353,7 +352,6 @@ function connect(t: SerialTransport): Promise<void> {
       syncText = 'No verificable';
       if (compatible && currentProject()) await checkSync();
       render();
-      print(JSON.stringify(status));
     } catch (error) {
       connectionStatus = 'error';
       if (connected) {
@@ -709,7 +707,6 @@ function render(): void {
       ${activeScreen === 'firmware' ? firmwareMarkup() : project ? workspaceMarkup(project) : libraryMarkup(projects)}
       ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : ''}
       <div class="feedback" aria-live="polite"></div>
-      ${logs.length ? `<details style="margin-top:24px"><summary class="muted">Registro de conexión</summary><pre class="log" id="log" data-testid="log">${escapeHtml(logs.join('\n'))}</pre></details>` : `<pre id="log" data-testid="log" class="hidden"></pre>`}
       <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.</p>
     </main>`;
   const dialog = root!.querySelector<HTMLDialogElement>('dialog.app-dialog');
@@ -944,10 +941,11 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'ping') {
       if (!transport) throw new Error('not_connected');
       try {
-        print(JSON.stringify(await sendToDevice(transport, { cmd: 'ping' })));
+        await sendToDevice(transport, { cmd: 'ping' });
       } catch (error) {
         const message = errorText(error);
-        print(
+        recordCommunication(
+          'system',
           message === 'timeout'
             ? 'Sin respuesta. Verificá que seleccionaste el puerto del ESP32 y que tiene cargado el firmware AulaBot.'
             : `Error: ${message}`,
@@ -982,7 +980,6 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
           },
           (message) => {
             recordCommunication('firmware', message);
-            print(message);
           },
         );
         connectionText = 'Firmware instalado';
