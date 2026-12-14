@@ -85,6 +85,7 @@ let sensorValues: Record<string, unknown> = {};
 let runtimeStateAvailable = false;
 let flashInProgress = false;
 let flashProgress = 0;
+let flashPort: SerialPort | undefined;
 let commandQueue: Promise<void> = Promise.resolve();
 let sensorPollingTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingBusy = false;
@@ -520,6 +521,7 @@ function connect(t: SerialTransport): Promise<void> {
         detectedChipFamily !== undefined &&
         getBoardProfile(deviceBoardProfileId).family === detectedChipFamily;
       connectionStatus = compatible ? 'connected' : 'outdated';
+      flashPort = undefined;
       automationPaused = typeof status.safeMode === 'boolean' ? status.safeMode : undefined;
       const familyStatus = detectedChipFamily
         ? ` · ${detectedChipFamily} detectado${deviceBoardProfileId ? ` · ${getBoardProfile(deviceBoardProfileId).name}` : ''}`
@@ -1162,6 +1164,8 @@ function firmwareMarkup(): string {
       <div class="action-line">
         ${flashInProgress
           ? ''
+          : connectionStatus === 'error' && flashPort
+            ? '<button class="primary" data-action="flash" data-testid="retry-flash-firmware">Reintentar</button>'
           : connected && compatible && storageReady && !deviceBoardProfileStored
             ? '<button class="primary" data-action="save-board-profile" data-testid="save-board-profile">Guardar perfil en el ESP32</button>'
           : connectionStatus === 'outdated' && connected
@@ -1872,6 +1876,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         }
       }
     } else if (action === 'connect-usb') {
+      flashPort = undefined;
       if (connected) {
         await transport?.disconnect();
         transport = undefined;
@@ -1909,16 +1914,21 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       }
     } else if (action === 'flash') {
       const connectedTransport = transport;
-      if (!connected || connectionStatus !== 'outdated' || !(connectedTransport instanceof WebSerialTransport)) {
+      let selectedPort: SerialPort;
+      if (connected && connectionStatus === 'outdated' && connectedTransport instanceof WebSerialTransport) {
+        selectedPort = connectedTransport.getConnectedPort();
+      } else if (connectionStatus === 'error' && flashPort) {
+        selectedPort = flashPort;
+      } else {
         throw new Error('Conectá un ESP32 con firmware incompatible antes de iniciar la actualización.');
       }
       const profileToFlash = selectedBoardProfileId;
       if (detectedChipFamily && getBoardProfile(profileToFlash).family !== detectedChipFamily) {
         throw new Error(`El perfil seleccionado no corresponde a la familia ${detectedChipFamily} detectada.`);
       }
-      const selectedPort = connectedTransport.getConnectedPort();
       if (!window.confirm('Se escribirá el firmware AulaBot en el ESP32. La PWA no borrará LittleFS ni tus proyectos locales. ¿Continuar?')) return;
-      await connectedTransport.disconnect();
+      flashPort = selectedPort;
+      if (connectedTransport instanceof WebSerialTransport) await connectedTransport.disconnect();
       transport = undefined;
       connected = false;
       compatible = false;
@@ -1958,6 +1968,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         const bootHelp = /connect|timeout|sync/i.test(message)
           ? ' Mantené presionado BOOT, hacé clic en reintentar y soltá BOOT cuando comience la conexión.'
           : '';
+        if (!bootHelp) flashPort = undefined;
         setFeedback(`${message}${bootHelp}`, 'error');
         render();
       }

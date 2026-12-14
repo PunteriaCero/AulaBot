@@ -534,6 +534,85 @@ test('muestra la actualización de firmware en una pantalla guiada', async ({ pa
   await expect(page.getByTestId('flash-firmware')).toBeVisible();
 });
 
+test('permite reintentar el flasheo tras un fallo de conexión sin volver a elegir el puerto', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let openCount = 0;
+    let requestPortCount = 0;
+    let inputController: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const port = {
+      open: async () => {
+        openCount += 1;
+        if (openCount > 1) throw new Error('Failed to connect with the device');
+      },
+      setSignals: async () => {},
+      get readable() {
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            inputController = controller;
+          },
+        });
+      },
+      get writable() {
+        return new WritableStream<Uint8Array>({
+          write(chunk) {
+            const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string };
+            const response = request.cmd === 'ping'
+              ? { ok: true, pong: true }
+              : {
+                  ok: true,
+                  fw: '0.0.1',
+                  schemaVersion: '1.0',
+                  storageReady: true,
+                  configLoaded: false,
+                  safeMode: true,
+                  uptimeMs: 1000,
+                  chipFamily: 'ESP32',
+                  boardProfileId: 'esp32-devkitc-v4',
+                  boardProfileStored: true,
+                };
+            inputController?.enqueue(new TextEncoder().encode(`${JSON.stringify(response)}\n`));
+          },
+        });
+      },
+      close: async () => {},
+      getInfo: () => ({ usbVendorId: 0x303a, usbProductId: 0x1001 }),
+      addEventListener: () => {},
+    };
+
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: {
+        requestPort: async () => {
+          requestPortCount += 1;
+          return port;
+        },
+      },
+    });
+    (window as any).__serialRetryCounts = () => ({ openCount, requestPortCount });
+  });
+
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Firmware o esquema desactualizado/incompatible');
+  await page.getByTestId('open-firmware').click();
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByTestId('flash-firmware').click();
+
+  await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
+  await expect(page.getByTestId('firmware-screen')).toContainText(
+    'Failed to connect with the device Mantené presionado BOOT, hacé clic en reintentar y soltá BOOT cuando comience la conexión.',
+  );
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByTestId('retry-flash-firmware').click();
+  await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__serialRetryCounts())).toEqual({
+    openCount: 3,
+    requestPortCount: 1,
+  });
+});
+
 test('marca como incompatible el firmware que no coincide con la PWA', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
