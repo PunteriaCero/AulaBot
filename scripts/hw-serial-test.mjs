@@ -22,6 +22,7 @@ if (flag('list')) {
 async function openReal(path, baudRate) {
   const port = new SerialPort({ path, baudRate, autoOpen: false });
   await new Promise((res, rej) => port.open((e) => (e ? rej(e) : res())));
+  await new Promise((res, rej) => port.set({ dtr: false, rts: false }, (e) => (e ? rej(e) : res())));
   const parser = port.pipe(new ReadlineParser({ delimiter: '\n' }));
   const queue = [];
   let waiter;

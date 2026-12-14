@@ -15,6 +15,7 @@ export class WebSerialTransport implements SerialTransport {
     if (!('serial' in navigator)) throw new Error('web_serial_unsupported');
     this.port = await navigator.serial.requestPort();
     await this.port.open({ baudRate: this.baudRate });
+    await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
     this.writer = this.port.writable!.getWriter();
     const decoder = new TextDecoderStream();
     this.port.readable!.pipeTo(decoder.writable as WritableStream<Uint8Array>).catch(() => this.notifyDisconnect());

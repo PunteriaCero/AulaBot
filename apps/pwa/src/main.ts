@@ -34,7 +34,12 @@ pingBtn.addEventListener('click', async () => {
   try {
     print(JSON.stringify(await sendCommand(transport!, { cmd: 'ping' })));
   } catch (e) {
-    print(`error: ${(e as Error).message}`);
+    const message = e instanceof Error ? e.message : String(e);
+    print(
+      message === 'timeout'
+        ? 'Sin respuesta. Verificá que seleccionaste el puerto del ESP32 y que tiene cargado el firmware AulaBot.'
+        : `Error: ${message}`,
+    );
   }
 });
 
