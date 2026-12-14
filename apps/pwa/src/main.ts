@@ -514,8 +514,7 @@ async function sendProjectConfig(): Promise<void> {
 
 function libraryMarkup(projects: ProjectRecord[]): string {
   const canDownloadEspProject = connected && compatible && Boolean(loadedConfigHash) && loadedProjectIds.size === 0;
-  const cards = projects.length
-    ? `<div class="project-grid">${projects.map((project) => `
+  const projectCards = projects.map((project) => `
         <article class="project-card${connected && compatible && loadedProjectIds.has(project.projectId) ? ' project-card-loaded' : ''}">
           ${connected && compatible && loadedProjectIds.has(project.projectId) ? '<span class="project-loaded-badge" data-testid="loaded-project">En ESP32</span>' : ''}
           <div class="project-icon">🧩</div>
@@ -532,7 +531,19 @@ function libraryMarkup(projects: ProjectRecord[]): string {
               </div>
             </details>
           </div>
-        </article>`).join('')}</div>`
+        </article>`).join('');
+  const downloadCard = canDownloadEspProject
+    ? `<article class="project-card project-card-clone" data-testid="download-esp-project-card">
+        <div class="project-icon" aria-hidden="true">📥</div>
+        <h3>Clonar proyecto del ESP32</h3>
+        <p>Recuperá la configuración que está cargada en la placa.</p>
+        <div class="card-actions">
+          <button class="secondary" data-action="download-esp-project" ${projectDownloadInProgress ? 'disabled' : ''}>${projectDownloadInProgress ? 'Descargando…' : 'Descargar del ESP32'}</button>
+        </div>
+      </article>`
+    : '';
+  const cards = projects.length || canDownloadEspProject
+    ? `<div class="project-grid">${projectCards}${downloadCard}</div>`
     : `<div class="empty-state"><div style="font-size:2.4rem">🛠️</div><h3>Tu primer invento empieza acá</h3><p>Creá un proyecto y armá una actividad con botón y LED.</p></div>`;
 
   return `
@@ -548,7 +559,6 @@ function libraryMarkup(projects: ProjectRecord[]): string {
     <div class="section-head">
       <div><h2>Mis proyectos</h2><p>Guardados localmente en este navegador.</p></div>
       <div class="action-line">
-        ${canDownloadEspProject ? `<button class="secondary" data-action="download-esp-project" data-testid="download-esp-project" ${projectDownloadInProgress ? 'disabled' : ''}>${projectDownloadInProgress ? 'Descargando…' : 'Descargar del ESP32'}</button>` : ''}
         <button class="secondary" data-action="import-project">Importar archivo</button>
         <input id="import-file" class="hidden" type="file" accept="application/json,.json" />
       </div>

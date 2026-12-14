@@ -88,6 +88,9 @@ p { line-height: 1.55; }
 .project-card, .panel, .step-panel { border: 1px solid var(--line); border-radius: 18px; background: var(--paper); box-shadow: var(--shadow); }
 .project-card { position: relative; display: flex; min-height: 178px; flex-direction: column; padding: 18px; }
 .project-card.project-card-loaded { border: 2px solid #25ab86; box-shadow: 0 0 0 3px #def3eb, var(--shadow); }
+.project-card-clone { border: 2px dashed #79b7ae; background: #f0faf7; }
+.project-card-clone .project-icon { background: #d9f0e9; }
+.project-card-clone .card-actions button { width: 100%; }
 .project-loaded-badge { position: absolute; top: 14px; right: 14px; padding: 5px 9px; border-radius: 999px; background: #def3eb; color: var(--teal-dark); font-size: .75rem; font-weight: 700; }
 .project-icon { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 13px; background: #fff3d4; font-size: 21px; }
 .project-card h3 { margin: 15px 0 3px; }

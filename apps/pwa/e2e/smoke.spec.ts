@@ -248,13 +248,45 @@ test('descarga a la biblioteca una configuración del ESP32 sin coincidencia loc
 
   await page.evaluate(() => localStorage.removeItem('aulabot.projects.v1'));
   await page.getByRole('button', { name: 'Abrir proyecto' }).click();
-  await expect(page.getByTestId('download-esp-project')).toBeVisible();
-  await page.getByTestId('download-esp-project').click();
+  const cloneCard = page.getByTestId('download-esp-project-card');
+  await expect(cloneCard).toBeVisible();
+  const projectCardSize = await page.locator('.project-card').first().evaluate((element) => {
+    const { width, height } = element.getBoundingClientRect();
+    return { width, height };
+  });
+  const cloneCardSize = await cloneCard.evaluate((element) => {
+    const { width, height } = element.getBoundingClientRect();
+    return { width, height };
+  });
+  expect(cloneCardSize).toEqual(projectCardSize);
+  await cloneCard.getByRole('button', { name: 'Descargar del ESP32' }).click();
 
   await expect(page.getByRole('heading', { name: 'Proyecto recuperado' })).toBeVisible();
   await expect(page.getByTestId('loaded-project')).toHaveCount(1);
   await expect(page.getByTestId('download-esp-project')).toHaveCount(0);
   await expect(page.getByText('Se descargó “Proyecto recuperado” desde el ESP32.')).toBeVisible();
+});
+
+test('ofrece clonar el proyecto del ESP32 cuando la biblioteca está vacía', async ({ page }) => {
+  await page.goto('/');
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Clon desde placa'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await page.evaluate(() => localStorage.removeItem('aulabot.projects.v1'));
+  await page.getByRole('button', { name: 'Abrir proyecto' }).click();
+  const cloneCard = page.getByTestId('download-esp-project-card');
+  await expect(cloneCard).toBeVisible();
+  await expect(page.locator('.project-card:not(.project-card-clone)')).toHaveCount(0);
+  await expect(cloneCard).toHaveClass(/project-card-clone/);
+  await cloneCard.getByRole('button', { name: 'Descargar del ESP32' }).click();
+  await expect(page.getByRole('heading', { name: 'Clon desde placa' })).toBeVisible();
+  await expect(page.getByTestId('loaded-project')).toHaveCount(1);
 });
 
 test('permite sincronizar un circuito sin automatización y muestra los componentes en vivo', async ({ page }) => {
