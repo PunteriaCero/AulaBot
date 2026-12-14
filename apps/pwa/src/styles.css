@@ -94,6 +94,9 @@ p { line-height: 1.55; }
 .landing-capability p { margin: 8px 0 0; color: var(--muted); }
 .landing-requirements { margin-top: 16px; padding: 14px 18px; border-left: 4px solid var(--sun); border-radius: 12px; background: #fff9e7; }
 .landing-requirements p { margin: 5px 0 0; color: #526c7a; }
+.landing-teacher-card { display: flex; align-items: center; justify-content: space-between; gap: 20px; padding: clamp(20px, 4vw, 32px); border: 1px solid var(--line); border-radius: 18px; background: var(--paper); box-shadow: var(--shadow); }
+.landing-teacher-card h2 { margin: 0; }
+.landing-teacher-card p:last-child { margin: 8px 0 0; color: var(--muted); }
 .teacher-screen { scroll-margin-top: 24px; }
 @keyframes hero-robot-motion {
   0%, 100% { transform: translateY(0) rotate(4deg); }
@@ -269,7 +272,7 @@ p { line-height: 1.55; }
 .flash-progress progress { width: 100%; }
 .teacher-screen { display: grid; gap: 18px; }
 .teacher-intro { padding: clamp(24px, 5vw, 42px); border-radius: 22px; background: #dff2ef; }
-.teacher-intro h2 { margin-bottom: 10px; font-size: clamp(1.6rem, 3vw, 2.2rem); }
+.teacher-intro h1 { margin-bottom: 10px; font-size: clamp(1.6rem, 3vw, 2.2rem); }
 .teacher-intro p:last-child { max-width: 760px; margin-bottom: 0; color: #496574; }
 .teacher-guidance > p { line-height: 1.65; }
 .teacher-guidance .warning { display: grid; gap: 5px; margin: 16px 0; }
@@ -309,6 +312,7 @@ p { line-height: 1.55; }
   .connection { justify-content: start; }
   .hero { align-items: start; }
   .hero-art { width: 88px; height: 88px; flex-basis: 88px; border-radius: 24px; font-size: 42px; }
+  .landing-teacher-card { align-items: stretch; flex-direction: column; }
   .grid-two { grid-template-columns: 1fr; }
   .teacher-example-grid { grid-template-columns: 1fr; }
   .teacher-sequence-heading { align-items: stretch; flex-direction: column; }
@@ -331,8 +335,7 @@ p { line-height: 1.55; }
 @media print {
   body { min-width: 0; background: white; color: #111; }
   .shell { max-width: none; padding: 0; }
-  .shell > :not(.landing-screen) { display: none !important; }
-  .landing-screen > :not(.teacher-screen) { display: none !important; }
+  .shell > :not(.teacher-screen) { display: none !important; }
   .teacher-screen > :not(.teacher-print-document) { display: none !important; }
   .teacher-print-document { display: block !important; color: #111; font: 11pt/1.45 'Segoe UI', sans-serif; }
   .teacher-print-document h1 { margin: 0 0 18px; font-size: 22pt; }

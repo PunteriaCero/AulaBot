@@ -49,20 +49,34 @@ async function openTool(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { name: 'Mis proyectos' })).toBeVisible();
 }
 
-test('muestra la landing al entrar y permite volver desde la herramienta', async ({ page }) => {
+test('mantiene la landing limpia y abre la herramienta y los recursos docentes', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('landing-screen')).toBeVisible();
   await expect(page.getByRole('heading', { name: /Convertí una idea en tu primer proyecto con ESP32/ })).toBeVisible();
   await expect(page.getByRole('heading', { name: '¿Qué es el ESP32?' })).toBeVisible();
   await expect(page.getByTestId('landing-open-tool')).toBeVisible();
+  await expect(page.getByTestId('teacher-resources')).toBeVisible();
+  await expect(page.getByTestId('teacher-screen')).toHaveCount(0);
+  await expect(page.getByTestId('status')).toHaveCount(0);
+  await expect(page.getByTestId('connect-usb')).toHaveCount(0);
+  await expect(page.getByTestId('communication-history')).toHaveCount(0);
+  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
 
   await openTool(page);
+  await expect(page.getByTestId('connect-usb')).toBeVisible();
   await page.getByTestId('show-landing').click();
   await expect(page.getByTestId('landing-screen')).toBeVisible();
+  await page.getByTestId('teacher-open').click();
+  await expect(page.getByTestId('teacher-screen')).toBeVisible();
+  await expect(page.getByTestId('connect-usb')).toBeVisible();
+  await page.getByTestId('show-landing').click();
+  await page.getByTestId('teacher-resources').click();
+  await expect(page.getByTestId('teacher-screen')).toBeVisible();
 });
 
 test('usa un transporte virtual solo en tests y responde ping', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await expect(page.getByTestId('status')).toHaveText('');
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
   await expect(page.getByTestId('connect-usb')).toContainText('Conectar');
@@ -99,6 +113,7 @@ test('anima el robot de la pantalla principal y respeta movimiento reducido', as
 
 test('muestra mensaje amigable al desenchufar el cable', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await page.evaluate(() => {
     const w = window as any;
     const t = new w.__aulabot.VirtualSerialTransport();
@@ -112,6 +127,7 @@ test('muestra mensaje amigable al desenchufar el cable', async ({ page }) => {
 
 test('cancelar el selector de dispositivo mantiene el estado desconectado', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await page.evaluate(() => {
     Object.defineProperty(navigator, 'serial', {
       configurable: true,
@@ -131,6 +147,7 @@ test('cancelar el selector de dispositivo mantiene el estado desconectado', asyn
 
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await page.evaluate(async () => {
     const w = window as any;
     const silentBoard = new w.__aulabot.VirtualSerialTransport(() => null);
@@ -448,12 +465,12 @@ test('guía docente permite armar, guardar y preparar para imprimir un plan anua
   await page.goto('/');
   await expect(page.getByTestId('teacher-open')).toBeVisible();
   await expect(page.locator('.connection [data-testid="teacher-open"]')).toHaveCount(0);
-  await expect(page.getByTestId('teacher-screen')).toBeVisible();
-  await expect(page.getByTestId('teacher-open')).toHaveAttribute('href', '#para-docentes');
+  await expect(page.getByTestId('teacher-screen')).toHaveCount(0);
+  await expect(page.getByTestId('teacher-resources')).toBeVisible();
   await page.getByTestId('teacher-open').click();
-  await expect(page).toHaveURL(/#para-docentes$/);
 
   await expect(page.getByTestId('teacher-screen')).toBeVisible();
+  await expect(page.getByTestId('connect-usb')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Qué establece el marco nacional' })).toBeVisible();
   await expect(page.getByText(/no hay un único formulario nacional/i)).toBeVisible();
   await expect(page.getByRole('link', { name: /NAP de Educación Digital/i })).toHaveAttribute('href', /educ\.ar/);
@@ -482,6 +499,7 @@ test('guía docente permite armar, guardar y preparar para imprimir un plan anua
   expect(await page.evaluate(() => (window as Window & { __teacherPrintCalled?: boolean }).__teacherPrintCalled)).toBe(true);
 
   await page.reload();
+  await page.getByTestId('teacher-open').click();
   await expect(page.getByLabel('Año/ciclo y curso/división')).toHaveValue('4.º año · 2.ª división');
   await expect(page.getByLabel('Fundamentación')).toHaveValue('Vincular robótica con problemas del entorno escolar.');
   await expect(page.getByTestId('teacher-sequence')).toHaveCount(2);

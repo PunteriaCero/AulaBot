@@ -32,7 +32,7 @@ const store = new ProjectStore();
 const teacherPlanStore = new TeacherPlanStore();
 let currentProjectId: string | undefined;
 let tab: 'circuit' | 'automation' = 'circuit';
-let activeScreen: 'landing' | 'project' | 'firmware' = 'landing';
+let activeScreen: 'landing' | 'project' | 'firmware' | 'teacher' = 'landing';
 let teacherPlanDraft: TeacherPlanDraft | undefined;
 let teacherPlanError = '';
 let teacherPlanLoaded = false;
@@ -1045,10 +1045,10 @@ function teacherMarkup(): string {
       </section>`;
 
   return `
-    <section class="teacher-screen" id="para-docentes" data-testid="teacher-screen" aria-labelledby="teacher-section-title">
+    <section class="teacher-screen" data-testid="teacher-screen" aria-labelledby="teacher-section-title">
       <section class="teacher-intro">
         <p class="eyebrow">Espacio para docentes</p>
-        <h2 id="teacher-section-title">Planificá robótica para tu curso</h2>
+        <h1 id="teacher-section-title">Planificá robótica para tu curso</h1>
         <p>Una guía práctica para vincular propuestas con AulaBot, los aprendizajes del nivel y el diseño curricular de tu jurisdicción.</p>
       </section>
 
@@ -1143,11 +1143,18 @@ function landingMarkup(): string {
         </div>
         <aside class="landing-requirements">
           <strong>Para conectar una placa</strong>
-          <p>Necesitás un ESP32 compatible conectado por USB y un navegador de escritorio compatible con Web Serial. Podés crear y guardar proyectos en este navegador sin conectar la placa.</p>
+          <p>Necesitás un ESP32 compatible por USB y un navegador de escritorio con Web Serial.</p>
         </aside>
       </section>
 
-      ${teacherMarkup()}
+      <section class="landing-teacher-card" aria-labelledby="landing-teacher-title">
+        <div>
+          <p class="eyebrow">Un espacio para enseñar</p>
+          <h2 id="landing-teacher-title">¿Enseñás robótica?</h2>
+          <p>Encontrá ideas para el aula y una planificación adaptable a tu curso.</p>
+        </div>
+        <button class="secondary" data-action="show-teacher" data-testid="teacher-resources">Ver recursos docentes</button>
+      </section>
     </div>`;
 }
 
@@ -1172,18 +1179,22 @@ function render(): void {
   const screenActionMarkup = activeScreen === 'landing'
     ? `<nav class="topbar-navigation" aria-label="Navegación principal">
         <a href="#esp32-intro">ESP32</a>
-        <a href="#para-docentes" data-testid="teacher-open">Para docentes</a>
+        <button class="ghost" data-action="show-teacher" data-testid="teacher-open">Para docentes</button>
         <button class="secondary" data-action="open-tool" data-testid="nav-open-tool">Abrir herramienta</button>
       </nav>`
     : activeScreen === 'project'
     ? `<nav class="topbar-navigation" aria-label="Navegación principal">
         <button class="secondary" data-action="show-landing" data-testid="show-landing">Inicio</button>
       </nav>`
+    : activeScreen === 'teacher'
+      ? `<nav class="topbar-navigation" aria-label="Navegación principal">
+          <button class="secondary" data-action="show-landing" data-testid="show-landing">Volver a inicio</button>
+        </nav>`
     : `<nav class="topbar-navigation" aria-label="Navegación principal">
         <button class="secondary" data-action="show-project">Volver a la aplicación</button>
         <button class="ghost" data-action="show-landing" data-testid="show-landing">Inicio</button>
       </nav>`;
-  const firmwareActionMarkup = activeScreen !== 'firmware'
+  const firmwareActionMarkup = activeScreen === 'project' || activeScreen === 'teacher'
     ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
       </button>`
@@ -1194,6 +1205,7 @@ function render(): void {
         <div class="brand"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></div>
         <div class="topbar-controls">
           ${screenActionMarkup}
+          ${activeScreen === 'landing' ? '' : `
         <div class="connection">
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
           <button class="secondary icon-button ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
@@ -1207,13 +1219,15 @@ function render(): void {
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>
           </button>
           ${firmwareActionMarkup}
-        </div>
+        </div>`}
         </div>
       </header>
       ${activeScreen === 'firmware'
         ? firmwareMarkup()
         : activeScreen === 'landing'
           ? landingMarkup()
+          : activeScreen === 'teacher'
+            ? teacherMarkup()
           : project
             ? workspaceMarkup(project)
             : libraryMarkup(projects)}
@@ -1451,6 +1465,10 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       root!.querySelector<HTMLInputElement>('#import-file')?.click();
     } else if (action === 'show-firmware') {
       activeScreen = 'firmware';
+      feedback = '';
+      render();
+    } else if (action === 'show-teacher') {
+      activeScreen = 'teacher';
       feedback = '';
       render();
     } else if (action === 'show-project') {
@@ -1701,7 +1719,7 @@ root.addEventListener('submit', (event) => {
 });
 
 root.addEventListener('input', (event) => {
-  if (activeScreen !== 'landing' || !teacherPlanDraft) return;
+  if (activeScreen !== 'teacher' || !teacherPlanDraft) return;
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) ||
       !target.matches('[data-plan-field], [data-sequence-field]')) return;
