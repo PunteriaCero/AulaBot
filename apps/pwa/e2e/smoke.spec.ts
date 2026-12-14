@@ -44,6 +44,23 @@ async function addButtonAndLed(page: Page): Promise<void> {
   await page.getByRole('button', { name: '＋ LED' }).click();
 }
 
+async function openTool(page: Page): Promise<void> {
+  await page.getByTestId('landing-open-tool').click();
+  await expect(page.getByRole('heading', { name: 'Mis proyectos' })).toBeVisible();
+}
+
+test('muestra la landing al entrar y permite volver desde la herramienta', async ({ page }) => {
+  await page.goto('/');
+  await expect(page.getByTestId('landing-screen')).toBeVisible();
+  await expect(page.getByRole('heading', { name: /Convertí una idea en tu primer proyecto con ESP32/ })).toBeVisible();
+  await expect(page.getByRole('heading', { name: '¿Qué es el ESP32?' })).toBeVisible();
+  await expect(page.getByTestId('landing-open-tool')).toBeVisible();
+
+  await openTool(page);
+  await page.getByTestId('show-landing').click();
+  await expect(page.getByTestId('landing-screen')).toBeVisible();
+});
+
 test('usa un transporte virtual solo en tests y responde ping', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('status')).toHaveText('');
@@ -126,6 +143,7 @@ test('explica cómo resolver un ping sin respuesta del firmware', async ({ page 
 
 test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus cambios', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   page.once('dialog', async (dialog) => dialog.accept('Botón y LED'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
 
@@ -145,7 +163,7 @@ test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus
   await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
   await expect(page.getByLabel('Nombre del dispositivo')).toHaveValue('Botón y LED');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
+  await openTool(page);
   await page.getByRole('button', { name: 'Abrir proyecto' }).click();
   await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
   await page.getByRole('button', { name: 'Biblioteca' }).click();
@@ -157,6 +175,7 @@ test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus
 
 test('permite arrastrar componentes al tablero y conserva su ubicación', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   page.once('dialog', async (dialog) => dialog.accept('Tablero arrastrable'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
 
@@ -172,12 +191,14 @@ test('permite arrastrar componentes al tablero y conserva su ubicación', async 
 
   await page.getByRole('button', { name: 'Biblioteca' }).click();
   await page.reload();
+  await openTool(page);
   await page.getByRole('button', { name: 'Abrir proyecto' }).click();
   await expect(page.locator('[data-circuit-component="button"]')).toHaveAttribute('transform', movedPosition!);
 });
 
 test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de iniciar', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Prueba de placa'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
@@ -235,6 +256,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
 
 test('descarga a la biblioteca una configuración del ESP32 sin coincidencia local', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Proyecto recuperado'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
@@ -269,6 +291,7 @@ test('descarga a la biblioteca una configuración del ESP32 sin coincidencia loc
 
 test('ofrece clonar el proyecto del ESP32 cuando la biblioteca está vacía', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Clon desde placa'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
@@ -291,6 +314,7 @@ test('ofrece clonar el proyecto del ESP32 cuando la biblioteca está vacía', as
 
 test('permite sincronizar un circuito sin automatización y muestra los componentes en vivo', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Prueba individual'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
@@ -331,6 +355,7 @@ test('permite sincronizar un circuito sin automatización y muestra los componen
 
 test('permite fijar el LED con acciones explícitas cuando no hay lectura en vivo', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await connectTestBoard(page, true);
   page.once('dialog', async (dialog) => dialog.accept('LED sin lectura'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
@@ -349,6 +374,7 @@ test('permite fijar el LED con acciones explícitas cuando no hay lectura en viv
 
 test('recupera almacenamiento no disponible desde la pantalla Firmware', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await page.evaluate(async () => {
     const w = window as any;
     let storageReady = false;
@@ -393,6 +419,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
 
 test('muestra la actualización de firmware en una pantalla guiada', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await expect(page.getByTestId('open-firmware')).toBeVisible();
   await connectOutdatedBoard(page);
   await expect(page.getByTestId('open-firmware')).toBeVisible();
@@ -409,6 +436,7 @@ test('muestra la actualización de firmware en una pantalla guiada', async ({ pa
 
 test('marca como incompatible el firmware que no coincide con la PWA', async ({ page }) => {
   await page.goto('/');
+  await openTool(page);
   await connectOutdatedBoard(page);
 
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Firmware o esquema desactualizado/incompatible');
@@ -420,7 +448,10 @@ test('guía docente permite armar, guardar y preparar para imprimir un plan anua
   await page.goto('/');
   await expect(page.getByTestId('teacher-open')).toBeVisible();
   await expect(page.locator('.connection [data-testid="teacher-open"]')).toHaveCount(0);
+  await expect(page.getByTestId('teacher-screen')).toBeVisible();
+  await expect(page.getByTestId('teacher-open')).toHaveAttribute('href', '#para-docentes');
   await page.getByTestId('teacher-open').click();
+  await expect(page).toHaveURL(/#para-docentes$/);
 
   await expect(page.getByTestId('teacher-screen')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Qué establece el marco nacional' })).toBeVisible();
@@ -451,7 +482,6 @@ test('guía docente permite armar, guardar y preparar para imprimir un plan anua
   expect(await page.evaluate(() => (window as Window & { __teacherPrintCalled?: boolean }).__teacherPrintCalled)).toBe(true);
 
   await page.reload();
-  await page.getByTestId('teacher-open').click();
   await expect(page.getByLabel('Año/ciclo y curso/división')).toHaveValue('4.º año · 2.ª división');
   await expect(page.getByLabel('Fundamentación')).toHaveValue('Vincular robótica con problemas del entorno escolar.');
   await expect(page.getByTestId('teacher-sequence')).toHaveCount(2);

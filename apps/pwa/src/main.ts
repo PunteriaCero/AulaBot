@@ -32,9 +32,10 @@ const store = new ProjectStore();
 const teacherPlanStore = new TeacherPlanStore();
 let currentProjectId: string | undefined;
 let tab: 'circuit' | 'automation' = 'circuit';
-let activeScreen: 'project' | 'firmware' | 'teacher' = 'project';
+let activeScreen: 'landing' | 'project' | 'firmware' = 'landing';
 let teacherPlanDraft: TeacherPlanDraft | undefined;
 let teacherPlanError = '';
+let teacherPlanLoaded = false;
 let activeDialog: 'device-info' | 'history' | undefined;
 let transport: SerialTransport | undefined;
 let connected = false;
@@ -1020,7 +1021,20 @@ function teacherPrintDocumentMarkup(plan: TeacherPlanDraft): string {
     </section>`;
 }
 
+function loadTeacherPlan(): void {
+  if (teacherPlanLoaded) return;
+  teacherPlanLoaded = true;
+  try {
+    teacherPlanDraft = teacherPlanStore.load();
+    teacherPlanError = '';
+  } catch (error) {
+    teacherPlanDraft = undefined;
+    teacherPlanError = errorText(error);
+  }
+}
+
 function teacherMarkup(): string {
+  loadTeacherPlan();
   const planSection = teacherPlanDraft
     ? `${teacherFormMarkup(teacherPlanDraft)}${teacherPrintDocumentMarkup(teacherPlanDraft)}`
     : `<section class="step-panel teacher-storage-error" role="alert">
@@ -1031,10 +1045,10 @@ function teacherMarkup(): string {
       </section>`;
 
   return `
-    <section class="teacher-screen" data-testid="teacher-screen">
+    <section class="teacher-screen" id="para-docentes" data-testid="teacher-screen" aria-labelledby="teacher-section-title">
       <section class="teacher-intro">
         <p class="eyebrow">Espacio para docentes</p>
-        <h1>Planificá robótica para tu curso</h1>
+        <h2 id="teacher-section-title">Planificá robótica para tu curso</h2>
         <p>Una guía práctica para vincular propuestas con AulaBot, los aprendizajes del nivel y el diseño curricular de tu jurisdicción.</p>
       </section>
 
@@ -1086,6 +1100,57 @@ function teacherMarkup(): string {
     </section>`;
 }
 
+function landingMarkup(): string {
+  return `
+    <div class="landing-screen" data-testid="landing-screen">
+      <section class="hero landing-hero">
+        <div class="hero-copy">
+          <p class="eyebrow">Robótica para aprender haciendo</p>
+          <h1>Convertí una idea en tu primer proyecto con ESP32.</h1>
+          <p>Diseñá un circuito sencillo, probá una automatización y descubrí cómo interactúan las entradas y salidas de una placa.</p>
+          <div class="landing-actions">
+            <button class="primary" data-action="open-tool" data-testid="landing-open-tool">Abrir herramienta</button>
+            <a class="landing-text-link" href="#esp32-intro">Conocer el ESP32</a>
+          </div>
+        </div>
+        <div class="hero-art" aria-hidden="true">🤖</div>
+      </section>
+
+      <section class="landing-section esp32-intro" id="esp32-intro" aria-labelledby="esp32-title">
+        <div class="section-head">
+          <div>
+            <p class="eyebrow">Una computadora pequeña para crear</p>
+            <h2 id="esp32-title">¿Qué es el ESP32?</h2>
+          </div>
+        </div>
+        <p>El ESP32 es un microcontrolador que puede leer señales de componentes y controlar otros, como un botón y un LED. AulaBot te guía para armar y probar una primera automatización, sin necesitar escribir código en esta actividad.</p>
+        <div class="landing-capability-grid">
+          <article class="panel landing-capability">
+            <span class="landing-capability-icon" aria-hidden="true">🔌</span>
+            <h3>Armá un circuito</h3>
+            <p>Ubicá un botón y un LED en el editor y conectalos a pines compatibles del ESP32.</p>
+          </article>
+          <article class="panel landing-capability">
+            <span class="landing-capability-icon" aria-hidden="true">💡</span>
+            <h3>Probá una regla</h3>
+            <p>Configurá la actividad guiada: al presionar el botón, cambiar el estado del LED.</p>
+          </article>
+          <article class="panel landing-capability">
+            <span class="landing-capability-icon" aria-hidden="true">🧪</span>
+            <h3>Conectá y observá</h3>
+            <p>Con una placa conectada, sincronizá el proyecto y observá el estado de sus componentes.</p>
+          </article>
+        </div>
+        <aside class="landing-requirements">
+          <strong>Para conectar una placa</strong>
+          <p>Necesitás un ESP32 compatible conectado por USB y un navegador de escritorio compatible con Web Serial. Podés crear y guardar proyectos en este navegador sin conectar la placa.</p>
+        </aside>
+      </section>
+
+      ${teacherMarkup()}
+    </div>`;
+}
+
 function readyClass(issue: string): string {
   return issue ? '' : 'connected';
 }
@@ -1104,16 +1169,21 @@ function render(): void {
   const statusLabel = connectionStatusLabel();
   const connectLabel = connected ? 'Desconectar' : 'Conectar';
   const firmwareActionLabel = connectionStatus === 'outdated' ? 'Actualizar firmware' : 'Firmware y almacenamiento';
-  const screenActionMarkup = activeScreen === 'project'
+  const screenActionMarkup = activeScreen === 'landing'
     ? `<nav class="topbar-navigation" aria-label="Navegación principal">
-        <button class="secondary" data-action="show-teacher" data-testid="teacher-open">Para docentes</button>
+        <a href="#esp32-intro">ESP32</a>
+        <a href="#para-docentes" data-testid="teacher-open">Para docentes</a>
+        <button class="secondary" data-action="open-tool" data-testid="nav-open-tool">Abrir herramienta</button>
+      </nav>`
+    : activeScreen === 'project'
+    ? `<nav class="topbar-navigation" aria-label="Navegación principal">
+        <button class="secondary" data-action="show-landing" data-testid="show-landing">Inicio</button>
       </nav>`
     : `<nav class="topbar-navigation" aria-label="Navegación principal">
-        <button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
-        </button>
+        <button class="secondary" data-action="show-project">Volver a la aplicación</button>
+        <button class="ghost" data-action="show-landing" data-testid="show-landing">Inicio</button>
       </nav>`;
-  const firmwareActionMarkup = activeScreen === 'project'
+  const firmwareActionMarkup = activeScreen !== 'firmware'
     ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
       </button>`
@@ -1142,8 +1212,8 @@ function render(): void {
       </header>
       ${activeScreen === 'firmware'
         ? firmwareMarkup()
-        : activeScreen === 'teacher'
-          ? teacherMarkup()
+        : activeScreen === 'landing'
+          ? landingMarkup()
           : project
             ? workspaceMarkup(project)
             : libraryMarkup(projects)}
@@ -1323,7 +1393,17 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
   button.closest<HTMLDetailsElement>('details.project-menu')?.removeAttribute('open');
   stopSensorPolling();
   try {
-    if (action === 'new-project') {
+    if (action === 'open-tool') {
+      activeScreen = 'project';
+      currentProjectId = undefined;
+      feedback = '';
+      render();
+    } else if (action === 'show-landing') {
+      activeScreen = 'landing';
+      currentProjectId = undefined;
+      feedback = '';
+      render();
+    } else if (action === 'new-project') {
       const name = window.prompt('¿Cómo se va a llamar tu proyecto?', 'Mi primer robot');
       if (name === null) return;
       const project = store.create(name);
@@ -1372,17 +1452,6 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'show-firmware') {
       activeScreen = 'firmware';
       feedback = '';
-      render();
-    } else if (action === 'show-teacher') {
-      activeScreen = 'teacher';
-      feedback = '';
-      try {
-        teacherPlanDraft = teacherPlanStore.load();
-        teacherPlanError = '';
-      } catch (error) {
-        teacherPlanDraft = undefined;
-        teacherPlanError = errorText(error);
-      }
       render();
     } else if (action === 'show-project') {
       activeScreen = 'project';
@@ -1632,7 +1701,7 @@ root.addEventListener('submit', (event) => {
 });
 
 root.addEventListener('input', (event) => {
-  if (activeScreen !== 'teacher' || !teacherPlanDraft) return;
+  if (activeScreen !== 'landing' || !teacherPlanDraft) return;
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) ||
       !target.matches('[data-plan-field], [data-sequence-field]')) return;
