@@ -1,11 +1,28 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { WebSerialTransport } from './WebSerialTransport';
+import { PortSelectionCancelledError, WebSerialTransport } from './WebSerialTransport';
 
 afterEach(() => {
   vi.unstubAllGlobals();
 });
 
 describe('WebSerialTransport', () => {
+  it('identifies cancellation of the device picker separately from connection errors', async () => {
+    const requestPort = vi.fn().mockRejectedValue(new DOMException('User cancelled', 'NotFoundError'));
+    vi.stubGlobal('navigator', { serial: { requestPort } });
+
+    await expect(new WebSerialTransport().connect()).rejects.toBeInstanceOf(PortSelectionCancelledError);
+    expect(requestPort).toHaveBeenCalledOnce();
+  });
+
+  it('preserves non-cancellation errors from the device picker', async () => {
+    const permissionError = new DOMException('Permission denied', 'SecurityError');
+    vi.stubGlobal('navigator', {
+      serial: { requestPort: vi.fn().mockRejectedValue(permissionError) },
+    });
+
+    await expect(new WebSerialTransport().connect()).rejects.toBe(permissionError);
+  });
+
   it('keeps DTR and RTS inactive after opening the port', async () => {
     const port = {
       open: vi.fn().mockResolvedValue(undefined),

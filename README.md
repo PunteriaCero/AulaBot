@@ -10,34 +10,32 @@ Proyecto de plataforma educativa de robótica con ESP32 para alumnos de 8–14 a
 
 La PWA está pensada para que un alumno pueda pasar de una idea a un circuito que funciona, sin tener que configurar el ESP32 desde una consola. La interfaz debe explicar qué hacer en cada paso, mostrar el estado de la placa y traducir errores técnicos en instrucciones claras.
 
-> **Estado actual:** el flujo MVP está implementado: biblioteca local, tablero visual de botón/LED, formulario de automatización, pruebas de componentes con ESP32, sincronización y controles por serie, estado en vivo y flasher web empaquetado para uso offline. Las pruebas E2E usan un transporte virtual interno; la operación física y el flasheo deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
+> **Estado actual:** el flujo MVP está implementado: biblioteca local con menú por proyecto, circuito visual de botón/LED con estado en vivo, automatizaciones opcionales, sincronización y control por serie, y flasher web empaquetado para uso offline. Las pruebas E2E usan un transporte virtual interno; la operación física y el flasheo deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
 
 ### Recorrido del MVP
 
-1. **Biblioteca local.** Crear, continuar, renombrar, eliminar, importar y exportar proyectos; los borradores, incluso incompletos, se guardan automáticamente.
-2. **Tablero de circuito.** Empezar con un proyecto vacío, agregar botón y LED, arrastrarlos por el tablero y conectar su terminal de señal a pines GPIO. La guía usa GPIO26 para el botón y GPIO25 para el LED, permite cambiar conexiones y advierte sobre pines especiales.
-3. **Prueba individual.** Conectar una ESP32 compatible para leer el botón y controlar el LED por separado.
-4. **Automatización.** Crear con formulario la regla “al presionar el botón, alternar el LED”. El MVP admite una regla en la UI; bloques y código son etapas posteriores sobre el mismo `Config`.
-5. **Probar y transferir.** Conectar la ESP32 sin alterar el proyecto. La PWA valida firmware y configuración, compara `configHash`, muestra un resumen y pide confirmación antes de reemplazar la configuración de la placa.
-6. **Iniciar y observar.** Enviar e iniciar son acciones separadas. Con USB conectado, el tablero refleja el botón y el LED reportados por el firmware; la placa ejecuta de forma autónoma aunque se desconecte.
-7. **Preparar firmware.** Ante firmware incompatible, el MVP ofrece un paso explícito de flasheo con imagen incluida para uso offline, guía BOOT y protección de LittleFS.
+1. **Biblioteca local.** Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los borradores, incluso incompletos, se guardan automáticamente.
+2. **Circuito.** Es la pantalla principal del proyecto. Agregar botón y LED, arrastrarlos por el tablero y conectar su terminal de señal a pines GPIO. La guía usa GPIO26 para el botón y GPIO25 para el LED, permite cambiar conexiones y advierte sobre pines especiales.
+3. **Estado y sincronización.** La barra del proyecto muestra el estado de conexión/sincronización. Al estar conectado y sincronizado, el circuito refleja automáticamente el estado reportado para cada componente.
+4. **Automatizaciones (opcional).** Crear con formulario la regla “al presionar el botón, alternar el LED”. El MVP admite una regla en la UI; bloques y código son etapas posteriores sobre el mismo `Config`.
+5. **Iniciar y observar.** La barra del proyecto permite iniciar o pausar cuando hay una automatización habilitada y la configuración está conectada y sincronizada. La placa ejecuta de forma autónoma aunque se desconecte.
+6. **Preparar firmware.** La pantalla Firmware permite actualizar explícitamente, comprobar el almacenamiento e inicializarlo con confirmación si no puede montarse. El flasheo preserva LittleFS cuando está disponible.
 
 ```mermaid
 flowchart TD
-    A["Biblioteca local"] --> B["Crear proyecto vacío y agregar botón + LED"]
-    B --> C["Elegir pines y seguir la guía de cableado"]
-    C --> D["Probar botón y LED por separado"]
-    D --> E["Crear regla con formulario"]
-    E --> F["Validar Config"]
-    F --> G{"¿Válido?"}
-    G -- "No" --> E
-    G -- "Sí" --> J["Conectar y comprobar ESP32"]
-    J -- "Incompatible" --> K["Flasheo explícito desde PWA"]
-    K --> J
-    J -- "Compatible" --> L["Comparar configHash"]
-    L --> M["Confirmar y enviar Config"]
-    M --> N["Iniciar explícitamente"]
-    N --> O
+    A["Biblioteca local"] --> B["Abrir o crear proyecto"]
+    B --> C["Circuito principal: agregar botón + LED"]
+    C --> D{"¿Agregar automatización?"}
+    D -- "Opcional" --> E["Crear regla con formulario"]
+    D -- "No" --> F["Conectar y comprobar ESP32"]
+    E --> F
+    F -- "Incompatible" --> G["Firmware: actualizar y verificar"]
+    G --> F
+    F -- "Compatible" --> H["Comparar configHash"]
+    H -- "Pendiente" --> I["Confirmar y sincronizar Config"]
+    H -- "Sincronizada" --> J["Ver estado en Circuito"]
+    I --> J
+    J --> K["Iniciar/Pausar automatizaciones"]
 ```
 
 ### Un solo modelo para los tres editores

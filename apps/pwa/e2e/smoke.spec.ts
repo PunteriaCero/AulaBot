@@ -45,14 +45,15 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await expect(page.getByTestId('connect-usb')).toContainText('Conectar');
   await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Conectar');
   await expect(page.getByTestId('connect-usb')).toHaveAttribute('title', 'Conectar');
-  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('open-firmware')).toBeVisible();
+  await expect(page.getByTestId('open-firmware')).toHaveAttribute('aria-label', 'Firmware y almacenamiento');
   await expect(page.getByRole('button', { name: 'Placa simulada' })).toHaveCount(0);
   await expect(page.getByRole('button', { name: 'Simulador' })).toHaveCount(0);
   await connectTestBoard(page);
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
   await expect(page.getByTestId('connect-usb')).toHaveText('');
   await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Desconectar');
-  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('open-firmware')).toBeVisible();
   await page.getByTestId('communication-history').click();
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
   await expect(page.getByTestId('history-dialog')).toContainText('"pong":true');
@@ -77,6 +78,25 @@ test('muestra mensaje amigable al desenchufar el cable', async ({ page }) => {
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
 });
 
+test('cancelar el selector de dispositivo mantiene el estado desconectado', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(() => {
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: {
+        requestPort: () => Promise.reject(new DOMException('User cancelled', 'NotFoundError')),
+      },
+    });
+  });
+
+  await page.getByTestId('connect-usb').click();
+
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+  await expect(page.getByTestId('status')).not.toHaveClass(/error/);
+  await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Conectar');
+  await expect(page.getByText(/No se pudo conectar/)).toHaveCount(0);
+});
+
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(async () => {
@@ -89,25 +109,35 @@ test('explica cómo resolver un ping sin respuesta del firmware', async ({ page 
   await expect(page.getByTestId('device-info-dialog')).toContainText('timeout');
 });
 
-test('guarda un proyecto y conserva sus cambios al recargar', async ({ page }) => {
+test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus cambios', async ({ page }) => {
   await page.goto('/');
   page.once('dialog', async (dialog) => dialog.accept('Botón y LED'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
 
-  await expect(page.getByLabel('Nombre del proyecto')).toHaveValue('Botón y LED');
+  await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
   await addButtonAndLed(page);
-  await page.getByRole('button', { name: '2 · Regla' }).click();
-  await page.getByRole('button', { name: 'Crear esta regla' }).click();
-  await page.getByRole('button', { name: 'Probar proyecto →' }).click();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await page.locator('.project-menu summary').click();
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByRole('menuitem', { name: 'Exportar JSON' }).click();
+  expect((await downloadPromise).suggestedFilename()).toMatch(/\.json$/);
 
-  await expect(page.getByRole('heading', { name: 'Probá el proyecto con tu ESP32' })).toBeVisible();
-  await expect(page.getByRole('button', { name: 'Simulador' })).toHaveCount(0);
-  await expect(page.getByRole('button', { name: 'Placa simulada' })).toHaveCount(0);
-
-  await page.getByRole('button', { name: '← Biblioteca' }).last().click();
-  await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
+  await page.locator('.project-menu summary').click();
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto renombrado'));
+  await page.getByRole('menuitem', { name: 'Cambiar nombre' }).click();
+  await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
+  await page.getByRole('button', { name: 'Abrir proyecto' }).click();
+  await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
+  await expect(page.getByLabel('Nombre del dispositivo')).toHaveValue('Botón y LED');
   await page.reload();
-  await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
+  await page.getByRole('button', { name: 'Abrir proyecto' }).click();
+  await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toBeVisible();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await page.locator('.project-menu summary').click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByRole('menuitem', { name: 'Eliminar' }).click();
+  await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toHaveCount(0);
 });
 
 test('permite arrastrar componentes al tablero y conserva su ubicación', async ({ page }) => {
@@ -125,9 +155,9 @@ test('permite arrastrar componentes al tablero y conserva su ubicación', async 
   const movedPosition = await button.getAttribute('transform');
   expect(movedPosition).not.toBe(originalPosition);
 
-  await page.getByRole('button', { name: 'Biblioteca' }).last().click();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
   await page.reload();
-  await page.getByRole('button', { name: 'Continuar' }).click();
+  await page.getByRole('button', { name: 'Abrir proyecto' }).click();
   await expect(page.locator('[data-circuit-component="button"]')).toHaveAttribute('transform', movedPosition!);
 });
 
@@ -137,16 +167,32 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   page.once('dialog', async (dialog) => dialog.accept('Prueba de placa'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await addButtonAndLed(page);
-  await page.getByRole('button', { name: '2 · Regla' }).click();
-  await page.getByRole('button', { name: 'Crear esta regla' }).click();
-  await page.getByRole('button', { name: 'Probar proyecto →' }).click();
-  await expect(page.getByText('Firmware AulaBot 0.0.2 · esquema 1.0')).toBeVisible();
+  await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
+  await page.getByRole('button', { name: 'Agregar esta automatización' }).click();
+  await page.getByRole('button', { name: 'Volver a Circuito' }).click();
   await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
 
   page.once('dialog', async (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Enviar proyecto' }).click();
-  await expect(page.getByText('Sincronizada')).toBeVisible();
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
   await expect(page.getByText(/La automatización quedó pausada/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await expect(page.getByTestId('loaded-project')).toHaveCount(1);
+  await page.evaluate(() => {
+    const key = 'aulabot.projects.v1';
+    const projects = JSON.parse(localStorage.getItem(key) ?? '[]');
+    projects.push({
+      ...projects[0],
+      projectId: crypto.randomUUID(),
+      projectName: 'Copia con configuración idéntica',
+    });
+    localStorage.setItem(key, JSON.stringify(projects));
+  });
+  await page.getByRole('button', { name: 'Abrir proyecto' }).first().click();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await expect(page.getByTestId('loaded-project')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Abrir proyecto' }).first().click();
 
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
@@ -155,20 +201,18 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
-  await page.getByRole('button', { name: 'Iniciar' }).click();
-  await expect(page.getByText('Automatización iniciada en la placa.')).toBeVisible();
-  await page.getByRole('button', { name: '1 · Circuito' }).click();
+  await page.getByRole('button', { name: 'Iniciar automatizaciones' }).click();
+  await expect(page.getByText('Automatizaciones iniciadas en la placa.')).toBeVisible();
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'true');
   await expect(page.locator('[data-testid="component-led"]')).toHaveAttribute('data-on', 'true');
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(false));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'false');
-  await page.getByRole('button', { name: '3 · Probar' }).click();
-  await page.getByRole('button', { name: 'Pausar' }).click();
-  await expect(page.getByText('Automatización pausada.')).toBeVisible();
+  await page.getByRole('button', { name: 'Pausar automatizaciones' }).click();
+  await expect(page.getByText('Automatizaciones pausadas en la placa.')).toBeVisible();
 });
 
-test('permite preparar y probar el circuito antes de crear una regla', async ({ page }) => {
+test('permite sincronizar un circuito sin automatización y muestra los componentes en vivo', async ({ page }) => {
   await page.goto('/');
   await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Prueba individual'));
@@ -185,15 +229,49 @@ test('permite preparar y probar el circuito antes de crear una regla', async ({ 
   await page.locator('[data-gpio="27"]').click();
   await expect(page.getByText('GPIO27 ya está conectado a otro componente.')).toBeVisible();
   await expect(page.locator('[data-circuit-wire="led"]')).toHaveAttribute('data-pin', '25');
-  await page.getByRole('button', { name: '3 · Probar' }).click();
-
   page.once('dialog', async (dialog) => dialog.accept());
-  await page.getByRole('button', { name: 'Preparar placa para pruebas' }).click();
-  await expect(page.getByText('Sincronizada')).toBeVisible();
-  await page.getByRole('button', { name: 'Leer botón' }).click();
-  await page.getByRole('button', { name: 'Probar LED (apagado)' }).click();
-  await expect(page.getByRole('button', { name: 'Probar LED (encendido)' })).toBeVisible();
-  await expect(page.getByTestId('runtime-led')).toHaveAttribute('data-on', 'true');
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+  await expect(page.getByTestId('automation-toggle')).toBeDisabled();
+  await expect(page.getByRole('button', { name: 'Probar' })).toHaveCount(0);
+  await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
+  await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'true');
+  await expect(page.locator('[data-testid="component-led"]')).toHaveAttribute('data-on', 'false');
+});
+
+test('recupera almacenamiento no disponible desde la pantalla Firmware', async ({ page }) => {
+  await page.goto('/');
+  await page.evaluate(async () => {
+    const w = window as any;
+    let storageReady = false;
+    const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
+      const request = JSON.parse(line);
+      if (request.cmd === 'ping') return '{"ok":true,"pong":true}';
+      if (request.cmd === 'get_status') {
+        return JSON.stringify({
+          ok: true,
+          fw: '0.0.2',
+          schemaVersion: '1.0',
+          storageReady,
+          configLoaded: false,
+          safeMode: true,
+          uptimeMs: 1000,
+        });
+      }
+      if (request.cmd === 'format_storage' && request.confirm === true) {
+        storageReady = true;
+        return '{"ok":true}';
+      }
+      return '{"ok":false,"error":"unknown_cmd"}';
+    });
+    await w.__aulabot.useVirtual(transport);
+  });
+  await page.getByTestId('open-firmware').click();
+  await expect(page.getByTestId('format-storage')).toBeVisible();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('format-storage').click();
+  await expect(page.getByText('Almacenamiento inicializado y verificado. Ya podés sincronizar el proyecto.')).toBeVisible();
+  await expect(page.getByTestId('format-storage')).toHaveCount(0);
 });
 
 test('incluye el manifiesto del firmware en el build web', async ({ request }) => {
@@ -207,9 +285,10 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
 
 test('muestra la actualización de firmware en una pantalla guiada', async ({ page }) => {
   await page.goto('/');
-  await expect(page.getByTestId('open-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('open-firmware')).toBeVisible();
   await connectOutdatedBoard(page);
   await expect(page.getByTestId('open-firmware')).toBeVisible();
+  await expect(page.getByTestId('open-firmware')).toHaveAttribute('aria-label', 'Actualizar firmware');
   await page.getByTestId('open-firmware').click();
 
   await expect(page.getByTestId('firmware-screen')).toBeVisible();

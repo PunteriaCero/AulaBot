@@ -16,7 +16,7 @@ import { sendCommand, type SerialTrafficDirection, type SerialTransport } from '
 import { redactCommunicationLine } from './transport/communicationHistory';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
-import { WebSerialTransport } from './transport/WebSerialTransport';
+import { PortSelectionCancelledError, WebSerialTransport } from './transport/WebSerialTransport';
 
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
@@ -34,6 +34,8 @@ let storageReady = false;
 let connectionText = 'Desconectado';
 let boardInfo = 'Conectá una placa ESP32 por USB.';
 let syncText = 'No verificable';
+let loadedConfigHash: string | undefined;
+let loadedProjectIds = new Set<string>();
 let automationPaused: boolean | undefined;
 let feedback = '';
 let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
@@ -154,12 +156,13 @@ function makeProjectName(): string {
 function mvpReady(config: Config): boolean {
   const buttons = config.peripherals.filter((item) => item.type === 'button' && item.role === 'sensor');
   const leds = config.peripherals.filter((item) => item.type === 'led' && item.role === 'actuator');
+  if (config.peripherals.length !== 2 ||
+      buttons.length !== 1 ||
+      leds.length !== 1 ||
+      config.automations.length > 1) return false;
   const automation = config.automations[0];
-  return config.peripherals.length === 2 &&
-    buttons.length === 1 &&
-    leds.length === 1 &&
-    config.automations.length === 1 &&
-    automation.trigger.kind === 'reading_changed' &&
+  if (!automation) return true;
+  return automation.trigger.kind === 'reading_changed' &&
     automation.trigger.sourceId === buttons[0].id &&
     automation.trigger.op === 'eq' &&
     automation.trigger.value === true &&
@@ -170,19 +173,10 @@ function mvpReady(config: Config): boolean {
     automation.cooldownMs === 0;
 }
 
-function circuitReady(config: Config): boolean {
-  const validation = validateConfig(config);
-  return validation.ok &&
-    config.peripherals.length === 2 &&
-    config.peripherals.filter((item) => item.type === 'button' && item.role === 'sensor').length === 1 &&
-    config.peripherals.filter((item) => item.type === 'led' && item.role === 'actuator').length === 1 &&
-    config.automations.length === 0;
-}
-
 function configValidationMessage(config: Config): string {
   const validation = validateConfig(config);
   if (!validation.ok) return validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
-  if (!mvpReady(validation.config)) return 'Agregá un botón, un LED y una regla para probar o enviar el proyecto.';
+  if (!mvpReady(validation.config)) return 'Agregá un botón y un LED válidos para enviar el proyecto.';
   return '';
 }
 
@@ -212,6 +206,7 @@ function updateProject(
   editorLayout: CircuitEditorLayout | undefined = project.editorLayout,
 ): ProjectRecord {
   const saved = store.save({ ...project, config, editorLayout });
+  loadedProjectIds.delete(project.projectId);
   runtimeStateAvailable = false;
   sensorPollingFailed = false;
   if (connected) syncText = 'Pendiente de envío';
@@ -311,6 +306,8 @@ function removeCircuitComponent(type: CircuitComponentType): void {
 function connect(t: SerialTransport): Promise<void> {
   return (async () => {
     try {
+      loadedConfigHash = undefined;
+      loadedProjectIds.clear();
       connectionStatus = 'connecting';
       connectionText = 'Conectando';
       automationPaused = undefined;
@@ -327,6 +324,8 @@ function connect(t: SerialTransport): Promise<void> {
       t.onDisconnect(() => {
         connected = false;
         compatible = false;
+        loadedConfigHash = undefined;
+        loadedProjectIds.clear();
         connectionStatus = 'disconnected';
         runtimeStateAvailable = false;
         if (activeDialog === 'device-info') activeDialog = undefined;
@@ -354,10 +353,26 @@ function connect(t: SerialTransport): Promise<void> {
         ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}`
         : 'Puerto abierto, pero el firmware o el esquema no son compatibles.';
       syncText = 'No verificable';
-      if (compatible && currentProject()) await checkSync();
+      if (compatible) await checkSync();
       render();
     } catch (error) {
+      if (error instanceof PortSelectionCancelledError) {
+        connected = false;
+        compatible = false;
+        transport = undefined;
+        connectionStatus = 'disconnected';
+        loadedConfigHash = undefined;
+        loadedProjectIds.clear();
+        connectionText = 'Desconectado';
+        boardInfo = 'Conectá una placa ESP32 por USB.';
+        syncText = 'No verificable';
+        automationPaused = undefined;
+        render();
+        return;
+      }
       connectionStatus = 'error';
+      loadedConfigHash = undefined;
+      loadedProjectIds.clear();
       if (connected) {
         compatible = false;
         boardInfo = `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}`;
@@ -372,17 +387,41 @@ function connect(t: SerialTransport): Promise<void> {
 
 async function checkSync(): Promise<void> {
   const project = currentProject();
-  if (!transport || !compatible || !project) {
+  if (!transport || !compatible) {
+    loadedConfigHash = undefined;
+    loadedProjectIds.clear();
+    syncText = 'No verificable';
+    return;
+  }
+  const response = await sendToDevice(transport, { cmd: 'get_config_hash' });
+  if (response.ok !== true || response.configLoaded !== true || typeof response.configHash !== 'string') {
+    loadedConfigHash = undefined;
+    loadedProjectIds.clear();
+    syncText = project ? 'Pendiente de envío' : 'No verificable';
+    return;
+  }
+  loadedConfigHash = response.configHash;
+  await refreshLoadedProjectMatches();
+  if (!project) {
     syncText = 'No verificable';
     return;
   }
   const localHash = await sha256Hex(JSON.stringify(project.config));
-  const response = await sendToDevice(transport, { cmd: 'get_config_hash' });
-  if (response.ok !== true || response.configLoaded !== true || typeof response.configHash !== 'string') {
-    syncText = 'Pendiente de envío';
+  syncText = response.configHash === localHash ? 'Sincronizada' : 'Pendiente de envío';
+}
+
+async function refreshLoadedProjectMatches(): Promise<void> {
+  const expectedHash = loadedConfigHash;
+  if (!connected || !compatible || !expectedHash) {
+    loadedProjectIds.clear();
     return;
   }
-  syncText = response.configHash === localHash ? 'Sincronizada' : 'Pendiente de envío';
+  const matches = await Promise.all(store.list().map(async (project) => {
+    const hash = await sha256Hex(JSON.stringify(project.config));
+    return hash === expectedHash ? project.projectId : undefined;
+  }));
+  if (!connected || !compatible || loadedConfigHash !== expectedHash) return;
+  loadedProjectIds = new Set(matches.filter((projectId): projectId is string => projectId !== undefined));
 }
 
 async function refreshAutomationPaused(): Promise<boolean> {
@@ -431,7 +470,8 @@ async function sendProjectConfig(): Promise<void> {
 function libraryMarkup(projects: ProjectRecord[]): string {
   const cards = projects.length
     ? `<div class="project-grid">${projects.map((project) => `
-        <article class="project-card">
+        <article class="project-card${connected && compatible && loadedProjectIds.has(project.projectId) ? ' project-card-loaded' : ''}">
+          ${connected && compatible && loadedProjectIds.has(project.projectId) ? '<span class="project-loaded-badge" data-testid="loaded-project">En ESP32</span>' : ''}
           <div class="project-icon">🧩</div>
           <h3>${escapeHtml(project.projectName)}</h3>
           <p>Actualizado ${new Date(project.updatedAt).toLocaleDateString('es-AR')}</p>
@@ -867,6 +907,7 @@ function downloadCommunicationHistory(): void {
 
 async function handleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.action;
+  button.closest<HTMLDetailsElement>('details.project-menu')?.removeAttribute('open');
   stopSensorPolling();
   try {
     if (action === 'new-project') {
@@ -890,11 +931,13 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       render();
     } else if (action === 'back-library') {
       currentProjectId = undefined;
+      await refreshLoadedProjectMatches();
       render();
     } else if (action === 'delete-project') {
       const project = store.get(button.dataset.id ?? '');
       if (project && window.confirm(`¿Eliminar “${project.projectName}” de este navegador? La placa no se modifica.`)) {
         store.remove(project.projectId);
+        loadedProjectIds.delete(project.projectId);
         currentProjectId = undefined;
         render();
       }
@@ -942,9 +985,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'go-automation') {
       tab = 'automation';
       render();
-    } else if (action === 'go-test') {
-      tab = 'test';
-      render();
+
     } else if (action === 'add-component') {
       const type = button.dataset.componentType;
       if (type !== 'button' && type !== 'led') throw new Error('Tipo de componente desconocido.');
@@ -981,6 +1022,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         connected = false;
         compatible = false;
         connectionStatus = 'disconnected';
+        loadedConfigHash = undefined;
+        loadedProjectIds.clear();
         connectionText = 'Desconectado';
         boardInfo = 'Conectá una placa ESP32 por USB.';
         syncText = 'No verificable';

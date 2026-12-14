@@ -8,7 +8,7 @@ Esta especificación concreta el primer recorrido implementable de AulaBot. La v
 
 ## 1. Objetivo
 
-Permitir que un alumno cree un proyecto local, arme y pruebe un circuito sencillo de botón y LED con una ESP32 compatible, cree una automatización con un formulario y guarde e inicie la configuración sin usar una terminal.
+Permitir que un alumno cree un proyecto local, arme un circuito sencillo de botón y LED, observe su estado con una ESP32 compatible y, opcionalmente, cree una automatización con un formulario para guardar e iniciar la configuración sin usar una terminal.
 
 El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de `Config` en `/config.json` y ejecuta de forma autónoma la última configuración válida habilitada.
 
@@ -19,7 +19,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 | Conexión Web Serial | Implementada; hardware real requiere prueba HIL |
 | Biblioteca local, borradores e importación/exportación | Implementados |
 | Tablero visual de circuito botón/LED y formulario de automatización | Implementados |
-| Pruebas individuales por serie | Implementadas para botón y LED |
+| Estado de componentes por serie | Implementado en la pantalla Circuito cuando la placa está conectada y sincronizada |
 | `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
 | Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
 | Persistencia, hash, inicio/pausa y ejecución autónoma | Implementados; build y pruebas nativas |
@@ -29,10 +29,9 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Biblioteca local con varios proyectos, guardado automático incluso de borradores incompletos, importación/exportación y operaciones básicas.
 - Tablero para agregar y arrastrar botón + LED, conectar terminales de señal a GPIO y guardar la distribución local.
 - Pines iniciales seguros (GPIO26 para botón, GPIO25 para LED), validación de seguridad y guía de cableado.
-- Pruebas independientes de los dos periféricos.
-- Un formulario guiado para crear una regla: **al presionar el botón, alternar el LED**.
-- Pruebas de la actividad en una ESP32 compatible; la PWA no ofrece un simulador funcional.
-- Envío explícito de `Config`, indicador de sincronización, inicio y pausa separados.
+- Estado automático del botón y LED en la pantalla Circuito cuando la placa está conectada y sincronizada.
+- Una sección opcional con formulario guiado para crear la regla **al presionar el botón, alternar el LED**.
+- Envío explícito de `Config`, indicador de sincronización y un control Iniciar/Pausar basado en el estado informado por el ESP32.
 - Instalación/actualización de firmware desde la PWA con un binario precompilado incluido y disponible offline.
 - Uso local sin cuentas, backend ni sincronización en la nube.
 
@@ -78,29 +77,30 @@ flowchart TD
     C --> E["Agregar botón y LED"]
     E --> F["Elegir pines sugeridos o cambiar"]
     F --> G["Seguir diagrama de cableado"]
-    G --> H["Probar botón y LED por separado"]
-    H --> I["Crear regla con formulario"]
-    I --> J["Validar Config"]
-    J -->|Incompleto o inválido| I
-    J -->|Válido| M["Conectar y verificar ESP32"]
-    M -->|Incompatible| N["Paso de actualización explícita"]
-    N --> O["Reiniciar y verificar firmware"]
+    G --> H{"¿Agregar automatización?"}
+    H -->|Opcional| I["Crear regla con formulario"]
+    H -->|No| M["Conectar y verificar ESP32"]
+    I --> M
+    M -->|Incompatible| N["Actualizar desde Firmware"]
+    N --> O["Verificar firmware y almacenamiento"]
     O --> M
     M -->|Compatible| P["Comparar configHash"]
-    P --> Q["Revisar resumen y confirmar envío"]
-    Q --> R["Enviar Config; placa queda pausada"]
-    R --> S["Iniciar explícitamente"]
-    S --> T["Observar estado y pausar"]
+    P -->|Pendiente| Q["Confirmar y sincronizar Config"]
+    Q --> R["Observar componentes en Circuito"]
+    P -->|Sincronizada| R
+    R --> S["Iniciar/Pausar si hay regla habilitada"]
 ```
 
 ## 5. Comportamiento por pantalla
 
 ### 5.1 Biblioteca de proyectos
 
-- Muestra los proyectos locales por nombre y permite **crear**, **continuar**, **renombrar** y **eliminar**.
+- Muestra los proyectos locales por nombre y permite **crear**, **abrir** e **importar**.
+- Cada tarjeta tiene un menú de tres puntos con **renombrar proyecto**, **exportar JSON** y **eliminar**.
 - Un proyecto nuevo tiene nombre y comienza vacío; el nombre del proyecto se copia inicialmente a `config.device.name`, pero después son campos independientes.
 - Los cambios se guardan automáticamente en el almacenamiento persistente del navegador, también cuando el borrador aún no pasa la validación del esquema.
 - Eliminar un proyecto requiere confirmación. Solo elimina la copia local; no borra ni modifica la configuración de una placa.
+- El nombre del dispositivo se edita dentro del proyecto porque forma parte de `config.json`; cambiarlo deja la configuración pendiente de sincronización.
 - La PWA funciona offline una vez instalada/cargados sus recursos. No hay cuentas ni nube.
 
 ### 5.2 Importar y exportar
@@ -140,15 +140,15 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Si el pin es inválido, está ocupado o es incompatible con la dirección, se explica la corrección y no se permite validar/enviar.
 - Nunca se escanean pines ni se seleccionan por fuerza. Se aplican las reglas de [protocol-and-schema.md](../../protocol-and-schema.md).
 
-### 5.4 Prueba individual
+### 5.4 Estado en vivo del circuito
 
-- Antes de crear una regla, el alumno puede probar cada componente.
-- Botón: mostrar visualmente cuándo está presionado.
-- LED: ofrecer controles manuales para encenderlo y apagarlo.
-- ESP32: las pruebas usan comandos del protocolo. Un comando no implementado produce un error accionable, no una confirmación simulada.
+- Circuito es la pantalla principal del proyecto; no hay un paso obligatorio de prueba.
+- Con la placa conectada y el hash de configuración sincronizado, el tablero muestra automáticamente si el botón está presionado y si el LED está encendido.
+- Sin conexión o sincronización vigente, el diagrama y las conexiones siguen disponibles, pero no se presenta telemetría como estado actual.
 
 ### 5.5 Formulario de automatización
 
+- La sección **Automatizaciones** es opcional y accesible desde la navegación del proyecto; no bloquea el uso del circuito.
 - La regla no está creada de antemano. El alumno la construye con controles guiados y opciones filtradas por los periféricos del proyecto.
 - En el MVP hay una automatización editable en la UI:
   - **Cuando:** el botón pasa a presionado.
@@ -164,6 +164,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Si Web Serial no está disponible, se explica que se requiere un navegador compatible para conectar la placa.
 - Si la placa no responde o informa firmware/esquema incompatible, se bloquea el envío del proyecto y se ofrece el paso **Actualizar firmware**.
 - `get_config_hash` compara la configuración activa sin transferir su contenido y sigue siendo el mecanismo para mostrar sincronización.
+- En la biblioteca, si hay un ESP32 compatible conectado, se resaltan con borde e insignia **En ESP32** los proyectos guardados cuya configuración coincide con el hash instalado. Si varios proyectos tienen la misma configuración, se resaltan todos; el dispositivo no conserva un ID o nombre de proyecto. Sin conexión compatible o sin coincidencia, no se marca ningún proyecto.
 - El diálogo de información del dispositivo usa `get_config` para leer la configuración instalada cuando `configLoaded` es verdadero; la lectura no modifica la placa.
 
 ### 5.7 Flasheo desde la PWA
@@ -172,8 +173,8 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - La acción para actualizar firmware solo aparece cuando la PWA detecta firmware o esquema incompatible. Abre una pantalla dedicada con confirmación; no forma parte de **Enviar proyecto**.
 - La actualización reutiliza el puerto serie ya conectado y autorizado; no vuelve a solicitar selección de dispositivo. La pantalla guía el uso del botón BOOT cuando haga falta, el progreso y la verificación posterior.
 - Si la conexión no entra en modo de arranque, la PWA explica cómo mantener BOOT y permite un reintento manual; no reintenta en bucle.
-- No se borra LittleFS por defecto. Si una operación requiere borrarlo, se advierte y se pide confirmación; el proyecto local permanece disponible para recargar.
-- Al terminar se reconecta y verifica la versión. La PWA no envía ni inicia automáticamente la configuración del proyecto.
+- Al conectar y después de flashear se verifica `storageReady`. Si LittleFS no está disponible, la pantalla Firmware ofrece inicializarlo con advertencia y confirmación; no se formatea cuando ya está montado. El proyecto local permanece disponible para recargar.
+- Al terminar se reconecta y verifica firmware y almacenamiento. La PWA no envía ni inicia automáticamente la configuración del proyecto.
 
 ### 5.8 Enviar, iniciar y observar
 
@@ -181,11 +182,15 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Antes de reemplazar la configuración activa muestra proyecto, placa y estado de compatibilidad; exige confirmación.
 - `set_config` persiste `/config.json` atómicamente y deja la ejecución pausada. Responde con `configHash`.
 - La PWA consulta `get_config_hash` para mostrar **sincronizada**, **pendiente de envío** o **no verificable**. Una huella no equivale a leer/editar la configuración de la placa.
-- **Iniciar** y **Pausar** son acciones explícitas y separadas. Al reiniciar, el firmware reanuda la última configuración válida con automatizaciones habilitadas.
+- La barra de estado del proyecto muestra conexión/sincronización y permite sincronizar cuando hay diferencias y la configuración es válida. Sin conexión, la acción queda deshabilitada y remite al botón global de conexión.
+- El control alterna entre **Iniciar** y **Pausar** usando `safeMode` consultado al conectar y tras cada comando. Solo se habilita con conexión compatible, configuración sincronizada y al menos una automatización habilitada.
+- Al reiniciar, el firmware reanuda la última configuración válida con automatizaciones habilitadas; la pantalla refleja el estado informado por la placa.
 - Si se desconecta el USB durante la ejecución, la placa continúa y la PWA marca que ya no recibe monitoreo.
 
 ### 5.9 Estado, información del dispositivo e historial serie
 
+- El encabezado mantiene un indicador sin texto y el botón global Conectar/Desconectar. Dentro de un proyecto, un enlace persistente **Biblioteca** permite volver sin depender del botón Atrás del navegador.
+- La pantalla Firmware es accesible desde el encabezado para mantenimiento y recuperación del almacenamiento; no se duplica el botón global de conexión.
 - El encabezado muestra un indicador sin texto; su tooltip y nombre accesible describen el estado. Desconectado es gris, conectando azul, compatible conectado verde, e incompatibilidad de firmware/esquema o error de conexión ámbar.
 - El botón de conexión alterna entre **Conectar** y **Desconectar**. La información del dispositivo solo se ofrece con el puerto conectado e incluye versiones, almacenamiento, configuración cargada, estado de ejecución, tiempo encendido y configuración leída con `get_config`.
 - La configuración se muestra completa, incluidos los valores Wi-Fi. El usuario debe tener la placa bajo su control al consultar y mostrar esos datos.
@@ -229,20 +234,20 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 2. Los cambios se guardan automáticamente aunque el borrador todavía sea inválido o incompleto.
 3. La PWA se puede usar offline después de instalar/cargar sus recursos; conserva la biblioteca local y los recursos de firmware acordados.
 4. El tablero permite agregar y mover un botón y un LED, conecta SIG a GPIO26 y GPIO25 por defecto, y permite cambiar conexiones con validación segura y advertencias de pines de arranque.
-5. El alumno puede probar botón y LED por separado antes de crear la automatización.
-6. El formulario crea la regla botón presionado → `toggle_led`; el LED inicia apagado y una pulsación estable genera una sola alternancia.
+5. La pantalla Circuito refleja automáticamente el estado reportado del botón y LED cuando la placa está conectada y sincronizada; sin ello no presenta valores en vivo como actuales.
+6. La sección de Automatizaciones es opcional. Si se agrega la regla botón presionado → `toggle_led`, el LED inicia apagado y una pulsación estable genera una sola alternancia.
 7. La prueba funcional requiere una ESP32 compatible; la PWA no muestra un modo simulador ni una opción de placa virtual. El transporte virtual existe solo en las pruebas automatizadas.
 8. El proyecto local es el mismo `Config` que se valida y envía al ESP32, sin crear una variante de simulación.
 9. Antes de enviar al hardware, la PWA detecta firmware incompatible, bloquea el envío y permite abrir la pantalla dedicada de actualización.
 10. La pantalla dedicada de actualización usa el binario incluido, guía el puerto y BOOT, presenta progreso y verificación; no borra LittleFS sin advertir y confirmar.
 11. Tras flashear, la PWA verifica firmware y no envía ni inicia automáticamente la configuración.
 12. El envío exige validación y confirmación; guarda la configuración, informa su hash y deja la automatización pausada.
-13. Iniciar/Pausar son acciones distintas; la automatización activa continúa en la placa al desconectar USB y se reanuda tras reiniciar.
+13. El único control Iniciar/Pausar refleja `safeMode` autoritativo y solo se habilita conectado, sincronizado y con una automatización habilitada; la ejecución continúa en la placa al desconectar USB y puede reanudarse tras reiniciar.
 14. Un hash coincidente indica configuración sincronizada; ante hash distinto o no verificable, la UI nunca afirma sincronización.
 15. La exportación e importación conservan proyectos y borradores; un nombre repetido no reemplaza datos existentes.
 16. Un alumno puede completar el flujo sin terminal con una ESP32 compatible, guardar/exportar el proyecto y comprender el estado de sincronización.
 17. El detalle del dispositivo lee y muestra la configuración instalada; el historial permite revisar, limpiar y exportar la comunicación de la sesión con contraseñas Wi-Fi redactadas.
-18. La acción de actualización solo está disponible ante firmware/schema incompatible y reutiliza el puerto conectado sin volver a abrir el selector de dispositivo.
+18. El flasheo se ofrece ante firmware/schema incompatible y reutiliza el puerto conectado; la pantalla Firmware también permite recuperar almacenamiento no disponible con confirmación, sin formatear LittleFS montado.
 
 ## 9. Decisiones para etapas posteriores
 

@@ -1,5 +1,12 @@
 import type { SerialTransport } from './SerialTransport';
 
+export class PortSelectionCancelledError extends Error {
+  constructor() {
+    super('port_selection_cancelled');
+    this.name = 'PortSelectionCancelledError';
+  }
+}
+
 /** Transporte real sobre Web Serial API (Chrome/Edge). Debe iniciarse desde un gesto del usuario. */
 export class WebSerialTransport implements SerialTransport {
   private port?: SerialPort;
@@ -15,7 +22,18 @@ export class WebSerialTransport implements SerialTransport {
 
   async connect() {
     if (!('serial' in navigator)) throw new Error('web_serial_unsupported');
-    this.port = this.selectedPort ?? await navigator.serial.requestPort();
+    if (this.selectedPort) {
+      this.port = this.selectedPort;
+    } else {
+      try {
+        this.port = await navigator.serial.requestPort();
+      } catch (error) {
+        if (error instanceof Error && error.name === 'NotFoundError') {
+          throw new PortSelectionCancelledError();
+        }
+        throw error;
+      }
+    }
     await this.port.open({ baudRate: this.baudRate });
     await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
     this.writer = this.port.writable!.getWriter();
