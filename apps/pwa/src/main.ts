@@ -29,7 +29,11 @@ import {
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
 import { sendCommand, type SerialTrafficDirection, type SerialTransport } from './transport/SerialTransport';
-import { redactCommunicationLine } from './transport/communicationHistory';
+import {
+  appendCommunicationHistoryEntry,
+  newestCommunicationHistoryFirst,
+  redactCommunicationLine,
+} from './transport/communicationHistory';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
 import { PortSelectionCancelledError, WebSerialTransport } from './transport/WebSerialTransport';
@@ -141,7 +145,7 @@ function isCircuitComponentType(value: unknown): value is CircuitComponentType {
 
 function recordCommunication(direction: SerialTrafficDirection | 'firmware' | 'system', line: string) {
   const message = redactCommunicationLine(line);
-  communicationHistory.push({ timestamp: new Date().toISOString(), direction, message });
+  appendCommunicationHistoryEntry(communicationHistory, { timestamp: new Date().toISOString(), direction, message });
   const history = document.querySelector<HTMLElement>('#communication-history-log');
   if (history) history.textContent = communicationHistoryMarkup();
 }
@@ -161,7 +165,7 @@ function handleDeviceEvent(event: Record<string, unknown>): void {
 }
 
 function communicationHistoryMarkup(): string {
-  return communicationHistory
+  return newestCommunicationHistoryFirst(communicationHistory)
     .map(({ timestamp, direction, message }) => {
       const label = direction === 'sent'
         ? 'ENVIADO'

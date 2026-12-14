@@ -1,5 +1,18 @@
+export const MAX_COMMUNICATION_HISTORY_ENTRIES = 2000;
+
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+export function appendCommunicationHistoryEntry<T>(entries: T[], entry: T): void {
+  entries.push(entry);
+  if (entries.length > MAX_COMMUNICATION_HISTORY_ENTRIES) {
+    entries.splice(0, entries.length - MAX_COMMUNICATION_HISTORY_ENTRIES);
+  }
+}
+
+export function newestCommunicationHistoryFirst<T>(entries: readonly T[]): T[] {
+  return [...entries].reverse();
 }
 
 function redactWifiPasswords(value: unknown): unknown {

@@ -1,5 +1,29 @@
 import { describe, expect, it } from 'vitest';
-import { redactCommunicationLine } from './communicationHistory';
+import {
+  appendCommunicationHistoryEntry,
+  MAX_COMMUNICATION_HISTORY_ENTRIES,
+  newestCommunicationHistoryFirst,
+  redactCommunicationLine,
+} from './communicationHistory';
+
+describe('communication history ordering and size', () => {
+  it('muestra primero los mensajes más nuevos sin cambiar el historial almacenado', () => {
+    const entries = ['más viejo', 'más nuevo'];
+
+    expect(newestCommunicationHistoryFirst(entries)).toEqual(['más nuevo', 'más viejo']);
+    expect(entries).toEqual(['más viejo', 'más nuevo']);
+  });
+
+  it('conserva únicamente los últimos 2000 mensajes', () => {
+    const entries = Array.from({ length: MAX_COMMUNICATION_HISTORY_ENTRIES }, (_, index) => index);
+
+    appendCommunicationHistoryEntry(entries, MAX_COMMUNICATION_HISTORY_ENTRIES);
+
+    expect(entries).toHaveLength(MAX_COMMUNICATION_HISTORY_ENTRIES);
+    expect(entries[0]).toBe(1);
+    expect(entries[entries.length - 1]).toBe(MAX_COMMUNICATION_HISTORY_ENTRIES);
+  });
+});
 
 describe('redactCommunicationLine', () => {
   it('redacta la contraseña Wi-Fi en comandos y respuestas sin modificar el original', () => {
