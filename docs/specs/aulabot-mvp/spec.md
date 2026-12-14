@@ -165,12 +165,13 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Si la placa no responde o informa firmware/esquema incompatible, se bloquea el envío del proyecto y se ofrece el paso **Actualizar firmware**.
 - `get_config_hash` compara la configuración activa sin transferir su contenido y sigue siendo el mecanismo para mostrar sincronización.
 - En la biblioteca, si hay un ESP32 compatible conectado, se resaltan con borde e insignia **En ESP32** los proyectos guardados cuya configuración coincide con el hash instalado. Si varios proyectos tienen la misma configuración, se resaltan todos; el dispositivo no conserva un ID o nombre de proyecto. Sin conexión compatible o sin coincidencia, no se marca ningún proyecto.
+- Si el ESP32 tiene una configuración cargada cuyo hash no coincide con ningún proyecto guardado, **Mis proyectos** ofrece descargarla explícitamente. La PWA lee y valida `get_config`, crea un proyecto nuevo con el nombre de dispositivo (añade un sufijo si ya existe), no sobrescribe proyectos y permanece en la biblioteca, donde el nuevo proyecto queda resaltado. La descarga no modifica el ESP32.
 - El diálogo de información del dispositivo usa `get_config` para leer la configuración instalada cuando `configLoaded` es verdadero; la lectura no modifica la placa.
 
 ### 5.7 Flasheo desde la PWA
 
 - La PWA empaqueta una imagen de firmware precompilada, versionada y disponible offline.
-- La acción para actualizar firmware solo aparece cuando la PWA detecta firmware o esquema incompatible. Abre una pantalla dedicada con confirmación; no forma parte de **Enviar proyecto**.
+- La pantalla Firmware es accesible desde el encabezado. El control para flashear solo aparece cuando la PWA detecta firmware o esquema incompatible; requiere confirmación y no forma parte de **Enviar proyecto**.
 - La actualización reutiliza el puerto serie ya conectado y autorizado; no vuelve a solicitar selección de dispositivo. La pantalla guía el uso del botón BOOT cuando haga falta, el progreso y la verificación posterior.
 - Si la conexión no entra en modo de arranque, la PWA explica cómo mantener BOOT y permite un reintento manual; no reintenta en bucle.
 - Al conectar y después de flashear se verifica `storageReady`. Si LittleFS no está disponible, la pantalla Firmware ofrece inicializarlo con advertencia y confirmación; no se formatea cuando ya está montado. El proyecto local permanece disponible para recargar.

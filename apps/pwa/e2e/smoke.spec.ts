@@ -65,6 +65,15 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
 });
 
+test('anima el robot de la pantalla principal y respeta movimiento reducido', async ({ page }) => {
+  await page.goto('/');
+  const robot = page.locator('.hero-art');
+
+  await expect(robot).toHaveCSS('animation-name', 'hero-robot-motion');
+  await page.emulateMedia({ reducedMotion: 'reduce' });
+  await expect(robot).toHaveCSS('animation-name', 'none');
+});
+
 test('muestra mensaje amigable al desenchufar el cable', async ({ page }) => {
   await page.goto('/');
   await page.evaluate(() => {
@@ -192,6 +201,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByRole('button', { name: 'Abrir proyecto' }).first().click();
   await page.getByRole('button', { name: 'Biblioteca' }).click();
   await expect(page.getByTestId('loaded-project')).toHaveCount(2);
+  await expect(page.getByTestId('download-esp-project')).toHaveCount(0);
   await page.getByRole('button', { name: 'Abrir proyecto' }).first().click();
 
   await page.getByTestId('device-info').click();
@@ -210,6 +220,30 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'false');
   await page.getByRole('button', { name: 'Pausar automatizaciones' }).click();
   await expect(page.getByText('Automatizaciones pausadas en la placa.')).toBeVisible();
+});
+
+test('descarga a la biblioteca una configuración del ESP32 sin coincidencia local', async ({ page }) => {
+  await page.goto('/');
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto recuperado'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await expect(page.getByTestId('loaded-project')).toHaveCount(1);
+
+  await page.evaluate(() => localStorage.removeItem('aulabot.projects.v1'));
+  await page.getByRole('button', { name: 'Abrir proyecto' }).click();
+  await expect(page.getByTestId('download-esp-project')).toBeVisible();
+  await page.getByTestId('download-esp-project').click();
+
+  await expect(page.getByRole('heading', { name: 'Proyecto recuperado' })).toBeVisible();
+  await expect(page.getByTestId('loaded-project')).toHaveCount(1);
+  await expect(page.getByTestId('download-esp-project')).toHaveCount(0);
+  await expect(page.getByText('Se descargó “Proyecto recuperado” desde el ESP32.')).toBeVisible();
 });
 
 test('permite sincronizar un circuito sin automatización y muestra los componentes en vivo', async ({ page }) => {

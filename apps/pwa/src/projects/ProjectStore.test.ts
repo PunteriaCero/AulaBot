@@ -18,6 +18,17 @@ describe('ProjectStore', () => {
     expect(imported.projectId).not.toBe(original.projectId);
   });
 
+  it('creates a project from a downloaded config without overwriting and resolves name collisions', () => {
+    const store = new ProjectStore(new MemoryStorage());
+    const original = store.create('AulaBot');
+    const downloaded = store.createFromConfig(original.config);
+
+    expect(store.list()).toHaveLength(2);
+    expect(downloaded.projectName).toBe('AulaBot (2)');
+    expect(downloaded.projectId).not.toBe(original.projectId);
+    expect(downloaded.config).toEqual(original.config);
+  });
+
   it('rejects malformed imports and leaves existing projects untouched', () => {
     const store = new ProjectStore(new MemoryStorage());
     store.create('Proyecto');

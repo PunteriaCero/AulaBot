@@ -54,6 +54,15 @@ function parseProject(value: unknown): ProjectRecord {
   } as ProjectRecord;
 }
 
+function uniqueProjectName(baseName: string, projects: ProjectRecord[]): string {
+  let projectName = baseName;
+  let suffix = 2;
+  while (projects.some((project) => project.projectName === projectName)) {
+    projectName = `${baseName} (${suffix++})`;
+  }
+  return projectName;
+}
+
 function parseEditorLayout(value: unknown): CircuitEditorLayout | undefined {
   if (value === undefined) return undefined;
   if (!value || typeof value !== 'object') throw new Error('proyecto_invalido');
@@ -109,6 +118,23 @@ export class ProjectStore {
     return project;
   }
 
+  createFromConfig(config: Config): ProjectRecord {
+    const projects = this.list();
+    const baseName = config.device.name.trim() || 'Proyecto del ESP32';
+    const now = new Date().toISOString();
+    const project = parseProject({
+      format: 'aulabot-project',
+      formatVersion: 1,
+      projectId: crypto.randomUUID(),
+      projectName: uniqueProjectName(baseName, projects),
+      createdAt: now,
+      updatedAt: now,
+      config,
+    });
+    this.write([...projects, project]);
+    return project;
+  }
+
   save(project: ProjectRecord): ProjectRecord {
     const validated = parseProject(project);
     const saved = { ...validated, updatedAt: new Date().toISOString() };
@@ -141,16 +167,11 @@ export class ProjectStore {
     const incoming = parseProject(JSON.parse(raw) as unknown);
     const projects = this.list();
     const baseName = incoming.projectName;
-    let projectName = baseName;
-    let suffix = 2;
-    while (projects.some((project) => project.projectName === projectName)) {
-      projectName = `${baseName} (${suffix++})`;
-    }
     const now = new Date().toISOString();
     const imported: ProjectRecord = {
       ...incoming,
       projectId: crypto.randomUUID(),
-      projectName,
+      projectName: uniqueProjectName(baseName, projects),
       createdAt: now,
       updatedAt: now,
     };

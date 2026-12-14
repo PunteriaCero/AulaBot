@@ -36,6 +36,7 @@ let boardInfo = 'Conectá una placa ESP32 por USB.';
 let syncText = 'No verificable';
 let loadedConfigHash: string | undefined;
 let loadedProjectIds = new Set<string>();
+let projectDownloadInProgress = false;
 let automationPaused: boolean | undefined;
 let feedback = '';
 let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
@@ -424,6 +425,38 @@ async function refreshLoadedProjectMatches(): Promise<void> {
   loadedProjectIds = new Set(matches.filter((projectId): projectId is string => projectId !== undefined));
 }
 
+async function downloadEspProject(): Promise<void> {
+  if (!connected || !compatible || !transport || !loadedConfigHash || loadedProjectIds.size > 0) {
+    throw new Error('No hay una configuración desconocida disponible para descargar desde el ESP32.');
+  }
+  projectDownloadInProgress = true;
+  render();
+  try {
+    const response = await sendToDevice(transport, { cmd: 'get_config' });
+    if (response.ok !== true || !isRecord(response.config)) {
+      throw new Error(`No se pudo leer la configuración del ESP32 (${String(response.error ?? 'respuesta_invalida')}).`);
+    }
+    const validation = validateConfig(response.config);
+    if (!validation.ok) {
+      throw new Error(`La configuración del ESP32 no es válida: ${validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`);
+    }
+
+    loadedConfigHash = await sha256Hex(JSON.stringify(validation.config));
+    await refreshLoadedProjectMatches();
+    if (loadedProjectIds.size > 0) {
+      feedback = 'La configuración ya coincide con un proyecto de la biblioteca; no se creó un duplicado.';
+    } else {
+      const project = store.createFromConfig(validation.config);
+      await refreshLoadedProjectMatches();
+      feedback = `Se descargó “${project.projectName}” desde el ESP32.`;
+    }
+    feedbackKind = 'hint';
+  } finally {
+    projectDownloadInProgress = false;
+    render();
+  }
+}
+
 async function refreshAutomationPaused(): Promise<boolean> {
   if (!transport || !compatible) {
     automationPaused = undefined;
@@ -468,6 +501,7 @@ async function sendProjectConfig(): Promise<void> {
 }
 
 function libraryMarkup(projects: ProjectRecord[]): string {
+  const canDownloadEspProject = connected && compatible && Boolean(loadedConfigHash) && loadedProjectIds.size === 0;
   const cards = projects.length
     ? `<div class="project-grid">${projects.map((project) => `
         <article class="project-card${connected && compatible && loadedProjectIds.has(project.projectId) ? ' project-card-loaded' : ''}">
@@ -502,10 +536,12 @@ function libraryMarkup(projects: ProjectRecord[]): string {
     <div class="section-head">
       <div><h2>Mis proyectos</h2><p>Guardados localmente en este navegador.</p></div>
       <div class="action-line">
+        ${canDownloadEspProject ? `<button class="secondary" data-action="download-esp-project" data-testid="download-esp-project" ${projectDownloadInProgress ? 'disabled' : ''}>${projectDownloadInProgress ? 'Descargando…' : 'Descargar del ESP32'}</button>` : ''}
         <button class="secondary" data-action="import-project">Importar archivo</button>
         <input id="import-file" class="hidden" type="file" accept="application/json,.json" />
       </div>
     </div>
+    ${feedback ? `<div class="feedback ${feedbackKind === 'error' ? 'error' : feedbackKind === 'warning' ? 'warning' : 'hint'}" role="${feedbackKind === 'error' ? 'alert' : 'status'}">${escapeHtml(feedback)}</div>` : ''}
     ${cards}`;
 }
 
@@ -596,19 +632,27 @@ function projectStatusMarkup(project: ProjectRecord): string {
     : syncText === 'Sincronizada'
       ? 'synced'
       : 'pending';
-  const syncStatusText = !connected
-    ? 'Desconectado · sincronización no verificada'
-    : !compatible
-      ? 'Firmware no compatible'
+  const syncStatusText = connectionStatus === 'connecting'
+    ? 'Conectando · sincronización no verificada'
+    : !connected
+      ? 'Desconectado · sincronización no verificada'
+      : connectionStatus === 'outdated'
+        ? 'Firmware no compatible'
+        : connectionStatus === 'error'
+          ? 'No se pudo verificar el firmware'
       : !storageReady
         ? 'Almacenamiento no disponible · revisá Firmware'
         : syncText === 'Sincronizada'
           ? 'Sincronizado con este ESP32'
           : 'Cambios pendientes de sincronizar';
-  const syncHint = !connected
-    ? 'Usá Conectar en la cabecera para verificar y sincronizar.'
-    : !compatible
-      ? 'Revisá el firmware desde la pantalla Firmware.'
+  const syncHint = connectionStatus === 'connecting'
+    ? 'Esperá a que termine la verificación de la placa.'
+    : !connected
+      ? 'Usá Conectar en la cabecera para verificar y sincronizar.'
+      : connectionStatus === 'outdated'
+        ? 'Actualizá el firmware desde la pantalla Firmware.'
+        : connectionStatus === 'error'
+          ? 'Revisá la conexión y el firmware desde Firmware.'
       : !storageReady
         ? 'La inicialización del dispositivo está disponible en Firmware.'
         : validationIssue
@@ -952,6 +996,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'export-project') {
       const project = store.get(button.dataset.id ?? '') ?? currentProject();
       if (project) downloadProject(project);
+    } else if (action === 'download-esp-project') {
+      await downloadEspProject();
     } else if (action === 'import-project') {
       root!.querySelector<HTMLInputElement>('#import-file')?.click();
     } else if (action === 'show-firmware') {
