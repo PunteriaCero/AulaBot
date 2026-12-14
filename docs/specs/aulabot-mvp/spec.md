@@ -1,6 +1,6 @@
 # AulaBot — Especificación funcional del MVP
 
-**Estado:** propuesta acordada para implementación; las capacidades indicadas como objetivo todavía no están implementadas.  
+**Estado:** MVP implementado; falta validación HIL del flasheo y la transferencia en una placa física.  
 **Audiencia:** producto y desarrollo.  
 **Producto:** PWA educativa en español para alumnos de 8–14 años; el docente facilita, sin cuenta ni rol especial en el MVP.
 
@@ -16,15 +16,14 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 
 | Capacidad | Estado |
 |---|---|
-| Conexión Web Serial y modo virtual básico | Implementado: USB y demo básica de protocolo |
-| `ping` y `get_status` | Implementados en la placa |
-| Flujo guiado, biblioteca local y modo offline | Pendiente |
-| Periféricos físicos botón/LED y pruebas individuales | Pendiente |
-| Acción `toggle_led`, `set_config` y `get_config_hash` | Pendiente; extensión del contrato |
-| Simulación funcional botón/LED con paridad de comportamiento | Pendiente |
-| Formulario de automatización | Pendiente |
-| Flasheo desde la PWA, binario offline y guía BOOT | Pendiente |
-| Persistencia de `Config`, hash, inicio/pausa y ejecución autónoma | Pendiente |
+| Conexión Web Serial y modo virtual | Implementados; hardware real requiere prueba HIL |
+| Biblioteca local, borradores e importación/exportación | Implementados |
+| Asistente de circuito y formulario botón/LED | Implementados |
+| Pruebas individuales por serie | Implementadas para botón y LED |
+| `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
+| Simulación funcional botón/LED y antirrebote | Implementada; pruebas unitarias y E2E |
+| Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
+| Persistencia, hash, inicio/pausa y ejecución autónoma | Implementados; build y pruebas nativas |
 
 ### Incluido en el MVP
 
@@ -137,7 +136,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 ### 5.3 Asistente de circuito
 
 - El asistente crea un proyecto vacío y guía a agregar **un botón** y **un LED**. No precarga la automatización resuelta.
-- GPIO25 es la recomendación inicial para la señal del LED; GPIO26 para la señal del botón. Se pueden cambiar por pines compatibles.
+- GPIO0 es la recomendación inicial para la señal del botón (BOOT en muchas placas ESP32 DevKit/WROOM) y GPIO2 para la señal del LED integrado en placas compatibles. Se pueden cambiar por pines compatibles. Ambos son pines de arranque especiales y debe mostrarse la advertencia correspondiente; mantener GPIO0 bajo durante un reinicio puede activar el modo de programación.
 - Cableado esperado: LED con resistencia en serie y botón entre GPIO y GND usando pull-up interno. El botón es activo en bajo.
 - La guía actualiza el diagrama cuando cambian los pines.
 - Si el pin es inválido, está ocupado o es incompatible con la dirección, se explica la corrección y no se permite validar/enviar.
@@ -202,7 +201,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - El trigger `reading_changed` admite lecturas numéricas y booleanas; los botones producen un evento booleano estable tras el antirrebote.
 - `get_config_hash` expone una huella SHA-256 de los bytes compactos persistidos, sin devolver el contenido de `/config.json`.
 - `set_config` valida y persiste atómicamente; no inicia por sí solo. `safe_mode` pausa/reanuda.
-- Estos cambios de contrato están propuestos y requieren implementación y pruebas en TypeScript y C++.
+- Estos cambios aditivos de contrato están implementados y cubiertos por pruebas TypeScript/C++; la prueba de hardware no se ejecutó durante esta implementación.
 
 ## 7. Validaciones, errores y estados
 
@@ -226,7 +225,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 1. Un alumno puede crear un proyecto vacío, nombrarlo y encontrarlo luego en la biblioteca local.
 2. Los cambios se guardan automáticamente aunque el borrador todavía sea inválido o incompleto.
 3. La PWA se puede usar offline después de instalar/cargar sus recursos; incluye los recursos del simulador y firmware acordados.
-4. El asistente crea un circuito de botón y LED, recomienda GPIO26/GPIO25 y permite cambiar pines con validación segura.
+4. El asistente crea un circuito de botón y LED, recomienda GPIO0 para el botón y GPIO2 para el LED integrado en placas compatibles, y permite cambiar pines con validación segura y advertencia de pines de arranque.
 5. El alumno puede probar botón y LED por separado antes de crear la automatización.
 6. El formulario crea la regla botón presionado → `toggle_led`; el LED inicia apagado y una pulsación estable genera una sola alternancia.
 7. El simulador reproduce el comportamiento del `Config` del MVP y supera los mismos casos de conformidad que el ESP32.

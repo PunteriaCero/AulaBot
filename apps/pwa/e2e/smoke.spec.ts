@@ -34,3 +34,82 @@ test('explica cómo resolver un ping sin respuesta del firmware', async ({ page 
     'Verificá que seleccionaste el puerto del ESP32 y que tiene cargado el firmware AulaBot',
   );
 });
+
+test('guarda un proyecto y simula la regla de botón y LED', async ({ page }) => {
+  await page.goto('/');
+  page.once('dialog', async (dialog) => dialog.accept('Botón y LED'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+
+  await expect(page.getByLabel('Nombre del proyecto')).toHaveValue('Botón y LED');
+  await page.getByRole('button', { name: '＋ Agregar botón y LED' }).click();
+  await page.getByRole('button', { name: '2 · Regla' }).click();
+  await page.getByRole('button', { name: 'Crear esta regla' }).click();
+  await page.getByRole('button', { name: 'Probar proyecto →' }).click();
+
+  const virtualButton = page.getByRole('button', { name: 'Presionar botón virtual' });
+  await virtualButton.click();
+  await expect(page.locator('.sim-led')).toHaveAttribute('aria-label', 'LED encendido');
+  await virtualButton.click();
+  await expect(virtualButton).toHaveAttribute('aria-pressed', 'false');
+  await virtualButton.click();
+  await expect(page.locator('.sim-led')).toHaveAttribute('aria-label', 'LED apagado');
+
+  await page.getByRole('button', { name: '← Biblioteca' }).last().click();
+  await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
+  await page.reload();
+  await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
+});
+
+test('sincroniza un proyecto con la placa simulada y separa enviar de iniciar', async ({ page }) => {
+  await page.goto('/');
+  page.once('dialog', async (dialog) => dialog.accept('Prueba de placa'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ Agregar botón y LED' }).click();
+  await page.getByRole('button', { name: '2 · Regla' }).click();
+  await page.getByRole('button', { name: 'Crear esta regla' }).click();
+  await page.getByRole('button', { name: 'Probar proyecto →' }).click();
+  await page.getByRole('button', { name: 'ESP32', exact: true }).click();
+  await page.getByRole('button', { name: 'Conectar placa simulada' }).last().click();
+  await expect(page.getByText('Firmware AulaBot 0.0.1 · esquema 1.0')).toBeVisible();
+
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Enviar proyecto' }).click();
+  await expect(page.getByText('Sincronizada')).toBeVisible();
+  await expect(page.getByText(/La automatización quedó pausada/)).toBeVisible();
+
+  await page.getByRole('button', { name: 'Iniciar' }).click();
+  await expect(page.getByText('Automatización iniciada en la placa.')).toBeVisible();
+  await page.getByRole('button', { name: 'Pausar' }).click();
+  await expect(page.getByText('Automatización pausada.')).toBeVisible();
+});
+
+test('permite preparar y probar el circuito antes de crear una regla', async ({ page }) => {
+  await page.goto('/');
+  page.once('dialog', async (dialog) => dialog.accept('Prueba individual'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await expect(page.locator('[data-field="new-button-pin"]')).toHaveValue('0');
+  await expect(page.locator('[data-field="new-led-pin"]')).toHaveValue('2');
+  await expect(page.getByText('Uno de estos GPIO es un pin de arranque especial. Elegí otro si no tenés experiencia.')).toBeVisible();
+  await page.getByRole('button', { name: '＋ Agregar botón y LED' }).click();
+  await expect(page.locator('[data-field="button-pin"]')).toHaveValue('0');
+  await expect(page.locator('[data-field="led-pin"]')).toHaveValue('2');
+  await page.getByRole('button', { name: '3 · Probar' }).click();
+  await page.getByRole('button', { name: 'ESP32', exact: true }).click();
+  await page.getByRole('button', { name: 'Conectar placa simulada' }).last().click();
+
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByRole('button', { name: 'Preparar placa para pruebas' }).click();
+  await expect(page.getByText('Sincronizada')).toBeVisible();
+  await page.getByRole('button', { name: 'Leer botón' }).click();
+  await page.getByRole('button', { name: 'Probar LED (apagado)' }).click();
+  await expect(page.getByRole('button', { name: 'Probar LED (encendido)' })).toBeVisible();
+});
+
+test('incluye el manifiesto del firmware en el build web', async ({ request }) => {
+  const response = await request.get('/firmware/manifest.json');
+  expect(response.ok()).toBeTruthy();
+  const manifest = await response.json();
+  expect(manifest.firmwareVersion).toBe('0.0.1');
+  expect(manifest.eraseAll).toBe(false);
+  expect(manifest.images).toHaveLength(4);
+});

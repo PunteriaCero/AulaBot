@@ -5,20 +5,22 @@ export class WebSerialTransport implements SerialTransport {
   private port?: SerialPort;
   private writer?: WritableStreamDefaultWriter<Uint8Array>;
   private reader?: ReadableStreamDefaultReader<string>;
+  private pipePromise?: Promise<void>;
   private lines: string[] = [];
   private buffer = '';
   private disconnectCbs: Array<() => void> = [];
 
-  constructor(private baudRate = 115200) {}
+  constructor(private baudRate = 115200, private readonly selectedPort?: SerialPort) {}
 
   async connect() {
     if (!('serial' in navigator)) throw new Error('web_serial_unsupported');
-    this.port = await navigator.serial.requestPort();
+    this.port = this.selectedPort ?? await navigator.serial.requestPort();
     await this.port.open({ baudRate: this.baudRate });
     await this.port.setSignals({ dataTerminalReady: false, requestToSend: false });
     this.writer = this.port.writable!.getWriter();
     const decoder = new TextDecoderStream();
-    this.port.readable!.pipeTo(decoder.writable as WritableStream<Uint8Array>).catch(() => this.notifyDisconnect());
+    this.pipePromise = this.port.readable!.pipeTo(decoder.writable as WritableStream<Uint8Array>);
+    this.pipePromise.catch(() => this.notifyDisconnect());
     this.reader = decoder.readable.getReader();
     void this.pump();
     this.port.addEventListener('disconnect', () => this.notifyDisconnect());
@@ -40,10 +42,34 @@ export class WebSerialTransport implements SerialTransport {
   }
 
   async disconnect() {
-    await this.reader?.cancel().catch(() => {});
-    this.writer?.releaseLock();
-    await this.port?.close().catch(() => {});
+    const port = this.port;
+    const reader = this.reader;
+    const writer = this.writer;
+    const pipePromise = this.pipePromise;
+    let cleanupError: unknown;
+
+    try {
+      await reader?.cancel();
+    } catch (error) {
+      cleanupError = error;
+    }
+    try {
+      await pipePromise;
+    } catch (error) {
+      if (!(error instanceof Error && error.name === 'AbortError')) cleanupError ??= error;
+    }
+    reader?.releaseLock();
+    writer?.releaseLock();
+    this.reader = undefined;
+    this.writer = undefined;
+    this.pipePromise = undefined;
     this.port = undefined;
+    try {
+      await port?.close();
+    } catch (error) {
+      cleanupError ??= error;
+    }
+    if (cleanupError) throw cleanupError;
   }
 
   onDisconnect(cb: () => void) {

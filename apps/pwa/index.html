@@ -4,17 +4,11 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <link rel="icon" href="/icon.svg" />
-    <title>AulaBot</title>
+    <meta name="theme-color" content="#183c57" />
+    <title>AulaBot — robótica para aprender</title>
   </head>
   <body>
-    <main id="app">
-      <h1>AulaBot</h1>
-      <p id="status" data-testid="status">Desconectado</p>
-      <button id="connect-usb" data-testid="connect-usb">Conectar por USB</button>
-      <button id="connect-virtual" data-testid="connect-virtual">Conectar placa simulada</button>
-      <button id="ping" data-testid="ping" disabled>Probar conexión</button>
-      <pre id="log" data-testid="log"></pre>
-    </main>
+    <div id="app"></div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

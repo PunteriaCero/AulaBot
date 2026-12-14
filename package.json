@@ -20,6 +20,7 @@
     "hw:ports": "pnpm --filter @aulabot/scripts hw:ports",
     "hw:test": "pnpm --filter @aulabot/scripts hw:test",
     "hw:test:mock": "pnpm --filter @aulabot/scripts hw:test:mock",
-    "sim:test": "wokwi-cli firmware/esp32-base --scenario scenarios/ping.test.yaml"
+    "sim:test": "wokwi-cli firmware/esp32-base --scenario scenarios/ping.test.yaml",
+    "fw:bundle": "pnpm fw:build && node scripts/bundle-firmware.mjs"
   }
 }

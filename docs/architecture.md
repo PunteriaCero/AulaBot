@@ -1,6 +1,6 @@
 # Arquitectura de AulaBot
 
-Este documento describe la arquitectura objetivo de AulaBot y separa explícitamente el diseño previsto de lo que ya está implementado. El contrato de configuración y protocolo se mantiene en [protocol-and-schema.md](./protocol-and-schema.md); los flujos funcionales del MVP están en [specs/aulabot-mvp/spec.md](./specs/aulabot-mvp/spec.md).
+Este documento describe la arquitectura implementada para el MVP y distingue sus límites de las etapas posteriores. El contrato de configuración y protocolo se mantiene en [protocol-and-schema.md](./protocol-and-schema.md); los flujos funcionales del MVP están en [specs/aulabot-mvp/spec.md](./specs/aulabot-mvp/spec.md).
 
 ## Objetivos y límites
 
@@ -23,16 +23,16 @@ El diagrama muestra los componentes actuales y los previstos. Los nodos con **(o
 ```mermaid
 flowchart LR
     subgraph Browser["Navegador del alumno"]
-        UI["PWA: inicio y flujo guiado (objetivo)"]
-        STORE["Biblioteca local de proyectos (objetivo)"]
-        PERIPH["Catálogo y guía de periféricos (objetivo)"]
+        UI["PWA: biblioteca y flujo guiado"]
+        STORE["Biblioteca local: proyectos y borradores"]
+        PERIPH["Guía de circuito botón/LED"]
         EDITORS["Formulario MVP; bloques/código después"]
-        APP["Casos de uso: conectar, probar, validar, enviar e iniciar (objetivo)"]
+        APP["Casos de uso: validar, probar, sincronizar e iniciar"]
         SCHEMA["packages/schema: Config, validateConfig y checkPin"]
         TRANSPORT["SerialTransport"]
         USB["WebSerialTransport (USB real)"]
-        VIRTUAL["Simulador funcional botón/LED (objetivo)"]
-        FLASH["Flasher PWA + binario offline (objetivo)"]
+        VIRTUAL["Simulador funcional botón/LED"]
+        FLASH["Flasher PWA + imágenes offline"]
         UI --> APP
         UI --> STORE
         STORE --> SCHEMA
@@ -50,9 +50,9 @@ flowchart LR
         LINE["Protocolo línea-JSON"]
         CORE["firmware/esp32-base/lib/core"]
         FS["LittleFS: /config.json"]
-        ENGINE["Intérprete de automatizaciones (objetivo)"]
+        ENGINE["Runtime de automatización botón/LED"]
         IO["GPIO: botón con 50 ms antirrebote y LED (MVP)"]
-        HASH["SHA-256 de Config persistida (objetivo)"]
+        HASH["SHA-256 de Config persistida"]
         LINE --> CORE
         CORE --> FS
         FS --> ENGINE
@@ -75,9 +75,9 @@ flowchart LR
 | `packages/schema` | Definir tipos y validaciones compartidas para configuración, referencias, límites y pines. |
 | `SerialTransport` | Abstraer la lectura y escritura de líneas para que los casos de uso no dependan del navegador ni de un ESP32 físico. |
 | `WebSerialTransport` | Conectar con el puerto USB autorizado por el usuario desde un navegador compatible. |
-| Simulador | Ejecutar la actividad botón/LED con el mismo `Config` y comportamiento observable que el dispositivo. La demo actual solo simula comandos básicos. |
-| Flasher PWA | Escribir el firmware versionado empaquetado offline mediante Web Serial y guiar el modo BOOT cuando haga falta. |
-| Firmware | Recibir comandos, informar estado, validar/persistir configuración, calcular la huella, ejecutar automatizaciones y operar GPIO. |
+| Simulador | Ejecutar la actividad botón/LED con el mismo `Config`, antirrebote de 50 ms y resultado observable que el dispositivo. |
+| Flasher PWA | Verificar integridad, escribir las imágenes ESP32 empaquetadas offline mediante Web Serial, reportar progreso y guiar el modo BOOT. |
+| Firmware | Recibir comandos, informar estado, validar/persistir el caso MVP, calcular la huella SHA-256, ejecutar la regla y operar GPIO. |
 | LittleFS | Mantener `/config.json` en la placa para que la configuración sobreviva al reinicio sin reflashear el firmware. |
 
 ## Configuración y editores
@@ -111,7 +111,7 @@ Los archivos de proyecto tienen un contenedor versionado con metadatos y un `Con
 
 ## Secuencia: validar y cargar una configuración
 
-Este es el comportamiento objetivo al enviar cambios al ESP32. `set_config` y `get_config_hash` están definidos, pero **todavía no están implementados en el firmware**.
+Este flujo está implementado en la PWA y el firmware. El E2E verifica la sincronización con el dispositivo virtual; la transferencia a placa física requiere validación HIL adicional.
 
 ```mermaid
 sequenceDiagram
@@ -151,7 +151,7 @@ sequenceDiagram
     end
 ```
 
-La escritura atómica mediante `/config.tmp`, la huella y `get_config_hash` deben implementarse antes de que este flujo sea funcional. La PWA no lee ni importa el contenido completo del ESP32.
+La escritura atómica usa `/config.tmp` y recuperación mediante `/config.bak`. El hash permite verificar la copia activa sin leer la configuración completa desde el ESP32.
 
 ## Ciclo de vida y ejecución autónoma
 
@@ -182,13 +182,13 @@ sequenceDiagram
 
 ## Flasheo desde la PWA
 
-El MVP incluye un flasher explícito con binario precompilado, versionado y empaquetado para uso offline. El flasher verifica la placa, solicita confirmación, reporta progreso y permite reintentar manualmente tras guiar al usuario para mantener BOOT. No flashea automáticamente ante incompatibilidad. LittleFS se preserva salvo que una operación requiera borrarlo; en ese caso se pide confirmación y la biblioteca local mantiene el proyecto para restaurarlo.
+El build genera un flasher explícito con las imágenes de firmware versionadas y empaquetadas para uso offline. Verifica los hashes de los artefactos, detecta el chip, solicita confirmación, reporta progreso y permite reintentar manualmente tras guiar al usuario para mantener BOOT. No flashea automáticamente ante incompatibilidad. Usa `eraseAll:false` y no escribe en la región de LittleFS; una tabla de particiones personalizada podría no ser compatible con el firmware AulaBot.
 
 Después del flasheo la PWA reconecta y verifica versión/esquema. No envía ni inicia el proyecto automáticamente. Si la configuración existente es compatible y habilitada, el firmware la reanuda al arrancar.
 
 ## Secuencia: probar periféricos y observar el proyecto
 
-Una vez que los comandos estén implementados, la PWA usará el mismo transporte para controlar actuadores y consultar sensores. Las lecturas de streaming serán eventos espontáneos del firmware; el cliente debe distinguirlos de las respuestas a comandos.
+La PWA usa `SerialTransport` para las pruebas individuales y el control manual de componentes. El MVP consulta el estado del botón bajo demanda; el streaming queda para una etapa posterior.
 
 ```mermaid
 sequenceDiagram
@@ -217,7 +217,7 @@ sequenceDiagram
     end
 ```
 
-`set_config`, `get_config_hash`, `test_actuator`, `read_sensor`, `stream_sensors` y `safe_mode` están descritos en el protocolo, pero todavía no están implementados en el firmware. El monitoreo y el control real de componentes son, por tanto, parte del objetivo y no de la pantalla actual de prueba de conexión.
+`set_config`, `get_config_hash`, `test_actuator`, `read_sensor` y `safe_mode` están implementados para el botón y el LED. `stream_sensors` y los periféricos posteriores todavía no están implementados.
 
 ## Errores, seguridad y estado visible
 
@@ -232,15 +232,15 @@ sequenceDiagram
 | Capacidad | Estado |
 |---|---|
 | PWA mínima con conexión USB y transporte virtual | Implementada |
-| `ping` y consulta de estado (`get_status`) | Implementados |
-| Modelo y esquema compartido para periféricos y automatizaciones | Definidos en `packages/schema` |
-| `toggle_led`, `get_config_hash` y sincronización | Propuestos en el contrato, pendientes de implementación |
-| Biblioteca local, borradores, importación/exportación y modo offline | Propuestos |
-| Asistente de botón/LED, pruebas individuales y formulario | Propuestos para el MVP |
-| Simulador funcional con paridad botón/LED | Propuesto; demo actual solo responde a comandos básicos |
-| Flasheo web con binario incluido, guía BOOT y conservación de LittleFS | Propuesto |
-| Persistencia de configuración en `/config.json` desde `set_config` | Propuesta en el contrato, pendiente de implementación |
-| Inicio/pausa, antirrebote y operación autónoma | Propuestos |
+| Biblioteca local, borradores, importación/exportación | Implementadas; guardado persistente en el navegador |
+| Asistente de circuito, validación de pines y formulario | Implementados para botón y LED |
+| Simulador botón/LED con antirrebote | Implementado; unit y E2E |
+| Protocolo `ping`, `get_status`, configuración y pruebas de periféricos | Implementado para el caso MVP |
+| `toggle_led`, `get_config_hash` y sincronización | Implementados; E2E con dispositivo virtual |
+| Persistencia atómica `/config.json` y recuperación | Implementadas en firmware |
+| Inicio/pausa, antirrebote y ejecución autónoma | Implementados; pruebas nativas y build ESP32 |
+| Flasheo web con imágenes offline y preservación de LittleFS | Implementado; validación en placa física pendiente |
+| E2E del recorrido educativo y sincronización | Implementadas; no sustituyen prueba HIL |
 | Editores de bloques y código | Posteriores al MVP |
 
 ## Referencias

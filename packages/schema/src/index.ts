@@ -7,7 +7,7 @@ export const MAX_AUTOMATIONS = 30;
 // Reglas de pines del ESP32 clásico (ver docs/protocol-and-schema.md)
 export const FORBIDDEN_PINS = [6, 7, 8, 9, 10, 11] as const;
 export const STRAPPING_PINS = [0, 2, 5, 12, 15] as const;
-export const INPUT_ONLY_PINS = [34, 35, 36, 39] as const;
+export const INPUT_ONLY_PINS = [34, 35, 36, 37, 38, 39] as const;
 const MAX_GPIO = 39;
 
 export type PinIssue = 'out_of_range' | 'forbidden' | 'input_only' | 'strapping';
@@ -33,14 +33,28 @@ export const peripheralSchema = z.object({
 });
 
 const op = z.enum(['lt', 'lte', 'gt', 'gte', 'eq', 'neq']);
+const readingChangedTrigger = z.union([
+  z.object({
+    kind: z.literal('reading_changed'),
+    sourceId: id,
+    op,
+    value: z.number(),
+  }),
+  z.object({
+    kind: z.literal('reading_changed'),
+    sourceId: id,
+    op: z.enum(['eq', 'neq']),
+    value: z.boolean(),
+  }),
+]);
 
 export const automationSchema = z.object({
   id,
   name: z.string().min(1).max(60),
   enabled: z.boolean(),
   authoringMode: z.enum(['form', 'blocks', 'code']),
-  trigger: z.discriminatedUnion('kind', [
-    z.object({ kind: z.literal('reading_changed'), sourceId: id, op, value: z.number() }),
+  trigger: z.union([
+    readingChangedTrigger,
     z.object({ kind: z.literal('every_ms'), periodMs: z.number().int().min(50) }),
   ]),
   conditions: z
@@ -50,6 +64,7 @@ export const automationSchema = z.object({
     .array(
       z.discriminatedUnion('type', [
         z.object({ type: z.literal('set_led'), targetId: id, state: z.boolean() }),
+        z.object({ type: z.literal('toggle_led'), targetId: id }),
         z.object({ type: z.literal('set_servo'), targetId: id, angle: z.number().min(0).max(180) }),
         z.object({ type: z.literal('set_buzzer'), targetId: id, state: z.boolean() }),
         z.object({ type: z.literal('delay'), durationMs: z.number().int().min(0).max(60000) }),
@@ -91,6 +106,7 @@ export function validateConfig(input: unknown): { ok: true; config: Config } | {
   const issues: ValidationIssue[] = [];
   const ids = new Set<string>();
   const usedPins = new Map<number, string>();
+  const peripheralsById = new Map(config.peripherals.map((peripheral) => [peripheral.id, peripheral]));
 
   config.peripherals.forEach((p, i) => {
     if (ids.has(p.id)) issues.push({ path: `peripherals.${i}.id`, message: `id duplicado: ${p.id}` });
@@ -109,9 +125,30 @@ export function validateConfig(input: unknown): { ok: true; config: Config } | {
 
   config.automations.forEach((a, i) => {
     const refs: string[] = [];
-    if (a.trigger.kind === 'reading_changed') refs.push(a.trigger.sourceId);
+    if (a.trigger.kind === 'reading_changed') {
+      refs.push(a.trigger.sourceId);
+      const source = peripheralsById.get(a.trigger.sourceId);
+      if (source && source.role !== 'sensor') {
+        issues.push({ path: `automations.${i}.trigger.sourceId`, message: 'El trigger debe referenciar un sensor' });
+      }
+      if (source && typeof a.trigger.value === 'boolean' && source.type !== 'button') {
+        issues.push({ path: `automations.${i}.trigger.value`, message: 'Los valores booleanos requieren un botón' });
+      }
+    }
     a.conditions.forEach((c) => refs.push(c.sourceId));
-    a.actions.forEach((act) => 'targetId' in act && refs.push(act.targetId));
+    a.actions.forEach((act, actionIndex) => {
+      if (!('targetId' in act)) return;
+      refs.push(act.targetId);
+      if (act.type === 'toggle_led') {
+        const target = peripheralsById.get(act.targetId);
+        if (target && (target.type !== 'led' || target.role !== 'actuator')) {
+          issues.push({
+            path: `automations.${i}.actions.${actionIndex}.targetId`,
+            message: 'toggle_led requiere un periférico led con rol actuator',
+          });
+        }
+      }
+    });
     for (const ref of refs) {
       if (!ids.has(ref)) issues.push({ path: `automations.${i}`, message: `referencia a periférico inexistente: ${ref}` });
     }

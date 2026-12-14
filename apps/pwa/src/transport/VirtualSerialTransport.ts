@@ -1,6 +1,6 @@
 import type { SerialTransport } from './SerialTransport';
 
-type DeviceHandler = (line: string) => string | string[] | null;
+type DeviceHandler = (line: string) => string | string[] | null | Promise<string | string[] | null>;
 
 /** Transporte en memoria para tests y demo sin placa. Simula un ESP32 con `handler`. */
 export class VirtualSerialTransport implements SerialTransport {
@@ -17,7 +17,7 @@ export class VirtualSerialTransport implements SerialTransport {
 
   async write(line: string) {
     if (!this.connected) throw new Error('not_connected');
-    const reply = this.handler(line);
+    const reply = await this.handler(line);
     for (const l of reply === null ? [] : Array.isArray(reply) ? reply : [reply]) this.push(l);
   }
 

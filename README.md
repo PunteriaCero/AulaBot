@@ -10,12 +10,12 @@ Proyecto de plataforma educativa de robótica con ESP32 para alumnos de 8–14 a
 
 La PWA está pensada para que un alumno pueda pasar de una idea a un circuito que funciona, sin tener que configurar el ESP32 desde una consola. La interfaz debe explicar qué hacer en cada paso, mostrar el estado de la placa y traducir errores técnicos en instrucciones claras.
 
-> **Estado actual:** la web es todavía un scaffold técnico. Permite abrir una conexión USB o simulada y enviar `ping`; aún no implementa el flujo educativo descripto abajo. El firmware responde actualmente a `ping` y `get_status`; los comandos de configuración y periféricos están definidos en el contrato, pero aún no implementados.
+> **Estado actual:** el flujo MVP está implementado: biblioteca local, asistente de botón/LED, formulario, simulador con antirrebote, sincronización y controles por serie, firmware ESP32 autónomo y flasher web empaquetado para uso offline. La validación E2E cubre el simulador y una placa virtual; el flasheo y la operación física deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
 
 ### Recorrido del MVP
 
 1. **Biblioteca local.** Crear, continuar, renombrar, eliminar, importar y exportar proyectos; los borradores, incluso incompletos, se guardan automáticamente.
-2. **Asistente de circuito.** Empezar con un proyecto vacío y agregar botón y LED. La guía recomienda GPIO26 y GPIO25, permite cambiarlos con validación y explica el cableado.
+2. **Asistente de circuito.** Empezar con un proyecto vacío y agregar botón y LED. La guía recomienda GPIO0 (BOOT en muchas placas ESP32 DevKit/WROOM) para el botón y GPIO2 para el LED integrado en placas compatibles, permite cambiarlos con validación y advierte que GPIO0 es un pin de arranque.
 3. **Prueba individual.** Ver el botón presionado y controlar el LED por separado, en el simulador o con hardware real.
 4. **Automatización.** Crear con formulario la regla “al presionar el botón, alternar el LED”. El MVP admite una regla en la UI; bloques y código son etapas posteriores sobre el mismo `Config`.
 5. **Probar y transferir.** Cambiar entre simulador funcional y ESP32 sin alterar el proyecto. La PWA valida firmware y configuración, compara `configHash`, muestra un resumen y pide confirmación antes de reemplazar la configuración de la placa.
@@ -60,12 +60,12 @@ flowchart LR
     E --> L["/config.json en LittleFS"]
 ```
 
-La demo simulada actual solo responde a comandos básicos de conexión; la simulación funcional botón/LED descrita aquí es parte del MVP pendiente. El detalle de responsabilidades, protocolo y sincronización está en [docs/architecture.md](docs/architecture.md) y [docs/protocol-and-schema.md](docs/protocol-and-schema.md). Los requisitos y criterios de aceptación están en [docs/specs/aulabot-mvp/spec.md](docs/specs/aulabot-mvp/spec.md); las tareas acotadas al MVP, en [docs/specs/aulabot-mvp/tasks.md](docs/specs/aulabot-mvp/tasks.md).
+La PWA conserva los proyectos en el almacenamiento local del navegador y permite importarlos/exportarlos como JSON. El simulador comparte el `Config` y el comportamiento botón/LED del firmware. El flasher compila y empaqueta cuatro imágenes ESP32 durante el build; no borra LittleFS, no carga proyectos ni inicia automatizaciones automáticamente. El detalle de responsabilidades, protocolo y sincronización está en [docs/architecture.md](docs/architecture.md) y [docs/protocol-and-schema.md](docs/protocol-and-schema.md). Los requisitos y criterios de aceptación están en [docs/specs/aulabot-mvp/spec.md](docs/specs/aulabot-mvp/spec.md); las tareas acotadas al MVP, en [docs/specs/aulabot-mvp/tasks.md](docs/specs/aulabot-mvp/tasks.md).
 
 ## Estructura
 
 ```
-apps/pwa/               PWA (Vite + TS): UI y transportes mínimos; flujo educativo y flasher pendientes
+apps/pwa/               PWA (Vite + TS): biblioteca, flujo guiado, simulador, Web Serial y flasher
 packages/schema/        Esquema config.json (zod) + reglas de pines, compartido
 firmware/esp32-base/    Firmware PlatformIO (lib/core = lógica pura testeable en PC)
 scripts/                Runner de hardware por serie (hw-serial-test.mjs)
@@ -92,6 +92,7 @@ pnpm --filter @aulabot/pwa exec playwright install chromium
 | `pnpm test:e2e` | Playwright (build + preview + Chromium) |
 | `pnpm test:fw:native` | Tests C++ de la lógica del firmware en el PC |
 | `pnpm fw:build` / `pnpm fw:upload` | Compilar / flashear ESP32 |
+| `pnpm fw:bundle` | Compilar y empaquetar el firmware offline para la PWA |
 | `pnpm hw:ports` | Listar puertos serie |
 | `pnpm hw:test -- --port COM5` | Pruebas contra un ESP32 real (reporte JSON) |
 | `pnpm hw:test:mock` | Mismo runner contra un dispositivo simulado |
