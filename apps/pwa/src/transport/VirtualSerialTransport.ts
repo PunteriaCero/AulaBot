@@ -2,7 +2,7 @@ import type { SerialTransport } from './SerialTransport';
 
 type DeviceHandler = (line: string) => string | string[] | null | Promise<string | string[] | null>;
 
-/** Transporte en memoria para tests y demo sin placa. Simula un ESP32 con `handler`. */
+/** Transporte en memoria exclusivo para automatizar tests sin hardware físico. */
 export class VirtualSerialTransport implements SerialTransport {
   private queue: string[] = [];
   private waiters: Array<(line: string) => void> = [];

@@ -10,15 +10,15 @@ Proyecto de plataforma educativa de robótica con ESP32 para alumnos de 8–14 a
 
 La PWA está pensada para que un alumno pueda pasar de una idea a un circuito que funciona, sin tener que configurar el ESP32 desde una consola. La interfaz debe explicar qué hacer en cada paso, mostrar el estado de la placa y traducir errores técnicos en instrucciones claras.
 
-> **Estado actual:** el flujo MVP está implementado: biblioteca local, asistente de botón/LED, formulario, simulador con antirrebote, sincronización y controles por serie, firmware ESP32 autónomo y flasher web empaquetado para uso offline. La validación E2E cubre el simulador y una placa virtual; el flasheo y la operación física deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
+> **Estado actual:** el flujo MVP está implementado: biblioteca local, asistente de botón/LED, formulario, pruebas de componentes con ESP32, sincronización y controles por serie, firmware autónomo y flasher web empaquetado para uso offline. Las pruebas E2E usan un transporte virtual interno; la operación física y el flasheo deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
 
 ### Recorrido del MVP
 
 1. **Biblioteca local.** Crear, continuar, renombrar, eliminar, importar y exportar proyectos; los borradores, incluso incompletos, se guardan automáticamente.
 2. **Asistente de circuito.** Empezar con un proyecto vacío y agregar botón y LED. La guía recomienda GPIO0 (BOOT en muchas placas ESP32 DevKit/WROOM) para el botón y GPIO2 para el LED integrado en placas compatibles, permite cambiarlos con validación y advierte que GPIO0 es un pin de arranque.
-3. **Prueba individual.** Ver el botón presionado y controlar el LED por separado, en el simulador o con hardware real.
+3. **Prueba individual.** Conectar una ESP32 compatible para leer el botón y controlar el LED por separado.
 4. **Automatización.** Crear con formulario la regla “al presionar el botón, alternar el LED”. El MVP admite una regla en la UI; bloques y código son etapas posteriores sobre el mismo `Config`.
-5. **Probar y transferir.** Cambiar entre simulador funcional y ESP32 sin alterar el proyecto. La PWA valida firmware y configuración, compara `configHash`, muestra un resumen y pide confirmación antes de reemplazar la configuración de la placa.
+5. **Probar y transferir.** Conectar la ESP32 sin alterar el proyecto. La PWA valida firmware y configuración, compara `configHash`, muestra un resumen y pide confirmación antes de reemplazar la configuración de la placa.
 6. **Iniciar y observar.** Enviar e iniciar son acciones separadas. La placa ejecuta de forma autónoma aunque se desconecte USB.
 7. **Preparar firmware.** Ante firmware incompatible, el MVP ofrece un paso explícito de flasheo con imagen incluida para uso offline, guía BOOT y protección de LittleFS.
 
@@ -31,15 +31,12 @@ flowchart TD
     E --> F["Validar Config"]
     F --> G{"¿Válido?"}
     G -- "No" --> E
-    G -- "Sí" --> H{"Simulador o ESP32"}
-    H -- "Simulador" --> I["Probar comportamiento funcional"]
-    H -- "ESP32" --> J["Conectar y comprobar firmware"]
+    G -- "Sí" --> J["Conectar y comprobar ESP32"]
     J -- "Incompatible" --> K["Flasheo explícito desde PWA"]
     K --> J
     J -- "Compatible" --> L["Comparar configHash"]
     L --> M["Confirmar y enviar Config"]
     M --> N["Iniciar explícitamente"]
-    I --> O["Observar y pausar"]
     N --> O
 ```
 
@@ -60,12 +57,12 @@ flowchart LR
     E --> L["/config.json en LittleFS"]
 ```
 
-La PWA conserva los proyectos en el almacenamiento local del navegador y permite importarlos/exportarlos como JSON. El simulador comparte el `Config` y el comportamiento botón/LED del firmware. El flasher compila y empaqueta cuatro imágenes ESP32 durante el build; no borra LittleFS, no carga proyectos ni inicia automatizaciones automáticamente. El detalle de responsabilidades, protocolo y sincronización está en [docs/architecture.md](docs/architecture.md) y [docs/protocol-and-schema.md](docs/protocol-and-schema.md). Los requisitos y criterios de aceptación están en [docs/specs/aulabot-mvp/spec.md](docs/specs/aulabot-mvp/spec.md); las tareas acotadas al MVP, en [docs/specs/aulabot-mvp/tasks.md](docs/specs/aulabot-mvp/tasks.md).
+La PWA conserva los proyectos en el almacenamiento local del navegador y permite importarlos/exportarlos como JSON. Las pruebas de la actividad se realizan con una ESP32; `VirtualSerialTransport` se usa únicamente en las pruebas automatizadas, no como opción de la aplicación. El flasher compila y empaqueta cuatro imágenes ESP32 durante el build; no borra LittleFS, no carga proyectos ni inicia automatizaciones automáticamente. El detalle de responsabilidades, protocolo y sincronización está en [docs/architecture.md](docs/architecture.md) y [docs/protocol-and-schema.md](docs/protocol-and-schema.md). Los requisitos y criterios de aceptación están en [docs/specs/aulabot-mvp/spec.md](docs/specs/aulabot-mvp/spec.md); las tareas acotadas al MVP, en [docs/specs/aulabot-mvp/tasks.md](docs/specs/aulabot-mvp/tasks.md).
 
 ## Estructura
 
 ```
-apps/pwa/               PWA (Vite + TS): biblioteca, flujo guiado, simulador, Web Serial y flasher
+apps/pwa/               PWA (Vite + TS): biblioteca, flujo guiado, Web Serial y flasher
 packages/schema/        Esquema config.json (zod) + reglas de pines, compartido
 firmware/esp32-base/    Firmware PlatformIO (lib/core = lógica pura testeable en PC)
 scripts/                Runner de hardware por serie (hw-serial-test.mjs)
@@ -95,7 +92,7 @@ pnpm --filter @aulabot/pwa exec playwright install chromium
 | `pnpm fw:bundle` | Compilar y empaquetar el firmware offline para la PWA |
 | `pnpm hw:ports` | Listar puertos serie |
 | `pnpm hw:test -- --port COM5` | Pruebas contra un ESP32 real (reporte JSON) |
-| `pnpm hw:test:mock` | Mismo runner contra un dispositivo simulado |
-| `pnpm sim:test` | Simulación Wokwi (requiere `WOKWI_CLI_TOKEN`) |
+| `pnpm hw:test:mock` | Mismo runner contra un transporte mock (solo tests) |
+| `pnpm sim:test` | Simulación de firmware con Wokwi (prueba de desarrollo; requiere `WOKWI_CLI_TOKEN`) |
 
 > Si PowerShell no encuentra `pio`/`python` tras instalarlos, reabrir la terminal.

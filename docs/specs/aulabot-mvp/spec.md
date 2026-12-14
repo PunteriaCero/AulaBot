@@ -8,7 +8,7 @@ Esta especificación concreta el primer recorrido implementable de AulaBot. La v
 
 ## 1. Objetivo
 
-Permitir que un alumno cree un proyecto local, arme y pruebe un circuito sencillo de botón y LED, cree una automatización con un formulario, la pruebe en un simulador o en un ESP32 compatible y, cuando use hardware real, guarde e inicie la configuración sin usar una terminal.
+Permitir que un alumno cree un proyecto local, arme y pruebe un circuito sencillo de botón y LED con una ESP32 compatible, cree una automatización con un formulario y guarde e inicie la configuración sin usar una terminal.
 
 El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de `Config` en `/config.json` y ejecuta de forma autónoma la última configuración válida habilitada.
 
@@ -16,12 +16,11 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 
 | Capacidad | Estado |
 |---|---|
-| Conexión Web Serial y modo virtual | Implementados; hardware real requiere prueba HIL |
+| Conexión Web Serial | Implementada; hardware real requiere prueba HIL |
 | Biblioteca local, borradores e importación/exportación | Implementados |
 | Asistente de circuito y formulario botón/LED | Implementados |
 | Pruebas individuales por serie | Implementadas para botón y LED |
 | `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
-| Simulación funcional botón/LED y antirrebote | Implementada; pruebas unitarias y E2E |
 | Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
 | Persistencia, hash, inicio/pausa y ejecución autónoma | Implementados; build y pruebas nativas |
 
@@ -32,7 +31,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Selección editable de pines sugeridos, validación de seguridad y guía de cableado.
 - Pruebas independientes de los dos periféricos.
 - Un formulario guiado para crear una regla: **al presionar el botón, alternar el LED**.
-- Simulador funcional y modo ESP32 físico intercambiables sin alterar el proyecto.
+- Pruebas de la actividad en una ESP32 compatible; la PWA no ofrece un simulador funcional.
 - Envío explícito de `Config`, indicador de sincronización, inicio y pausa separados.
 - Instalación/actualización de firmware desde la PWA con un binario precompilado incluido y disponible offline.
 - Uso local sin cuentas, backend ni sincronización en la nube.
@@ -45,12 +44,13 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Lectura/importación de la configuración completa desde el ESP32.
 - Cuentas, roles diferenciados, nube o colaboración entre dispositivos.
 - Flasheo automático al detectar incompatibilidad; el flasheo siempre requiere una acción explícita.
+- Simulador funcional botón/LED y conexión de placa virtual como opciones para el usuario. `VirtualSerialTransport` se conserva únicamente para pruebas automatizadas.
 
 ## 3. Actor, principios y límites de UX
 
 ### Alumno
 
-El alumno puede crear proyectos, seguir el asistente, conectar o simular componentes, construir una automatización y ejecutar el circuito. La interfaz usa español sencillo, pasos visibles y errores accionables. No debe requerir terminal.
+El alumno puede crear proyectos, seguir el asistente, conectar componentes a una ESP32 compatible, construir una automatización y ejecutar el circuito. La interfaz usa español sencillo, pasos visibles y errores accionables. No debe requerir terminal.
 
 ### Docente
 
@@ -61,7 +61,7 @@ Ayuda a preparar la placa y el circuito y acompaña al alumno. El MVP no tiene a
 - Separar “puerto abierto”, “firmware compatible”, “configuración sincronizada” y “automatización en ejecución”; no resumirlos como un solo estado “Conectado”.
 - No escanear ni forzar pines. Mostrar recomendaciones editables y validar cada selección con `checkPin` y el contrato de pines.
 - Guardar trabajo local aunque esté incompleto; bloquear solo las acciones que requieren un `Config` válido.
-- El modo simulado debe reproducir el comportamiento observable del circuito y usar el mismo contrato/configuración que el modo físico.
+- La prueba funcional requiere una ESP32 compatible; la aplicación no ofrece un simulador ni una opción de placa virtual.
 - Cargar una configuración y ejecutarla son acciones distintas.
 - La desconexión USB detiene el monitoreo de la PWA, no la automatización que ya corre en el ESP32.
 
@@ -82,9 +82,7 @@ flowchart TD
     H --> I["Crear regla con formulario"]
     I --> J["Validar Config"]
     J -->|Incompleto o inválido| I
-    J -->|Válido| K{"¿Dónde probar?"}
-    K -->|Simulador| L["Probar comportamiento botón → LED"]
-    K -->|ESP32| M["Conectar y verificar firmware"]
+    J -->|Válido| M["Conectar y verificar ESP32"]
     M -->|Incompatible| N["Paso de actualización explícita"]
     N --> O["Reiniciar y verificar firmware"]
     O --> M
@@ -147,7 +145,6 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Antes de crear una regla, el alumno puede probar cada componente.
 - Botón: mostrar visualmente cuándo está presionado.
 - LED: ofrecer controles manuales para encenderlo y apagarlo.
-- Simulador: el alumno pulsa un botón virtual; el LED virtual muestra su estado.
 - ESP32: las pruebas usan comandos del protocolo. Un comando no implementado produce un error accionable, no una confirmación simulada.
 
 ### 5.5 Formulario de automatización
@@ -160,22 +157,15 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - El formulario produce la acción aditiva `toggle_led` con un destino LED válido.
 - Los bloques y el código son etapas posteriores; deben editar el mismo `Config`, no crear formatos distintos.
 
-### 5.6 Simulador funcional
-
-- Se puede elegir el simulador para un proyecto existente y cambiar después a un ESP32 sin alterar el proyecto.
-- El simulador recibe el mismo `Config` validado y mantiene la misma semántica de trigger, acción, estado inicial y antirrebote (50 ms).
-- Presenta una representación interactiva del botón y el LED. No afirma que haya hardware conectado.
-- Las pruebas de conformidad compartidas verifican que las mismas entradas produzcan las mismas salidas observables en simulador y firmware.
-
-### 5.7 Conexión y compatibilidad del ESP32
+### 5.6 Conexión y compatibilidad del ESP32
 
 - La conexión física usa Web Serial en un navegador compatible (Chrome/Edge de escritorio), mediante una acción explícita del usuario.
 - Tras abrir el puerto, la PWA verifica `ping` y consulta `get_status`. Un puerto abierto no prueba que el firmware sea AulaBot.
-- Si Web Serial no está disponible, se ofrece simulación con explicación.
+- Si Web Serial no está disponible, se explica que se requiere un navegador compatible para conectar la placa.
 - Si la placa no responde o informa firmware/esquema incompatible, se bloquea el envío del proyecto y se ofrece el paso **Actualizar firmware**.
 - `get_config_hash` compara la configuración activa sin transferir su contenido. `get_config` no forma parte del flujo MVP.
 
-### 5.8 Flasheo desde la PWA
+### 5.7 Flasheo desde la PWA
 
 - La PWA empaqueta una imagen de firmware precompilada, versionada y disponible offline.
 - El flasheo se inicia solo desde una acción explícita con información de la placa y una confirmación.
@@ -183,7 +173,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - No se borra LittleFS por defecto. Si una operación requiere borrarlo, se advierte y se pide confirmación; el proyecto local permanece disponible para recargar.
 - Al terminar se reconecta y verifica la versión. La PWA regresa al proyecto; no envía ni inicia automáticamente su configuración.
 
-### 5.9 Enviar, iniciar y observar
+### 5.8 Enviar, iniciar y observar
 
 - La PWA valida estructura, pines, duplicados, límites y referencias antes de ofrecer el envío.
 - Antes de reemplazar la configuración activa muestra proyecto, placa y estado de compatibilidad; exige confirmación.
@@ -209,7 +199,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 |---|---|
 | Proyecto incompleto | Se guarda localmente; se indican pasos pendientes y se bloquean validación/envío. |
 | Pin prohibido, ocupado o incompatible | Se marca el componente/pin y se ofrece corregirlo; no se escanea ni fuerza otra opción. |
-| Navegador sin Web Serial o permiso denegado | Explicar la limitación y ofrecer simulador. |
+| Navegador sin Web Serial o permiso denegado | Explicar que para probar el proyecto se requiere Web Serial y una ESP32 compatible. |
 | Puerto abierto sin `ping` o sin firmware esperado | Indicar que conexión serie no equivale a firmware listo y llevar a diagnóstico/preparación. |
 | Firmware/schema incompatible | Bloquear envío; ofrecer actualización explícita. |
 | Archivo importado malformado o de versión desconocida | No alterar biblioteca; indicar el problema. |
@@ -224,12 +214,12 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 
 1. Un alumno puede crear un proyecto vacío, nombrarlo y encontrarlo luego en la biblioteca local.
 2. Los cambios se guardan automáticamente aunque el borrador todavía sea inválido o incompleto.
-3. La PWA se puede usar offline después de instalar/cargar sus recursos; incluye los recursos del simulador y firmware acordados.
+3. La PWA se puede usar offline después de instalar/cargar sus recursos; conserva la biblioteca local y los recursos de firmware acordados.
 4. El asistente crea un circuito de botón y LED, recomienda GPIO0 para el botón y GPIO2 para el LED integrado en placas compatibles, y permite cambiar pines con validación segura y advertencia de pines de arranque.
 5. El alumno puede probar botón y LED por separado antes de crear la automatización.
 6. El formulario crea la regla botón presionado → `toggle_led`; el LED inicia apagado y una pulsación estable genera una sola alternancia.
-7. El simulador reproduce el comportamiento del `Config` del MVP y supera los mismos casos de conformidad que el ESP32.
-8. Las variantes simulador/ESP32 no cambian el proyecto ni crean configuraciones divergentes.
+7. La prueba funcional requiere una ESP32 compatible; la PWA no muestra un modo simulador ni una opción de placa virtual. El transporte virtual existe solo en las pruebas automatizadas.
+8. El proyecto local es el mismo `Config` que se valida y envía al ESP32, sin crear una variante de simulación.
 9. Antes de enviar al hardware, la PWA detecta firmware incompatible, bloquea el envío y permite abrir el paso explícito de flasheo.
 10. El flasheo usa el binario incluido, presenta progreso y guía BOOT si hace falta; no borra LittleFS sin advertir y confirmar.
 11. Tras flashear, la PWA verifica firmware y no envía ni inicia automáticamente la configuración.
@@ -237,7 +227,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 13. Iniciar/Pausar son acciones distintas; la automatización activa continúa en la placa al desconectar USB y se reanuda tras reiniciar.
 14. Un hash coincidente indica configuración sincronizada; ante hash distinto o no verificable, la UI nunca afirma sincronización.
 15. La exportación e importación conservan proyectos y borradores; un nombre repetido no reemplaza datos existentes.
-16. Un alumno puede completar y probar el flujo sin terminal tanto en simulador como en un ESP32 compatible, guardar/exportar el proyecto y comprender el estado de sincronización.
+16. Un alumno puede completar el flujo sin terminal con una ESP32 compatible, guardar/exportar el proyecto y comprender el estado de sincronización.
 
 ## 9. Decisiones para etapas posteriores
 

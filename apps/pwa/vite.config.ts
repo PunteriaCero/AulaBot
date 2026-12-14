@@ -1,7 +1,9 @@
+import { loadEnv } from 'vite';
 import { defineConfig } from 'vitest/config';
 import { VitePWA } from 'vite-plugin-pwa';
 
-export default defineConfig({
+export default defineConfig(({ mode }) => ({
+  base: loadEnv(mode, '.', '').BASE_PATH || '/',
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
@@ -24,4 +26,4 @@ export default defineConfig({
     include: ['src/**/*.test.ts'],
     environment: 'node',
   },
-});
+}));

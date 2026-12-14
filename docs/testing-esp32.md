@@ -11,11 +11,11 @@ De menor a mayor fidelidad. Para iterar rápido, empezar por el nivel 1 y subir 
 | 5 | Hardware-in-the-loop | `scripts/hw-serial-test.mjs` (Node + `serialport`) | Protocolo real por USB, reporte JSON PASS/FAIL | Sí | ✅ `pnpm hw:ports`, `pnpm hw:test -- --port COMx` |
 | 6 | Flasheo | `esptool` (CLI, Python) / `esptool-js` (navegador) | Cargar firmware y verificar integridad/progreso | Sí | ✅ PWA empaqueta imágenes offline con `pnpm fw:bundle`; falta validar flasheo en placa |
 | 7 | PWA unitario | Vitest | Traductores, validación, transporte | No | ✅ `pnpm test:unit` |
-| 8 | PWA E2E | Playwright (Chromium) + `VirtualSerialTransport` | Flujos de UI, desconexión, offline | No | ✅ `pnpm test:e2e` |
+| 8 | PWA E2E | Playwright (Chromium) + `VirtualSerialTransport` (solo tests) | Flujos de UI, desconexión, offline y protocolo sin placa física | No | ✅ `pnpm test:e2e` |
 
 ## Notas
 
-- **Web Serial no se automatiza**: el diálogo `requestPort()` es nativo. Por eso la PWA depende de la interfaz `SerialTransport` y los tests inyectan `VirtualSerialTransport` (`window.__aulabot`).
+- **Web Serial no se automatiza**: el diálogo `requestPort()` es nativo. La PWA no incluye simulador de usuario; para automatizar los flujos, los tests inyectan `VirtualSerialTransport` (`window.__aulabot`) como infraestructura interna.
 - **Flasher web**: `pnpm fw:bundle` compila el firmware y copia bootloader, tabla de particiones, `boot_app0` e imagen de aplicación a los recursos públicos de la PWA. El build los incluye en el precache offline; el flasher usa `eraseAll:false` y no escribe en LittleFS.
 - **Wokwi**: crear token en <https://wokwi.com/dashboard/ci>, exportar `WOKWI_CLI_TOKEN`, agregar `%USERPROFILE%\.wokwi\bin` al PATH, compilar (`pnpm fw:build`) y correr `pnpm sim:test`.
 - **Hardware real**: ESP32 clásico (DevKit WROOM). En Windows aparece como `COMx` con driver CP210x/CH340; hoy no hay ninguna placa conectada. Para S3/C3 agregar un `[env:...]` en `platformio.ini`.

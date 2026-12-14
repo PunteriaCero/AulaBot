@@ -62,25 +62,17 @@ Estas tareas implementan únicamente el MVP acordado en [spec.md](./spec.md). El
 - [x] Mostrar el estado del botón bajo demanda por serie.
 - [x] Permitir encender/apagar manualmente el LED para diagnóstico.
 - [x] Presentar errores de periférico/comando no implementado sin mensajes de éxito falsos.
-- [ ] Añadir pruebas unitarias y E2E para botón y control manual del LED.
+- [x] Añadir pruebas E2E de lectura del botón y control manual del LED con transporte virtual interno.
 
 **Criterio de aceptación:** se puede determinar por separado si la entrada del botón y la salida del LED funcionan antes de crear la automatización.
 
-## T6. Construir simulador funcional con paridad del MVP
+## T6. Simulador funcional (retirado del alcance)
 
-**Depende de:** T1, T2.
-
-- [x] Crear representación interactiva del botón y LED virtuales.
-- [x] Ejecutar el mismo `Config` y la misma semántica de automatización del caso físico.
-- [x] Aplicar estado inicial apagado y antirrebote lógico equivalente a 50 ms.
-- [x] Mantener el simulador aislado de la conexión serie; no presentarlo como hardware conectado.
-- [ ] Añadir fixtures/casos de conformidad compartidos para entradas y salidas observables.
-
-**Criterio de aceptación:** cada caso de conformidad del MVP produce el mismo resultado observable en simulador y firmware.
+El simulador funcional botón/LED y la conexión de placa virtual se retiraron del producto por decisión de alcance. `VirtualSerialTransport` se conserva exclusivamente como infraestructura interna de pruebas automatizadas.
 
 ## T7. Implementar formulario guiado de automatización
 
-**Depende de:** T1, T4, T5, T6.
+**Depende de:** T1, T4, T5.
 
 - [x] Permitir una automatización en la UI del MVP, sin limitar la capacidad futura del esquema.
 - [x] Guiar la creación de “cuando botón presionado → alternar LED” con opciones filtradas por componentes existentes.
@@ -88,7 +80,7 @@ Estas tareas implementan únicamente el MVP acordado en [spec.md](./spec.md). El
 - [x] Guardar `authoringMode: "form"` y acción `toggle_led` en el mismo `Config`.
 - [x] Mostrar/editar el estado habilitado de la regla.
 
-**Criterio de aceptación:** la regla creada por el formulario se valida, persiste en el proyecto y ejecuta igual en simulador y ESP32.
+**Criterio de aceptación:** la regla creada por el formulario se valida, persiste en el proyecto y ejecuta en una ESP32 compatible.
 
 ## T8. Implementar configuración, hash y ejecución autónoma en firmware
 
@@ -134,21 +126,21 @@ Estas tareas implementan únicamente el MVP acordado en [spec.md](./spec.md). El
 
 ## T11. Completar experiencia offline y portabilidad
 
-**Depende de:** T3, T6, T10.
+**Depende de:** T3, T10.
 
-- [x] Cachear los recursos necesarios de la PWA, simulador y firmware para uso offline después de la instalación/carga inicial.
-- [ ] Probar CRUD, guardado automático, importación/exportación y simulador con la red deshabilitada.
+- [x] Cachear los recursos necesarios de la PWA y firmware para uso offline después de la instalación/carga inicial.
+- [ ] Probar CRUD, guardado automático e importación/exportación con la red deshabilitada.
 - [ ] Probar que una importación inválida o duplicada no altere proyectos existentes.
 
-**Criterio de aceptación:** sin internet se puede abrir la biblioteca, continuar proyectos, usar el simulador y preparar/flashear el firmware empaquetado.
+**Criterio de aceptación:** sin internet se puede abrir la biblioteca, continuar proyectos y preparar/flashear el firmware empaquetado.
 
 ## T12. Validar MVP de extremo a extremo
 
 **Depende de:** T5, T7, T8, T9, T10, T11.
 
-- [x] Añadir E2E del recorrido guiado completo en modo simulador.
+- [x] Añadir E2E del recorrido guiado y de sincronización con transporte virtual interno; no se presenta como funcionalidad de usuario.
 - [ ] Probar transferencia, hash, inicio/pausa y reinicio en hardware compatible.
 - [x] Ejecutar typecheck, pruebas unitarias, nativas de firmware y E2E.
 - [x] Documentar requisitos de navegador/placa y pasos de recuperación de firmware.
 
-**Criterio de aceptación:** un alumno completa el flujo en simulador y hardware sin terminal, puede guardar/exportar el proyecto y comprende el estado de la placa.
+**Criterio de aceptación:** un alumno completa el flujo con una ESP32 compatible sin terminal, puede guardar/exportar el proyecto y comprende el estado de la placa.

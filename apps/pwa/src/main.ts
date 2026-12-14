@@ -1,6 +1,5 @@
 import { checkPin, validateConfig, type Config } from '@aulabot/schema';
 import './styles.css';
-import { ButtonLedSimulator, type SimulatorState } from './projects/ButtonLedSimulator';
 import { ProjectStore, type ProjectRecord } from './projects/ProjectStore';
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
@@ -20,14 +19,11 @@ let connected = false;
 let compatible = false;
 let storageReady = false;
 let connectionText = 'Desconectado';
-let boardInfo = 'Conectá una placa o empezá con el simulador.';
+let boardInfo = 'Conectá una placa ESP32 por USB.';
 let syncText = 'No verificable';
 let feedback = '';
 let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
 let logs: string[] = [];
-let simulator: ButtonLedSimulator | undefined;
-let simulatorProjectHash = '';
-let simulatorState: SimulatorState = { buttonPressed: false, ledOn: false };
 let boardButtonPressed = false;
 let manualLedOn = false;
 let flashInProgress = false;
@@ -167,23 +163,7 @@ function addAutomation(config: Config): Config {
 function updateProject(project: ProjectRecord, config: Config): ProjectRecord {
   const saved = store.save({ ...project, config });
   if (connected) syncText = 'Pendiente de envío';
-  if (simulatorProjectHash !== JSON.stringify(config)) {
-    simulator?.dispose();
-    simulator = undefined;
-  }
   return saved;
-}
-
-function ensureSimulator(project: ProjectRecord): void {
-  const hash = JSON.stringify(project.config);
-  if (simulator && simulatorProjectHash === hash) return;
-  simulator?.dispose();
-  simulatorProjectHash = hash;
-  simulator = new ButtonLedSimulator(project.config, (state) => {
-    simulatorState = state;
-    render();
-  });
-  simulatorState = simulator.getState();
 }
 
 function connect(t: SerialTransport): Promise<void> {
@@ -284,7 +264,7 @@ function libraryMarkup(projects: ProjectRecord[]): string {
       <div class="hero-copy">
         <p class="eyebrow">Laboratorio creativo</p>
         <h1>Aprendé robótica, paso a paso.</h1>
-        <p>Diseñá un circuito, inventá una regla y probala en el simulador o en tu placa ESP32. Tus proyectos se guardan en este dispositivo.</p>
+        <p>Diseñá un circuito, inventá una regla y probala en tu placa ESP32. Tus proyectos se guardan en este dispositivo.</p>
         <button class="primary" data-action="new-project">＋ Crear proyecto</button>
       </div>
       <div class="hero-art" aria-hidden="true">🤖</div>
@@ -402,73 +382,45 @@ function testMarkup(project: ProjectRecord): string {
   const ready = configValidationMessage(project.config) === '';
   const buttonId = project.config.peripherals.find((item) => item.type === 'button')?.id;
   const ledId = project.config.peripherals.find((item) => item.type === 'led')?.id;
-  const hasCircuit = Boolean(buttonId && ledId);
   const canPrepare = circuitReady(project.config);
-  if (tab === 'test') ensureSimulator(project);
   return `
     <p class="eyebrow">Paso 3 de 3 · Prueba</p>
-    <h2>Probalo antes de llevarlo a la placa</h2>
-    <p class="muted">El simulador sirve para ensayar la regla. Para probar componentes reales, conectá el ESP32 por USB.</p>
-    <div class="tabs" role="tablist">
-      <button class="${deviceMode === 'simulator' ? 'active' : ''}" data-action="select-mode" data-mode="simulator">Simulador</button>
-      <button class="${deviceMode === 'hardware' ? 'active' : ''}" data-action="select-mode" data-mode="hardware">ESP32</button>
-    </div>
-    ${deviceMode === 'simulator' ? `
-      ${hasCircuit ? `
-        <div class="simulator">
-          <div class="sim-part">
-            <h3>Presioná el botón virtual</h3>
-            <button class="sim-button ${simulatorState.buttonPressed ? 'pressed' : ''}" data-action="press-button" aria-label="Presionar botón virtual" aria-pressed="${simulatorState.buttonPressed}">●</button>
-            <span class="muted">${simulatorState.buttonPressed ? 'Botón presionado' : 'Botón suelto'}</span>
-          </div>
-          <div class="sim-part">
-            <h3>Estado del LED</h3>
-            <div class="sim-led ${simulatorState.ledOn ? 'on' : ''}" aria-label="${simulatorState.ledOn ? 'LED encendido' : 'LED apagado'}"></div>
-            <span class="muted">${simulatorState.ledOn ? 'Encendido' : 'Apagado'}</span>
-            <div class="led-controls"><button class="secondary" data-action="manual-led" data-value="true">Encender</button><button class="secondary" data-action="manual-led" data-value="false">Apagar</button></div>
-          </div>
-        </div>
-      ` : `<div class="warning">Primero agregá un botón y un LED en el paso Circuito para probar el montaje.</div>`}
-      <div class="hint" style="margin-top:14px">Modo de prueba local. No hay una placa física conectada.</div>
-    ` : `
-      <div class="panel" style="padding:18px;margin-top:16px">
-        <p class="status ${connected ? 'connected' : ''}">${escapeHtml(connectionText)}</p>
-        <p id="board-info" class="muted">${escapeHtml(boardInfo)}</p>
-        <p>Estado de sincronización: <strong>${escapeHtml(syncText)}</strong></p>
-        <div class="action-line">
-          <button data-action="connect-usb">Conectar por USB</button>
-          <button class="secondary" data-action="connect-virtual">Conectar placa simulada</button>
-          <button class="secondary" data-action="ping" ${connected ? '' : 'disabled'}>Probar conexión</button>
-        </div>
-        ${compatible && !storageReady ? `
-          <div class="warning" style="margin-top:14px">
-            El ESP32 no puede montar su almacenamiento. La inicialización puede borrar datos inaccesibles de la placa; tus proyectos locales no se modifican.
-            <div class="action-line"><button class="danger" data-action="format-storage">Inicializar almacenamiento</button></div>
-          </div>
-        ` : ''}
-        ${compatible && storageReady ? `
-          <div class="action-line">
-            <button class="secondary" data-action="read-button" ${buttonId && syncText === 'Sincronizada' ? '' : 'disabled'}>Leer botón</button>
-            <button class="secondary" data-action="toggle-test-led" ${ledId && syncText === 'Sincronizada' ? '' : 'disabled'}>Probar LED (${manualLedOn ? 'encendido' : 'apagado'})</button>
-            ${ready ? `<button data-action="send-config">Enviar proyecto</button>` : canPrepare ? `<button data-action="prepare-circuit">Preparar placa para pruebas</button>` : ''}
-            <button class="primary" data-action="start-board" ${ready && syncText === 'Sincronizada' ? '' : 'disabled'}>Iniciar</button>
-            <button class="secondary" data-action="pause-board">Pausar</button>
-          </div>
-          <p>Entrada botón: <strong>${boardButtonPressed ? 'presionado' : 'suelto'}</strong></p>
-        ` : ''}
-        <div class="hint" style="margin-top:18px">
-          <strong>Firmware AulaBot</strong>
-          <p>El instalador usa un binario incluido para trabajar offline y no borra LittleFS. Si el ESP32 no entra en modo de arranque, seguí la guía de BOOT y reintentá manualmente.</p>
-          <button class="secondary" data-action="flash" ${flashInProgress ? 'disabled' : ''}>${flashInProgress ? 'Instalando firmware…' : 'Instalar / actualizar firmware'}</button>
-          ${flashInProgress ? `<div style="margin-top:12px"><progress id="flash-progress" max="100" value="${flashProgress}" style="width:100%"></progress><span id="flash-progress-label">${flashProgress}%</span></div>` : ''}
-        </div>
+    <h2>Probá el proyecto con tu ESP32</h2>
+    <p class="muted">Conectá una placa compatible por USB para probar el botón, controlar el LED y ejecutar la regla.</p>
+    <div class="panel" style="padding:18px;margin-top:16px">
+      <p class="status ${connected ? 'connected' : ''}">${escapeHtml(connectionText)}</p>
+      <p id="board-info" class="muted">${escapeHtml(boardInfo)}</p>
+      <p>Estado de sincronización: <strong>${escapeHtml(syncText)}</strong></p>
+      <div class="action-line">
+        <button data-action="connect-usb">Conectar por USB</button>
+        <button class="secondary" data-action="ping" ${connected ? '' : 'disabled'}>Probar conexión</button>
       </div>
-    `}
+      ${compatible && !storageReady ? `
+        <div class="warning" style="margin-top:14px">
+          El ESP32 no puede montar su almacenamiento. La inicialización puede borrar datos inaccesibles de la placa; tus proyectos locales no se modifican.
+          <div class="action-line"><button class="danger" data-action="format-storage">Inicializar almacenamiento</button></div>
+        </div>
+      ` : ''}
+      ${compatible && storageReady ? `
+        <div class="action-line">
+          <button class="secondary" data-action="read-button" ${buttonId && syncText === 'Sincronizada' ? '' : 'disabled'}>Leer botón</button>
+          <button class="secondary" data-action="toggle-test-led" ${ledId && syncText === 'Sincronizada' ? '' : 'disabled'}>Probar LED (${manualLedOn ? 'encendido' : 'apagado'})</button>
+          ${ready ? `<button data-action="send-config">Enviar proyecto</button>` : canPrepare ? `<button data-action="prepare-circuit">Preparar placa para pruebas</button>` : ''}
+          <button class="primary" data-action="start-board" ${ready && syncText === 'Sincronizada' ? '' : 'disabled'}>Iniciar</button>
+          <button class="secondary" data-action="pause-board">Pausar</button>
+        </div>
+        <p>Entrada botón: <strong>${boardButtonPressed ? 'presionado' : 'suelto'}</strong></p>
+      ` : ''}
+      <div class="hint" style="margin-top:18px">
+        <strong>Firmware AulaBot</strong>
+        <p>El instalador usa un binario incluido para trabajar offline y no borra LittleFS. Si el ESP32 no entra en modo de arranque, seguí la guía de BOOT y reintentá manualmente.</p>
+        <button class="secondary" data-action="flash" ${flashInProgress ? 'disabled' : ''}>${flashInProgress ? 'Instalando firmware…' : 'Instalar / actualizar firmware'}</button>
+        ${flashInProgress ? `<div style="margin-top:12px"><progress id="flash-progress" max="100" value="${flashProgress}" style="width:100%"></progress><span id="flash-progress-label">${flashProgress}%</span></div>` : ''}
+      </div>
+    </div>
     <div class="action-line"><button class="secondary" data-action="go-automation">← Automatización</button></div>
   `;
 }
-
-let deviceMode: 'simulator' | 'hardware' = 'simulator';
 
 function workspaceMarkup(project: ProjectRecord): string {
   const validationIssue = configValidationMessage(project.config);
@@ -539,7 +491,6 @@ function render(): void {
         <div class="connection">
           <span class="status ${connected ? 'connected' : ''}" data-testid="status">${escapeHtml(connectionText)}</span>
           <button class="secondary" data-action="connect-usb" data-testid="connect-usb">USB</button>
-          <button class="secondary" data-action="connect-virtual" data-testid="connect-virtual">Placa simulada</button>
           <button class="ghost" data-action="ping" data-testid="ping" ${connected ? '' : 'disabled'}>Probar conexión</button>
         </div>
       </header>
@@ -561,7 +512,6 @@ function refreshSensorPolling(): void {
   const buttonId = project?.config.peripherals.find((item) => item.type === 'button')?.id;
   const shouldPoll = Boolean(
     tab === 'test' &&
-    deviceMode === 'hardware' &&
     connected &&
     compatible &&
     storageReady &&
@@ -685,28 +635,16 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       }
       tab = 'test';
       render();
-    } else if (action === 'select-mode') {
-      deviceMode = button.dataset.mode === 'hardware' ? 'hardware' : 'simulator';
-      render();
-    } else if (action === 'press-button') {
-      simulator?.setButtonPressed(!simulatorState.buttonPressed);
     } else if (action === 'manual-led') {
       const on = button.dataset.value === 'true';
-      if (deviceMode === 'simulator') simulator?.setLedOn(on);
-      else if (transport) {
+      if (transport) {
         const ledId = currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id;
         if (ledId) await sendToDevice(transport, { cmd: 'test_actuator', id: ledId, value: on });
       }
     } else if (action === 'connect-usb') {
-      deviceMode = 'hardware';
       tab = currentProject() ? 'test' : tab;
       render();
       await connect(new WebSerialTransport());
-    } else if (action === 'connect-virtual') {
-      deviceMode = 'hardware';
-      tab = currentProject() ? 'test' : tab;
-      render();
-      await connect(new VirtualSerialTransport(createVirtualDevice()));
     } else if (action === 'ping') {
       if (!transport) throw new Error('not_connected');
       try {
@@ -839,16 +777,16 @@ root.addEventListener('change', async (event) => {
   }
 });
 
-window.addEventListener('beforeunload', () => simulator?.dispose());
 window.addEventListener('online', render);
 window.addEventListener('offline', () => {
-  boardInfo = 'Sin internet. Tus proyectos y el simulador siguen disponibles localmente.';
+  boardInfo = 'Sin internet. Tus proyectos siguen disponibles localmente.';
   render();
 });
 
 (window as unknown as { __aulabot: unknown }).__aulabot = {
   useVirtual: (t: VirtualSerialTransport) => connect(t),
   VirtualSerialTransport,
+  createVirtualDevice,
 };
 
 render();

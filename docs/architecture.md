@@ -8,9 +8,9 @@ Este documento describe la arquitectura implementada para el MVP y distingue sus
 - El ESP32 no sirve páginas web: ejecuta el firmware único y la configuración almacenada en `/config.json` (LittleFS).
 - Formulario, bloques y código editan el mismo modelo `Config`; no hay tres formatos de automatización.
 - La configuración se valida en la PWA y en el firmware antes de aplicarse.
-- Toda comunicación serie de la PWA pasa por `SerialTransport`, para poder usar Web Serial o una implementación simulada.
+- Toda comunicación serie de la PWA pasa por `SerialTransport`; la aplicación usa Web Serial y las pruebas automatizadas inyectan un transporte virtual.
 - La PWA mantiene una biblioteca local de proyectos, incluyendo borradores incompletos; enviar a la placa no modifica el proyecto local.
-- El simulador funcional y el firmware implementan el mismo contrato y paridad observable para el MVP.
+- La prueba funcional del proyecto requiere una ESP32 compatible; la PWA no ofrece un modo simulador.
 - El flasheo web usa un binario versionado incluido en la PWA; requiere confirmación y no borra LittleFS por defecto.
 - La lógica de protocolo que pueda probarse sin hardware permanece en `firmware/esp32-base/lib/core`, sin depender de `Arduino.h`.
 - La interfaz nunca escanea ni fuerza pines. La selección de pines se valida con `checkPin` y con las reglas de seguridad del contrato.
@@ -31,7 +31,6 @@ flowchart LR
         SCHEMA["packages/schema: Config, validateConfig y checkPin"]
         TRANSPORT["SerialTransport"]
         USB["WebSerialTransport (USB real)"]
-        VIRTUAL["Simulador funcional botón/LED"]
         FLASH["Flasher PWA + imágenes offline"]
         UI --> APP
         UI --> STORE
@@ -41,9 +40,12 @@ flowchart LR
         APP --> SCHEMA
         APP --> TRANSPORT
         TRANSPORT --> USB
-        TRANSPORT --> VIRTUAL
         APP --> FLASH
         FLASH --> USB
+    end
+
+    subgraph Tests["Pruebas automatizadas"]
+        VIRTUAL["VirtualSerialTransport (solo tests)"]
     end
 
     subgraph Device["ESP32"]
@@ -61,7 +63,7 @@ flowchart LR
     end
 
     USB <-->|"USB serie, 115200 baud"| LINE
-    VIRTUAL -. "paridad funcional objetivo" .-> LINE
+    VIRTUAL -. "inyección de transporte" .-> TRANSPORT
     SCHEMA -. "contrato compartido" .-> CORE
 ```
 
@@ -73,9 +75,9 @@ flowchart LR
 | Biblioteca local | Guardar automáticamente proyectos completos e incompletos, importarlos y exportarlos sin una nube. |
 | Editores | El formulario implementa el MVP; bloques y código posteriores modificarán el mismo `Config`. |
 | `packages/schema` | Definir tipos y validaciones compartidas para configuración, referencias, límites y pines. |
-| `SerialTransport` | Abstraer la lectura y escritura de líneas para que los casos de uso no dependan del navegador ni de un ESP32 físico. |
+| `SerialTransport` | Abstraer la lectura y escritura de líneas para Web Serial y permitir que las pruebas automatizadas inyecten un transporte. |
 | `WebSerialTransport` | Conectar con el puerto USB autorizado por el usuario desde un navegador compatible. |
-| Simulador | Ejecutar la actividad botón/LED con el mismo `Config`, antirrebote de 50 ms y resultado observable que el dispositivo. |
+| `VirtualSerialTransport` | Transporte en memoria usado solo por pruebas automatizadas; no se ofrece como placa o simulador en la PWA. |
 | Flasher PWA | Verificar integridad, escribir las imágenes ESP32 empaquetadas offline mediante Web Serial, reportar progreso y guiar el modo BOOT. |
 | Firmware | Recibir comandos, informar estado, validar/persistir el caso MVP, calcular la huella SHA-256, ejecutar la regla y operar GPIO. |
 | LittleFS | Mantener `/config.json` en la placa para que la configuración sobreviva al reinicio sin reflashear el firmware. |
@@ -225,18 +227,18 @@ sequenceDiagram
 - “Conectado” debe significar claramente si el puerto está abierto, si el firmware respondió y si el protocolo/esquema son compatibles; no conviene reducir esos estados a una sola etiqueta.
 - Los errores deben orientar al alumno con una acción posible, sin ocultar el código técnico útil para diagnóstico.
 - Los pines se recomiendan y validan desde el esquema común; no se prueban automáticamente. Los pines prohibidos, de solo entrada y de strapping se tratan según las reglas del contrato.
-- El modo de demostración no debe presentarse como una simulación completa del circuito mientras solo responda a `ping` y `get_status`.
+- La PWA no ofrece modo de demostración ni conexión de placa virtual; los transportes mock se reservan para pruebas automatizadas.
 
 ## Estado de implementación
 
 | Capacidad | Estado |
 |---|---|
-| PWA mínima con conexión USB y transporte virtual | Implementada |
+| PWA con conexión USB por Web Serial | Implementada; uso físico requiere prueba HIL |
 | Biblioteca local, borradores, importación/exportación | Implementadas; guardado persistente en el navegador |
 | Asistente de circuito, validación de pines y formulario | Implementados para botón y LED |
-| Simulador botón/LED con antirrebote | Implementado; unit y E2E |
+| Pruebas de componentes en ESP32 | Implementadas en PWA; validar en hardware compatible |
 | Protocolo `ping`, `get_status`, configuración y pruebas de periféricos | Implementado para el caso MVP |
-| `toggle_led`, `get_config_hash` y sincronización | Implementados; E2E con dispositivo virtual |
+| `toggle_led`, `get_config_hash` y sincronización | Implementados; E2E con transporte virtual interno |
 | Persistencia atómica `/config.json` y recuperación | Implementadas en firmware |
 | Inicio/pausa, antirrebote y ejecución autónoma | Implementados; pruebas nativas y build ESP32 |
 | Flasheo web con imágenes offline y preservación de LittleFS | Implementado; validación en placa física pendiente |

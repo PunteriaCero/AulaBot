@@ -98,13 +98,6 @@ p { line-height: 1.55; }
 .rule-part { min-height: 100px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }
 .rule-part strong { display: block; margin-top: 9px; color: var(--ink); }
 .rule-arrow { color: var(--teal); font-size: 26px; }
-.simulator { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; margin-top: 20px; }
-.sim-part { display: grid; min-height: 210px; place-items: center; gap: 12px; padding: 20px; border-radius: 16px; background: #f4f8f8; text-align: center; }
-.sim-button { display: grid; width: 94px; height: 94px; place-items: center; border: 8px solid #d6e1e4; border-radius: 50%; background: #fff; color: var(--ink); font-size: 1.8rem; box-shadow: inset 0 -7px 0 #e9eff0; }
-.sim-button.pressed { transform: translateY(3px); background: #ffebc1; box-shadow: inset 0 -2px 0 #f3d695; }
-.sim-led { width: 54px; height: 54px; border: 6px solid #c9d4d7; border-radius: 50%; background: #dae2e3; }
-.sim-led.on { border-color: #f7d775; background: #ffcf4c; box-shadow: 0 0 28px #ffd75d; }
-.led-controls { display: flex; gap: 8px; }
 .feedback { margin-top: 16px; }
 .log { max-height: 150px; overflow: auto; padding: 12px; border-radius: 10px; background: #152e3b; color: #d1e5e6; font: .78rem/1.5 ui-monospace, monospace; white-space: pre-wrap; }
 .footer-note { margin-top: 30px; color: var(--muted); font-size: .82rem; text-align: center; }
@@ -123,6 +116,6 @@ p { line-height: 1.55; }
   .shell { padding-top: 16px; }
   .hero-art { display: none; }
   .connection button { padding: 9px 11px; font-size: .83rem; }
-  .form-row, .simulator { grid-template-columns: 1fr; }
+  .form-row { grid-template-columns: 1fr; }
   .section-head { align-items: start; flex-direction: column; }
 }

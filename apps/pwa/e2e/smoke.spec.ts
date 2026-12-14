@@ -1,9 +1,19 @@
-import { expect, test } from '@playwright/test';
+import { expect, test, type Page } from '@playwright/test';
 
-test('conecta una placa simulada y responde ping', async ({ page }) => {
+async function connectTestBoard(page: Page): Promise<void> {
+  await page.evaluate(async () => {
+    const w = window as any;
+    const transport = new w.__aulabot.VirtualSerialTransport(w.__aulabot.createVirtualDevice());
+    await w.__aulabot.useVirtual(transport);
+  });
+}
+
+test('usa un transporte virtual solo en tests y responde ping', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('status')).toHaveText('Desconectado');
-  await page.getByTestId('connect-virtual').click();
+  await expect(page.getByRole('button', { name: 'Placa simulada' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Simulador' })).toHaveCount(0);
+  await connectTestBoard(page);
   await expect(page.getByTestId('status')).toHaveText('Conectado');
   await page.getByTestId('ping').click();
   await expect(page.getByTestId('log')).toContainText('"pong":true');
@@ -35,7 +45,7 @@ test('explica cómo resolver un ping sin respuesta del firmware', async ({ page 
   );
 });
 
-test('guarda un proyecto y simula la regla de botón y LED', async ({ page }) => {
+test('guarda un proyecto y conserva sus cambios al recargar', async ({ page }) => {
   await page.goto('/');
   page.once('dialog', async (dialog) => dialog.accept('Botón y LED'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
@@ -46,13 +56,9 @@ test('guarda un proyecto y simula la regla de botón y LED', async ({ page }) =>
   await page.getByRole('button', { name: 'Crear esta regla' }).click();
   await page.getByRole('button', { name: 'Probar proyecto →' }).click();
 
-  const virtualButton = page.getByRole('button', { name: 'Presionar botón virtual' });
-  await virtualButton.click();
-  await expect(page.locator('.sim-led')).toHaveAttribute('aria-label', 'LED encendido');
-  await virtualButton.click();
-  await expect(virtualButton).toHaveAttribute('aria-pressed', 'false');
-  await virtualButton.click();
-  await expect(page.locator('.sim-led')).toHaveAttribute('aria-label', 'LED apagado');
+  await expect(page.getByRole('heading', { name: 'Probá el proyecto con tu ESP32' })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Simulador' })).toHaveCount(0);
+  await expect(page.getByRole('button', { name: 'Placa simulada' })).toHaveCount(0);
 
   await page.getByRole('button', { name: '← Biblioteca' }).last().click();
   await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
@@ -60,16 +66,15 @@ test('guarda un proyecto y simula la regla de botón y LED', async ({ page }) =>
   await expect(page.getByRole('heading', { name: 'Botón y LED' })).toBeVisible();
 });
 
-test('sincroniza un proyecto con la placa simulada y separa enviar de iniciar', async ({ page }) => {
+test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de iniciar', async ({ page }) => {
   await page.goto('/');
+  await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Prueba de placa'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await page.getByRole('button', { name: '＋ Agregar botón y LED' }).click();
   await page.getByRole('button', { name: '2 · Regla' }).click();
   await page.getByRole('button', { name: 'Crear esta regla' }).click();
   await page.getByRole('button', { name: 'Probar proyecto →' }).click();
-  await page.getByRole('button', { name: 'ESP32', exact: true }).click();
-  await page.getByRole('button', { name: 'Conectar placa simulada' }).last().click();
   await expect(page.getByText('Firmware AulaBot 0.0.1 · esquema 1.0')).toBeVisible();
 
   page.once('dialog', async (dialog) => dialog.accept());
@@ -85,6 +90,7 @@ test('sincroniza un proyecto con la placa simulada y separa enviar de iniciar', 
 
 test('permite preparar y probar el circuito antes de crear una regla', async ({ page }) => {
   await page.goto('/');
+  await connectTestBoard(page);
   page.once('dialog', async (dialog) => dialog.accept('Prueba individual'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await expect(page.locator('[data-field="new-button-pin"]')).toHaveValue('0');
@@ -94,8 +100,6 @@ test('permite preparar y probar el circuito antes de crear una regla', async ({ 
   await expect(page.locator('[data-field="button-pin"]')).toHaveValue('0');
   await expect(page.locator('[data-field="led-pin"]')).toHaveValue('2');
   await page.getByRole('button', { name: '3 · Probar' }).click();
-  await page.getByRole('button', { name: 'ESP32', exact: true }).click();
-  await page.getByRole('button', { name: 'Conectar placa simulada' }).last().click();
 
   page.once('dialog', async (dialog) => dialog.accept());
   await page.getByRole('button', { name: 'Preparar placa para pruebas' }).click();
