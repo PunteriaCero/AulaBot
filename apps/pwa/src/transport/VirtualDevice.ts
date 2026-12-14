@@ -1,6 +1,7 @@
 import {
   DEFAULT_BOARD_PROFILE_ID,
   getBoardProfile,
+  isBoardProfileId,
   validateConfig,
   type BoardProfileId,
   type Config,
@@ -8,19 +9,36 @@ import {
 import { sha256Hex } from '../projects/hash';
 
 export interface VirtualDeviceHandler {
-  (line: string): Promise<string>;
+  (line: string): Promise<string | string[]>;
   setButtonPressed(pressed: boolean): void;
 }
 
 export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): VirtualDeviceHandler {
+  let activeBoardProfileId = boardProfileId;
   let config: Config | undefined;
   let configHash: string | undefined;
   let storageReady = true;
+  let boardProfileStored = true;
   let safeMode = true;
   let ledOn = false;
   let buttonPressed = false;
+  const sensorEvent = (): string => JSON.stringify({
+    event: 'sensors',
+    values: Object.fromEntries((config?.peripherals ?? [])
+      .filter((item) => ['button', 'ultrasonic', 'dht', 'dht11', 'potentiometer', 'photoresistor'].includes(item.type))
+      .map((item) => [
+        item.id,
+        item.type === 'button'
+          ? buttonPressed
+          : item.type === 'ultrasonic'
+            ? 24.5
+            : item.type === 'dht' || item.type === 'dht11'
+              ? { temperatureC: 22, humidityPct: 45 }
+              : 2048,
+      ])),
+  });
 
-  const handle = async (line: string): Promise<string> => {
+  const handle = async (line: string): Promise<string | string[]> => {
     let request: Record<string, unknown>;
     try {
       request = JSON.parse(line) as Record<string, unknown>;
@@ -34,9 +52,11 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
       case 'get_status':
         return JSON.stringify({
           ok: true,
-          fw: '0.0.2',
+          fw: '0.0.3',
           schemaVersion: '1.0',
-          chipFamily: getBoardProfile(boardProfileId).family,
+          chipFamily: getBoardProfile(activeBoardProfileId).family,
+          boardProfileId: activeBoardProfileId,
+          boardProfileStored,
           configLoaded: Boolean(config),
           storageReady,
           safeMode,
@@ -55,18 +75,24 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         if (request.confirm !== true) return JSON.stringify({ ok: false, error: 'invalid_config' });
         if (storageReady || config) return JSON.stringify({ ok: false, error: 'format_not_required' });
         storageReady = true;
+        boardProfileStored = false;
         return JSON.stringify({ ok: true });
+      case 'set_board_profile': {
+        if (!isBoardProfileId(request.boardProfileId)) {
+          return JSON.stringify({ ok: false, error: 'board_profile_mismatch' });
+        }
+        if (getBoardProfile(request.boardProfileId).family !== getBoardProfile(activeBoardProfileId).family) {
+          return JSON.stringify({ ok: false, error: 'board_profile_mismatch' });
+        }
+        if (!storageReady) return JSON.stringify({ ok: false, error: 'storage_error' });
+        activeBoardProfileId = request.boardProfileId;
+        boardProfileStored = true;
+        return JSON.stringify({ ok: true, boardProfileId: activeBoardProfileId });
+      }
       case 'set_config': {
         if (!storageReady) return JSON.stringify({ ok: false, error: 'storage_error' });
-        const validation = validateConfig(request.config, boardProfileId);
+        const validation = validateConfig(request.config, activeBoardProfileId);
         if (!validation.ok) return JSON.stringify({ ok: false, error: 'invalid_config' });
-        if (
-          validation.config.peripherals.filter((item) => item.type === 'button').length !== 1 ||
-          validation.config.peripherals.filter((item) => item.type === 'led').length !== 1 ||
-          validation.config.automations.length > 1
-        ) {
-          return JSON.stringify({ ok: false, error: 'invalid_config' });
-        }
         config = validation.config;
         const serialized = JSON.stringify(config);
         configHash = await sha256Hex(serialized);
@@ -78,25 +104,41 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         if (typeof request.enabled !== 'boolean') return JSON.stringify({ ok: false, error: 'invalid_config' });
         safeMode = request.enabled;
         if (safeMode) ledOn = false;
-        return JSON.stringify({ ok: true });
+        return safeMode
+          ? JSON.stringify({ ok: true })
+          : [sensorEvent(), JSON.stringify({ ok: true })];
       case 'test_actuator': {
-        if (!config || typeof request.id !== 'string' || typeof request.value !== 'boolean') {
+        if (!config || typeof request.id !== 'string') {
           return JSON.stringify({ ok: false, error: 'invalid_config' });
         }
-        if (!config.peripherals.some((item) => item.id === request.id && item.type === 'led')) {
+        const peripheral = config.peripherals.find((item) => item.id === request.id);
+        if (!peripheral || !['led', 'servo', 'buzzer', 'passive_buzzer'].includes(peripheral.type)) {
           return JSON.stringify({ ok: false, error: 'unknown_id' });
         }
-        ledOn = request.value;
+        if (safeMode !== true) return JSON.stringify({ ok: false, error: 'busy' });
+        if (peripheral.type === 'led' && typeof request.value === 'boolean') ledOn = request.value;
+        else if (peripheral.type === 'servo' && typeof request.value === 'number' && request.value >= 0 && request.value <= 180) {
+          return JSON.stringify({ ok: true, angle: request.value });
+        } else if ((peripheral.type === 'buzzer' || peripheral.type === 'passive_buzzer') && typeof request.value === 'boolean') {
+          return JSON.stringify({ ok: true });
+        } else return JSON.stringify({ ok: false, error: 'invalid_config' });
         return JSON.stringify({ ok: true });
       }
       case 'read_sensor': {
         if (!config || typeof request.id !== 'string') {
           return JSON.stringify({ ok: false, error: 'invalid_config' });
         }
-        if (!config.peripherals.some((item) => item.id === request.id && item.type === 'button')) {
-          return JSON.stringify({ ok: false, error: 'unknown_id' });
-        }
-        return JSON.stringify({ ok: true, id: request.id, value: buttonPressed });
+        const value = JSON.parse(sensorEvent()) as { values: Record<string, unknown> };
+        if (!(request.id in value.values)) return JSON.stringify({ ok: false, error: 'unknown_id' });
+        return JSON.stringify({ ok: true, id: request.id, value: value.values[request.id] });
+      }
+      case 'stream_sensors': {
+        if (!config || typeof request.enabled !== 'boolean') return JSON.stringify({ ok: false, error: 'invalid_config' });
+        if (request.enabled && safeMode) return JSON.stringify({ ok: false, error: 'busy' });
+        if (request.enabled && typeof request.periodMs !== 'number') return JSON.stringify({ ok: false, error: 'invalid_config' });
+        return request.enabled
+          ? [sensorEvent(), JSON.stringify({ ok: true, enabled: true })]
+          : JSON.stringify({ ok: true, enabled: false });
       }
       default:
         return JSON.stringify({ ok: false, error: 'unknown_cmd' });

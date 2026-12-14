@@ -9,6 +9,8 @@ void tearDown() {}
 static bool persistSucceeded = true;
 static std::string persistedConfig;
 static bool formatSucceeded = true;
+static bool persistBoardProfileSucceeded = true;
+static std::string persistedBoardProfile;
 
 static bool persistConfig(const std::string& configJson) {
     persistedConfig = configJson;
@@ -17,6 +19,11 @@ static bool persistConfig(const std::string& configJson) {
 
 static bool formatStorage() {
     return formatSucceeded;
+}
+
+static bool persistBoardProfile(const std::string& boardProfileId) {
+    persistedBoardProfile = boardProfileId;
+    return persistBoardProfileSucceeded;
 }
 
 static const char* validConfig = R"({
@@ -49,13 +56,67 @@ void test_ping() {
 void test_get_status() {
     DeviceState st;
     st.chipFamily = "ESP32-S3";
+    st.boardProfileId = "esp32-s3-devkitc-1-v1-1-n16r8";
+    st.boardProfileStored = true;
     st.safeMode = true;
     auto r = parse(handleCommand("{\"cmd\":\"get_status\"}", st, 1234));
     TEST_ASSERT_TRUE(r["ok"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("1.0", r["schemaVersion"] | "");
     TEST_ASSERT_EQUAL_STRING("ESP32-S3", r["chipFamily"] | "");
+    TEST_ASSERT_EQUAL_STRING("esp32-s3-devkitc-1-v1-1-n16r8", r["boardProfileId"] | "");
+    TEST_ASSERT_TRUE(r["boardProfileStored"].as<bool>());
     TEST_ASSERT_TRUE(r["safeMode"].as<bool>());
     TEST_ASSERT_EQUAL_UINT32(1234, r["uptimeMs"].as<uint32_t>());
+}
+
+void test_board_profile_is_family_checked_and_persisted() {
+    DeviceState st;
+    st.chipFamily = "ESP32-C3";
+    st.storageReady = true;
+    persistedBoardProfile.clear();
+    persistBoardProfileSucceeded = true;
+
+    JsonDocument saved = parse(handleCommand(
+        "{\"cmd\":\"set_board_profile\",\"boardProfileId\":\"esp32-c3-devkitm-1-v1-mini-1\"}",
+        st,
+        0,
+        nullptr,
+        nullptr,
+        persistBoardProfile
+    ));
+    TEST_ASSERT_TRUE(saved["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("esp32-c3-devkitm-1-v1-mini-1", st.boardProfileId.c_str());
+    TEST_ASSERT_EQUAL_STRING("esp32-c3-devkitm-1-v1-mini-1", persistedBoardProfile.c_str());
+    TEST_ASSERT_TRUE(st.boardProfileStored);
+
+    JsonDocument mismatch = parse(handleCommand(
+        "{\"cmd\":\"set_board_profile\",\"boardProfileId\":\"esp32-s3-devkitc-1-v1-1-n16r8\"}",
+        st,
+        0,
+        nullptr,
+        nullptr,
+        persistBoardProfile
+    ));
+    TEST_ASSERT_FALSE(mismatch["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("board_profile_mismatch", mismatch["error"] | "");
+    TEST_ASSERT_EQUAL_STRING("esp32-c3-devkitm-1-v1-mini-1", st.boardProfileId.c_str());
+
+    DeviceState failedState;
+    failedState.chipFamily = "ESP32-C3";
+    failedState.boardProfileId = "esp32-c3-devkitm-1-v1-mini-1";
+    failedState.storageReady = true;
+    persistBoardProfileSucceeded = false;
+    JsonDocument storageError = parse(handleCommand(
+        "{\"cmd\":\"set_board_profile\",\"boardProfileId\":\"esp32-c3-devkitm-1-v1-mini-1\"}",
+        failedState,
+        0,
+        nullptr,
+        nullptr,
+        persistBoardProfile
+    ));
+    TEST_ASSERT_FALSE(storageError["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("storage_error", storageError["error"] | "");
+    TEST_ASSERT_FALSE(failedState.boardProfileStored);
 }
 
 void test_get_runtime_state_reports_debounced_button_and_led() {
@@ -116,6 +177,7 @@ void test_set_config_persists_and_pauses() {
 void test_configuration_uses_and_preserves_chip_family() {
     DeviceState st;
     st.chipFamily = "ESP32-C3";
+    st.boardProfileId = "esp32-c3-devkitm-1-v1-mini-1";
     persistSucceeded = true;
     std::string c3Config = validConfig;
     const size_t buttonPin = c3Config.find("\"signal\":26");
@@ -226,6 +288,7 @@ void test_hash_is_null_without_loaded_configuration() {
 
 void test_storage_format_requires_explicit_confirmation() {
     DeviceState st;
+    st.boardProfileStored = true;
     JsonDocument missingConfirmation = parse(handleCommand("{\"cmd\":\"format_storage\"}", st, 0, nullptr, formatStorage));
     TEST_ASSERT_FALSE(missingConfirmation["ok"].as<bool>());
     TEST_ASSERT_FALSE(st.storageReady);
@@ -234,6 +297,7 @@ void test_storage_format_requires_explicit_confirmation() {
     JsonDocument formatted = parse(handleCommand("{\"cmd\":\"format_storage\",\"confirm\":true}", st, 0, nullptr, formatStorage));
     TEST_ASSERT_TRUE(formatted["ok"].as<bool>());
     TEST_ASSERT_TRUE(st.storageReady);
+    TEST_ASSERT_FALSE(st.boardProfileStored);
 }
 
 void test_strapping_pin_is_allowed_for_explicit_user_choice() {
@@ -245,10 +309,108 @@ void test_strapping_pin_is_allowed_for_explicit_user_choice() {
     TEST_ASSERT_TRUE(loadConfiguration(config, st, errorCode));
 }
 
+static const char* expandedConfig = R"({
+  "schemaVersion":"1.0",
+  "device":{"name":"Sensores","wifi":{"enabled":false,"ssid":"","password":""}},
+  "peripherals":[
+    {"id":"eco","name":"Distancia","type":"ultrasonic","role":"sensor","pins":{"trig":18,"echo":19},"config":{}},
+    {"id":"pot","name":"Potenciómetro","type":"potentiometer","role":"sensor","pins":{"signal":32},"config":{}},
+    {"id":"luz_ambiente","name":"Luz ambiente","type":"photoresistor","role":"sensor","pins":{"signal":33},"config":{}},
+    {"id":"clima","name":"DHT11","type":"dht","role":"sensor","pins":{"signal":4},"config":{}},
+    {"id":"servo","name":"Servo","type":"servo","role":"actuator","pins":{"signal":25},"config":{}},
+    {"id":"tono","name":"Zumbador","type":"buzzer","role":"actuator","pins":{"signal":26},"config":{}}
+  ],
+  "automations":[]
+})";
+
+void test_expanded_components_load_without_button_or_led() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(expandedConfig, st, errorCode));
+    TEST_ASSERT_EQUAL(6, st.peripherals.size());
+    TEST_ASSERT_EQUAL(-1, st.buttonPin);
+    TEST_ASSERT_EQUAL(-1, st.ledPin);
+    TEST_ASSERT_EQUAL_STRING("eco", st.peripherals[0].id.c_str());
+    TEST_ASSERT_EQUAL(18, st.peripherals[0].trigPin);
+    TEST_ASSERT_EQUAL(19, st.peripherals[0].echoPin);
+}
+
+void test_analog_input_requires_adc1_for_selected_profile() {
+    DeviceState st;
+    st.chipFamily = "ESP32-C3";
+    st.boardProfileId = "esp32-c3-devkitm-1-v1-mini-1";
+    std::string config = expandedConfig;
+    const size_t pin = config.find("\"signal\":32");
+    config.replace(pin, 11, "\"signal\":7");
+    std::string errorCode;
+    TEST_ASSERT_FALSE(loadConfiguration(config, st, errorCode));
+    TEST_ASSERT_EQUAL_STRING("pin_not_analog", errorCode.c_str());
+}
+
+void test_sensor_stream_and_typed_sensor_readings() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(expandedConfig, st, errorCode));
+    st.peripherals[0].hasReading = true;
+    st.peripherals[0].reading = 123.4;
+    st.peripherals[1].hasReading = true;
+    st.peripherals[1].reading = 2048;
+    st.peripherals[3].hasReading = true;
+    st.peripherals[3].reading = 22;
+    st.peripherals[3].humidityPct = 48;
+
+    JsonDocument sensor = parse(handleCommand("{\"cmd\":\"read_sensor\",\"id\":\"eco\"}", st, 0));
+    TEST_ASSERT_TRUE(sensor["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("cm", sensor["unit"] | "");
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 123.4, sensor["value"].as<double>());
+
+    JsonDocument fastDht = parse(handleCommand("{\"cmd\":\"stream_sensors\",\"enabled\":true,\"periodMs\":500}", st, 0));
+    TEST_ASSERT_FALSE(fastDht["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("invalid_config", fastDht["error"] | "");
+
+    JsonDocument started = parse(handleCommand("{\"cmd\":\"stream_sensors\",\"enabled\":true,\"periodMs\":1000}", st, 0));
+    TEST_ASSERT_TRUE(started["ok"].as<bool>());
+    TEST_ASSERT_TRUE(st.sensorStreamEnabled);
+    JsonDocument event = parse(sensorEventJson(st));
+    TEST_ASSERT_EQUAL_STRING("sensors", event["event"] | "");
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 2048, event["values"]["pot"].as<double>());
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 22, event["values"]["clima"]["temperatureC"].as<double>());
+    TEST_ASSERT_FLOAT_WITHIN(0.1, 48, event["values"]["clima"]["humidityPct"].as<double>());
+}
+
+void test_actuator_tests_are_typed_and_bounded() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(expandedConfig, st, errorCode));
+    st.safeMode = true;
+    JsonDocument servo = parse(handleCommand("{\"cmd\":\"test_actuator\",\"id\":\"servo\",\"value\":135}", st, 50));
+    TEST_ASSERT_TRUE(servo["ok"].as<bool>());
+    TEST_ASSERT_EQUAL(135, st.peripherals[4].servoAngle);
+    TEST_ASSERT_EQUAL_UINT32(1050, st.peripherals[4].servoTestUntilMs);
+    expireActuatorTests(st, 1049);
+    TEST_ASSERT_EQUAL(135, st.peripherals[4].servoAngle);
+    expireActuatorTests(st, 1050);
+    TEST_ASSERT_EQUAL(90, st.peripherals[4].servoAngle);
+    TEST_ASSERT_EQUAL_UINT32(0, st.peripherals[4].servoTestUntilMs);
+
+    JsonDocument invalidServo = parse(handleCommand("{\"cmd\":\"test_actuator\",\"id\":\"servo\",\"value\":181}", st, 60));
+    TEST_ASSERT_FALSE(invalidServo["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("invalid_config", invalidServo["error"] | "");
+
+    JsonDocument buzzer = parse(handleCommand("{\"cmd\":\"test_actuator\",\"id\":\"tono\",\"value\":true}", st, 100));
+    TEST_ASSERT_TRUE(buzzer["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_UINT32(280, st.peripherals[5].buzzerUntilMs);
+
+    parse(handleCommand("{\"cmd\":\"safe_mode\",\"enabled\":true}", st, 110));
+    TEST_ASSERT_EQUAL(90, st.peripherals[4].servoAngle);
+    TEST_ASSERT_EQUAL_UINT32(0, st.peripherals[5].buzzerUntilMs);
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_ping);
     RUN_TEST(test_get_status);
+    RUN_TEST(test_board_profile_is_family_checked_and_persisted);
     RUN_TEST(test_get_runtime_state_reports_debounced_button_and_led);
     RUN_TEST(test_get_runtime_state_requires_configuration);
     RUN_TEST(test_bad_json);
@@ -264,5 +426,9 @@ int main(int, char**) {
     RUN_TEST(test_hash_is_null_without_loaded_configuration);
     RUN_TEST(test_storage_format_requires_explicit_confirmation);
     RUN_TEST(test_strapping_pin_is_allowed_for_explicit_user_choice);
+    RUN_TEST(test_expanded_components_load_without_button_or_led);
+    RUN_TEST(test_analog_input_requires_adc1_for_selected_profile);
+    RUN_TEST(test_sensor_stream_and_typed_sensor_readings);
+    RUN_TEST(test_actuator_tests_are_typed_and_bounded);
     return UNITY_END();
 }

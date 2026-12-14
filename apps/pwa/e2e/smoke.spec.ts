@@ -106,18 +106,32 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
 });
 
-test('selecciona el perfil detectado y bloquea el selector mientras está conectado', async ({ page }) => {
+test('elige el perfil del dispositivo en Firmware y requiere alinear proyectos existentes', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
   page.once('dialog', async (dialog) => dialog.accept('Proyecto C3'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
-  await expect(page.getByTestId('board-profile-select')).toHaveValue('esp32-devkitc-v4');
+  await expect(page.getByTestId('project-board-profile')).toHaveAttribute('data-board-profile', 'esp32-devkitc-v4');
 
   await connectTestBoard(page, false, 'esp32-c3-devkitm-1-v1-mini-1');
+  await page.getByTestId('open-firmware').click();
 
-  const selector = page.getByTestId('board-profile-select');
+  const selector = page.getByTestId('firmware-board-profile-select');
   await expect(selector).toHaveValue('esp32-c3-devkitm-1-v1-mini-1');
-  await expect(selector).toBeDisabled();
+  await expect(page.locator('.board-pinout-preview')).toHaveAttribute('data-board-profile', 'esp32-c3-devkitm-1-v1-mini-1');
+  await page.getByTestId('firmware-screen').getByRole('button', { name: 'Volver a la aplicación' }).click();
+  await expect(page.getByTestId('adopt-device-profile')).toBeVisible();
+  await page.getByTestId('adopt-device-profile').click();
+  await expect(page.getByTestId('project-board-profile')).toHaveAttribute('data-board-profile', 'esp32-c3-devkitm-1-v1-mini-1');
+});
+
+test('crea proyectos conectados con el perfil reportado por el firmware', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, 'esp32-c3-devkitm-1-v1-mini-1');
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto conectado'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await expect(page.getByTestId('project-board-profile')).toHaveAttribute('data-board-profile', 'esp32-c3-devkitm-1-v1-mini-1');
 });
 
 test('anima el robot de la pantalla principal y respeta movimiento reducido', async ({ page }) => {
@@ -269,12 +283,12 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
   await expect(deviceInfo).toContainText('Firmware');
-  await expect(deviceInfo).toContainText('0.0.2');
+  await expect(deviceInfo).toContainText('0.0.3');
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
   await page.getByRole('button', { name: 'Iniciar automatizaciones' }).click();
-  await expect(page.getByText('Automatizaciones iniciadas en la placa.')).toBeVisible();
+  await expect(page.getByText('Automatizaciones y lecturas iniciadas en la placa.')).toBeVisible();
   await expect(page.getByTestId('led-state-switch')).toBeDisabled();
   await expect(page.getByTestId('pause-led-control')).toBeVisible();
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
@@ -283,7 +297,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(false));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'false');
   await page.getByTestId('pause-led-control').click();
-  await expect(page.getByText('Automatizaciones pausadas en la placa.')).toBeVisible();
+  await expect(page.getByText('Automatizaciones y lecturas pausadas en la placa.')).toBeVisible();
   await expect(page.getByTestId('led-state-switch')).toBeEnabled();
   await page.getByTestId('led-state-switch').click();
   await expect(page.getByTestId('led-state-switch')).toHaveAttribute('aria-checked', 'true');
@@ -374,7 +388,8 @@ test('permite sincronizar un circuito sin automatización y muestra los componen
   page.once('dialog', async (dialog) => dialog.accept());
   await page.getByTestId('project-sync').click();
   await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
-  await expect(page.getByTestId('automation-toggle')).toBeDisabled();
+  await expect(page.getByTestId('automation-toggle')).toBeEnabled();
+  await expect(page.getByTestId('automation-toggle')).toContainText('Iniciar lecturas');
   await expect(page.getByRole('button', { name: 'Probar' })).toHaveCount(0);
   const ledSwitch = page.getByTestId('led-state-switch');
   await expect(ledSwitch).toBeEnabled();
@@ -386,6 +401,41 @@ test('permite sincronizar un circuito sin automatización y muestra los componen
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'true');
   await expect(page.locator('[data-testid="component-led"]')).toHaveAttribute('data-on', 'false');
+});
+
+test('lee sensores expandidos y permite probar servo y zumbador en pausa', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Periféricos ampliados'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  for (const [label, component] of [
+    ['＋ HC-SR04', 'ultrasonic'],
+    ['＋ Potenciómetro', 'potentiometer'],
+    ['＋ Fotoresistencia', 'photoresistor'],
+    ['＋ DHT11', 'dht'],
+    ['＋ Servo SG90', 'servo'],
+    ['＋ Zumbador pasivo', 'buzzer'],
+  ]) {
+    await page.getByRole('button', { name: label, exact: true }).click();
+    await expect(page.locator(`[data-testid="component-${component}"]`)).toBeVisible();
+  }
+
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+  await page.getByTestId('servo-test-servo').click();
+  await expect(page.getByText('Prueba breve del servo en 90°.')).toBeVisible();
+  await page.getByTestId('buzzer-test-buzzer').click();
+  await expect(page.getByText('Señal breve enviada al zumbador.')).toBeVisible();
+
+  await page.getByTestId('automation-toggle').click();
+  await expect(page.locator('[data-testid="component-ultrasonic"] .component-state')).toContainText('24.5 cm');
+  await expect(page.locator('[data-testid="component-potentiometer"] .component-state')).toContainText('RAW 2048');
+  await expect(page.locator('[data-testid="component-photoresistor"] .component-state')).toContainText('RAW 2048');
+  await expect(page.locator('[data-testid="component-dht"] .component-state')).toContainText('22 °C · 45 %RH');
+  await page.getByTestId('automation-toggle').click();
+  await expect(page.getByTestId('automation-toggle')).toContainText('Iniciar lecturas');
 });
 
 test('permite fijar el LED con acciones explícitas cuando no hay lectura en vivo', async ({ page }) => {
@@ -413,14 +463,18 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
   await page.evaluate(async () => {
     const w = window as any;
     let storageReady = false;
+    let boardProfileStored = false;
     const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
       if (request.cmd === 'ping') return '{"ok":true,"pong":true}';
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
-          fw: '0.0.2',
+          fw: '0.0.3',
           schemaVersion: '1.0',
+          chipFamily: 'ESP32',
+          boardProfileId: 'esp32-devkitc-v4',
+          boardProfileStored,
           storageReady,
           configLoaded: false,
           safeMode: true,
@@ -429,7 +483,12 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
       }
       if (request.cmd === 'format_storage' && request.confirm === true) {
         storageReady = true;
+        boardProfileStored = false;
         return '{"ok":true}';
+      }
+      if (request.cmd === 'set_board_profile' && storageReady && request.boardProfileId === 'esp32-devkitc-v4') {
+        boardProfileStored = true;
+        return JSON.stringify({ ok: true, boardProfileId: request.boardProfileId });
       }
       return '{"ok":false,"error":"unknown_cmd"}';
     });
@@ -447,7 +506,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   const response = await request.get('/firmware/manifest.json');
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
-  expect(manifest.firmwareVersion).toBe('0.0.2');
+  expect(manifest.firmwareVersion).toBe('0.0.3');
   expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
   expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);
@@ -466,7 +525,9 @@ test('muestra la actualización de firmware en una pantalla guiada', async ({ pa
   await page.getByTestId('open-firmware').click();
 
   await expect(page.getByTestId('firmware-screen')).toBeVisible();
-  await expect(page.getByRole('heading', { name: 'Actualizar firmware' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Firmware y modelo de placa' })).toBeVisible();
+  await expect(page.getByTestId('firmware-board-profile-select')).toBeVisible();
+  await expect(page.locator('.board-pinout-preview')).toBeVisible();
   await expect(page.locator('.firmware-steps')).toContainText('reutiliza el mismo puerto serie autorizado');
   await expect(page.locator('.firmware-steps')).toContainText('no abre otro selector de dispositivo');
   await expect(page.getByText(/mantené presionado BOOT/i)).toBeVisible();

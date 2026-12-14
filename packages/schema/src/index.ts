@@ -19,6 +19,7 @@ export type { BoardHeader, BoardHeaderPin, BoardProfile, BoardProfileId, ChipFam
 export const SCHEMA_VERSION = '1.0';
 export const MAX_PERIPHERALS = 20;
 export const MAX_AUTOMATIONS = 30;
+export const MAX_SENSOR_PERIOD_MS = 60_000;
 
 // Reglas de pines del ESP32 clásico (ver docs/protocol-and-schema.md)
 export const FORBIDDEN_PINS = [6, 7, 8, 9, 10, 11] as const;
@@ -26,7 +27,7 @@ export const STRAPPING_PINS = [0, 2, 5, 12, 15] as const;
 export const INPUT_ONLY_PINS = [34, 35, 36, 37, 38, 39] as const;
 const MAX_GPIO = 48;
 
-export type PinIssue = 'out_of_range' | 'not_available' | 'forbidden' | 'input_only' | 'strapping';
+export type PinIssue = 'out_of_range' | 'not_available' | 'forbidden' | 'input_only' | 'strapping' | 'not_analog';
 
 export function checkPin(
   pin: number,
@@ -44,13 +45,32 @@ export function checkPin(
   return null;
 }
 
+export function isAnalogInputPin(pin: number, boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): boolean {
+  const profile = getBoardProfile(boardProfileId);
+  const issue = checkPin(pin, 'input', boardProfileId);
+  return profile.adcPins.includes(pin) && (issue === null || issue === 'strapping');
+}
+
 const id = z.string().regex(/^[a-z][a-z0-9_]{0,31}$/, 'id inválido');
 const pin = z.number().int().min(0).max(MAX_GPIO);
+const peripheralType = z.enum([
+  'led',
+  'button',
+  'servo',
+  'ultrasonic',
+  'dht',
+  'dht11',
+  'buzzer',
+  'passive_buzzer',
+  'potentiometer',
+  'photoresistor',
+  'i2c_display',
+]);
 
 export const peripheralSchema = z.object({
   id,
   name: z.string().min(1).max(40),
-  type: z.enum(['led', 'button', 'servo', 'ultrasonic', 'dht', 'buzzer', 'i2c_display']),
+  type: peripheralType,
   role: z.enum(['sensor', 'actuator']),
   pins: z.record(z.string(), pin),
   config: z.record(z.string(), z.union([z.number(), z.string(), z.boolean()])).default({}),
@@ -138,17 +158,43 @@ export function validateConfig(
   config.peripherals.forEach((p, i) => {
     if (ids.has(p.id)) issues.push({ path: `peripherals.${i}.id`, message: `id duplicado: ${p.id}` });
     ids.add(p.id);
+    const requiredPins = p.type === 'ultrasonic'
+      ? ['trig', 'echo']
+      : ['signal'];
+    const isAnalog = p.type === 'potentiometer' || p.type === 'photoresistor';
+    const expectedRole = p.type === 'led' || p.type === 'servo' ||
+      p.type === 'buzzer' || p.type === 'passive_buzzer'
+      ? 'actuator'
+      : 'sensor';
+    if (p.role !== expectedRole) {
+      issues.push({ path: `peripherals.${i}.role`, message: `el tipo ${p.type} requiere rol ${expectedRole}` });
+    }
+    if (Object.keys(p.pins).length !== requiredPins.length ||
+        requiredPins.some((name) => !(name in p.pins))) {
+      issues.push({ path: `peripherals.${i}.pins`, message: `el tipo ${p.type} requiere los pines ${requiredPins.join(', ')}` });
+    }
     for (const [name, value] of Object.entries(p.pins)) {
-      const direction = p.role === 'actuator' || name === 'trig' ? 'output' : 'input';
+      const direction = name === 'trig' || expectedRole === 'actuator' ||
+        p.type === 'dht' || p.type === 'dht11' ? 'output' : 'input';
       const issue = checkPin(value, direction, boardProfileId);
       if (issue && issue !== 'strapping') {
         issues.push({ path: `peripherals.${i}.pins.${name}`, message: `pin ${value} no permitido (${issue})` });
+      }
+      if (isAnalog && name === 'signal' && !isAnalogInputPin(value, boardProfileId)) {
+        issues.push({ path: `peripherals.${i}.pins.${name}`, message: `GPIO${value} no admite ADC1 en ${getBoardProfile(boardProfileId).name}` });
       }
       const owner = usedPins.get(value);
       if (owner) issues.push({ path: `peripherals.${i}.pins.${name}`, message: `pin ${value} ya usado por ${owner}` });
       usedPins.set(value, p.id);
     }
   });
+  const pwmUsers = config.peripherals.filter((p) =>
+    p.type === 'servo' || p.type === 'buzzer' || p.type === 'passive_buzzer',
+  ).length;
+  const pwmLimit = getBoardProfile(boardProfileId).pwmChannels;
+  if (pwmUsers > pwmLimit) {
+    issues.push({ path: 'peripherals', message: `${pwmUsers} actuadores PWM superan los ${pwmLimit} canales de ${getBoardProfile(boardProfileId).name}` });
+  }
 
   config.automations.forEach((a, i) => {
     const refs: string[] = [];

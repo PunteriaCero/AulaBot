@@ -30,6 +30,16 @@ describe('VirtualSerialTransport + sendCommand', () => {
     ]);
   });
 
+  it('entrega eventos espontáneos sin consumir la respuesta del comando', async () => {
+    const t = new VirtualSerialTransport(() => ['{"event":"sensors","values":{"pot":2048}}', '{"ok":true}']);
+    const events: Array<Record<string, unknown>> = [];
+    t.onEvent((event) => events.push(event));
+    await t.connect();
+
+    expect(await sendCommand(t, { cmd: 'stream_sensors', enabled: true, periodMs: 1000 })).toEqual({ ok: true });
+    expect(events).toEqual([{ event: 'sensors', values: { pot: 2048 } }]);
+  });
+
   it('da timeout si la placa no responde', async () => {
     const t = new VirtualSerialTransport(() => null);
     await t.connect();

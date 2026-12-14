@@ -17,6 +17,7 @@ export class WebSerialTransport implements SerialTransport {
   private buffer = '';
   private disconnectCbs: Array<() => void> = [];
   private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
+  private eventCbs: Array<(event: Record<string, unknown>) => void> = [];
 
   constructor(private baudRate = 115200, private readonly selectedPort?: SerialPort) {}
 
@@ -105,6 +106,10 @@ export class WebSerialTransport implements SerialTransport {
     this.trafficCbs.push(cb);
   }
 
+  onEvent(cb: (event: Record<string, unknown>) => void) {
+    this.eventCbs.push(cb);
+  }
+
   private notifyTraffic(direction: 'sent' | 'received', line: string) {
     if (!line) return;
     this.trafficCbs.forEach((cb) => cb(direction, line));
@@ -122,7 +127,16 @@ export class WebSerialTransport implements SerialTransport {
         this.buffer += value;
         const parts = this.buffer.split(/\r?\n/);
         this.buffer = parts.pop() ?? '';
-        parts.forEach((line) => this.notifyTraffic('received', line));
+        parts.forEach((line) => {
+          this.notifyTraffic('received', line);
+          if (!line.startsWith('{')) return;
+          try {
+            const message = JSON.parse(line) as Record<string, unknown>;
+            if ('event' in message) this.eventCbs.forEach((callback) => callback(message));
+          } catch {
+            return;
+          }
+        });
         this.lines.push(...parts);
       }
     } catch {

@@ -23,6 +23,7 @@ export interface ProjectRecord {
 export interface CircuitEditorLayout {
   button?: { x: number; y: number };
   led?: { x: number; y: number };
+  components?: Record<string, { x: number; y: number }>;
 }
 
 type ProjectStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -83,23 +84,37 @@ function parseEditorLayout(value: unknown): CircuitEditorLayout | undefined {
 
   const layout = value as Partial<CircuitEditorLayout>;
   const result: CircuitEditorLayout = {};
-  for (const component of ['button', 'led'] as const) {
-    const position = layout[component];
-    if (position === undefined) continue;
+  const parsePosition = (position: unknown): { x: number; y: number } => {
     if (
       !position ||
-      typeof position.x !== 'number' ||
-      typeof position.y !== 'number' ||
-      !Number.isFinite(position.x) ||
-      !Number.isFinite(position.y) ||
-      position.x < 80 ||
-      position.x > 920 ||
-      position.y < 80 ||
-      position.y > 500
+      typeof position !== 'object' ||
+      typeof (position as { x?: unknown }).x !== 'number' ||
+      typeof (position as { y?: unknown }).y !== 'number' ||
+      !Number.isFinite((position as { x: number }).x) ||
+      !Number.isFinite((position as { y: number }).y) ||
+      (position as { x: number }).x < 80 ||
+      (position as { x: number }).x > 1120 ||
+      (position as { y: number }).y < 80 ||
+      (position as { y: number }).y > 1800
     ) {
       throw new Error('proyecto_invalido');
     }
-    result[component] = { x: position.x, y: position.y };
+    return { x: (position as { x: number }).x, y: (position as { y: number }).y };
+  };
+  for (const component of ['button', 'led'] as const) {
+    const position = layout[component];
+    if (position === undefined) continue;
+    result[component] = parsePosition(position);
+  }
+  if (layout.components !== undefined) {
+    if (!layout.components || typeof layout.components !== 'object' || Array.isArray(layout.components)) {
+      throw new Error('proyecto_invalido');
+    }
+    result.components = {};
+    for (const [id, position] of Object.entries(layout.components)) {
+      if (!/^[a-z][a-z0-9_]{0,31}$/.test(id)) throw new Error('proyecto_invalido');
+      result.components[id] = parsePosition(position);
+    }
   }
   return result;
 }

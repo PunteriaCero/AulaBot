@@ -1,4 +1,5 @@
 import type { SerialTransport } from './SerialTransport';
+import { DEFAULT_BOARD_PROFILE_ID } from '@aulabot/schema';
 
 type DeviceHandler = (line: string) => string | string[] | null | Promise<string | string[] | null>;
 
@@ -8,6 +9,7 @@ export class VirtualSerialTransport implements SerialTransport {
   private waiters: Array<(line: string) => void> = [];
   private disconnectCbs: Array<() => void> = [];
   private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
+  private eventCbs: Array<(event: Record<string, unknown>) => void> = [];
   private connected = false;
 
   constructor(private handler: DeviceHandler = defaultDevice) {}
@@ -51,6 +53,10 @@ export class VirtualSerialTransport implements SerialTransport {
     this.trafficCbs.push(cb);
   }
 
+  onEvent(cb: (event: Record<string, unknown>) => void) {
+    this.eventCbs.push(cb);
+  }
+
   /** Simula que se desenchufa el cable USB. */
   unplug() {
     this.connected = false;
@@ -59,6 +65,14 @@ export class VirtualSerialTransport implements SerialTransport {
 
   private push(line: string) {
     this.notifyTraffic('received', line);
+    if (line.startsWith('{')) {
+      try {
+        const message = JSON.parse(line) as Record<string, unknown>;
+        if ('event' in message) this.eventCbs.forEach((callback) => callback(message));
+      } catch {
+        return;
+      }
+    }
     const w = this.waiters.shift();
     if (w) w(line);
     else this.queue.push(line);
@@ -81,7 +95,18 @@ export function defaultDevice(line: string): string {
     case 'ping':
       return JSON.stringify({ ok: true, pong: true });
     case 'get_status':
-      return JSON.stringify({ ok: true, fw: '0.0.2', schemaVersion: '1.0', chipFamily: 'ESP32', configLoaded: false, safeMode: false, uptimeMs: 0 });
+      return JSON.stringify({
+        ok: true,
+        fw: '0.0.3',
+        schemaVersion: '1.0',
+        chipFamily: 'ESP32',
+        boardProfileId: DEFAULT_BOARD_PROFILE_ID,
+        boardProfileStored: true,
+        configLoaded: false,
+        storageReady: true,
+        safeMode: false,
+        uptimeMs: 0,
+      });
     default:
       return JSON.stringify({ ok: false, error: 'unknown_cmd' });
   }

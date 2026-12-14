@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPin, getBoardProfile, validateConfig, type Config } from './index';
+import { checkPin, getBoardProfile, isAnalogInputPin, validateConfig, type Config } from './index';
 
 const base: Config = {
   schemaVersion: '1.0',
@@ -55,6 +55,16 @@ describe('board profiles', () => {
     const c6 = getBoardProfile('esp32-c6-devkitc-1-v1-2');
     expect(c6.headers[0].pins.at(-1)).toEqual({ label: 'NC' });
     expect(c6.headers[1].pins.at(-1)).toEqual({ label: 'NC' });
+  });
+
+  it('limita entradas analógicas a ADC1 expuesto por cada perfil', () => {
+    expect(isAnalogInputPin(32, 'esp32-devkitc-v4')).toBe(true);
+    expect(isAnalogInputPin(26, 'esp32-devkitc-v4')).toBe(false);
+    expect(isAnalogInputPin(10, 'esp32-s2-devkitm-1-n4r2')).toBe(true);
+    expect(isAnalogInputPin(19, 'esp32-s3-devkitc-1-v1-1-n16r8')).toBe(false);
+    expect(isAnalogInputPin(4, 'esp32-c3-devkitm-1-v1-mini-1')).toBe(true);
+    expect(isAnalogInputPin(7, 'esp32-c3-devkitm-1-v1-mini-1')).toBe(false);
+    expect(isAnalogInputPin(6, 'esp32-c6-devkitc-1-v1-2')).toBe(true);
   });
 });
 
@@ -116,5 +126,68 @@ describe('validateConfig', () => {
     const result = validateConfig(config);
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.issues.some((issue) => issue.path === 'automations.0.actions.0.targetId')).toBe(true);
+  });
+
+  it('admite combinaciones de componentes sin botón ni LED y varios análogos', () => {
+    const config: Config = {
+      ...structuredClone(base),
+      peripherals: [
+        { id: 'servo_1', name: 'Servo', type: 'servo', role: 'actuator', pins: { signal: 18 }, config: {} },
+        { id: 'pot_1', name: 'Potenciómetro', type: 'potentiometer', role: 'sensor', pins: { signal: 32 }, config: {} },
+        { id: 'foto_1', name: 'Fotoresistencia', type: 'photoresistor', role: 'sensor', pins: { signal: 33 }, config: {} },
+        { id: 'eco_1', name: 'Distancia', type: 'ultrasonic', role: 'sensor', pins: { trig: 19, echo: 21 }, config: {} },
+      ],
+      automations: [],
+    };
+
+    expect(validateConfig(config).ok).toBe(true);
+  });
+
+  it('requiere un pin capaz de salida para el bus bidireccional del DHT11', () => {
+    const config: Config = {
+      ...structuredClone(base),
+      peripherals: [
+        { id: 'sensor_clima', name: 'DHT11', type: 'dht11', role: 'sensor', pins: { signal: 34 }, config: {} },
+      ],
+      automations: [],
+    };
+
+    expect(validateConfig(config, 'esp32-devkitc-v4').ok).toBe(false);
+    config.peripherals[0].pins.signal = 32;
+    expect(validateConfig(config, 'esp32-devkitc-v4').ok).toBe(true);
+  });
+
+  it('rechaza entradas analógicas fuera de ADC1 y exceso de canales PWM', () => {
+    const analog = {
+      ...structuredClone(base),
+      peripherals: [{
+        id: 'pot_1',
+        name: 'Potenciómetro',
+        type: 'potentiometer',
+        role: 'sensor',
+        pins: { signal: 25 },
+        config: {},
+      }],
+      automations: [],
+    };
+    const analogResult = validateConfig(analog);
+    expect(analogResult.ok).toBe(false);
+    if (!analogResult.ok) expect(analogResult.issues.some((issue) => issue.message.includes('ADC1'))).toBe(true);
+
+    const pwm = {
+      ...structuredClone(base),
+      peripherals: Array.from({ length: 7 }, (_, index) => ({
+        id: `servo_${index}`,
+        name: `Servo ${index}`,
+        type: 'servo',
+        role: 'actuator',
+        pins: { signal: [0, 1, 3, 4, 5, 6, 7][index] },
+        config: {},
+      })),
+      automations: [],
+    };
+    const pwmResult = validateConfig(pwm, 'esp32-c3-devkitm-1-v1-mini-1');
+    expect(pwmResult.ok).toBe(false);
+    if (!pwmResult.ok) expect(pwmResult.issues.some((issue) => issue.message.includes('canales'))).toBe(true);
   });
 });

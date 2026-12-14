@@ -3,7 +3,7 @@
 Fuente de verdad para el esquema `config.json` y el protocolo por línea (Serial/WLAN).
 Los tipos TypeScript equivalentes viven en `packages/schema`.
 
-> **Estado:** implementado el subconjunto del MVP: `ping`, `get_status`, `get_runtime_state`, `set_config`, `get_config`, `get_config_hash`, `read_sensor`, `test_actuator`, `safe_mode` y `format_storage` explícito. La acción `toggle_led`, triggers booleanos y la consulta de estado en vivo son aditivos y conservan `schemaVersion: "1.0"`. El firmware actual admite un botón, un LED y una regla de botón-presionado → alternar LED; los demás periféricos y `stream_sensors` todavía no se ejecutan.
+> **Estado:** el firmware admite múltiples periféricos (hasta 20), sensores analógicos, HC-SR04 y DHT11, además de LED, zumbador pasivo y servo SG90. `config.json` sigue siendo el contrato común. La única automatización integrada en la interfaz es la regla fija primer botón → alternar primer LED; no hay editor de reglas programables. `i2c_display` se conserva por compatibilidad de esquema, pero no se ejecuta en esta fase.
 
 ## Transporte
 
@@ -18,15 +18,16 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | cmd | Parámetros | Respuesta |
 |---|---|---|
 | `ping` | – | `{"ok":true,"pong":true}` |
-| `get_status` | – | `{"ok":true,"fw":"0.0.2","schemaVersion":"1.0","chipFamily":"ESP32-S3",...}`; `chipFamily` indica el target del firmware (`ESP32`, `ESP32-S2`, `ESP32-S3`, `ESP32-C3` o `ESP32-C6`) |
+| `get_status` | – | Incluye `fw`, `schemaVersion`, `chipFamily`, `boardProfileId`, `boardProfileStored`, `configLoaded`, `storageReady`, `safeMode` y `uptimeMs`. |
+| `set_board_profile` | `boardProfileId` | Valida que el perfil pertenezca a la familia compilada y lo persiste fuera de `/config.json`; responde `{"ok":true,"boardProfileId":"..."}` o un error explícito. |
 | `get_runtime_state` | – | `{"ok":true,"buttonPressed":bool,"ledOn":bool}`; requiere una configuración cargada |
 | `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio. Responde `{"ok":true,"configHash":"<sha256>"}` o `{"ok":false,"error":"<código>","detail":"..."}` |
 | `get_config` | – | `{"ok":true,"config":{...}}` |
 | `get_config_hash` | – | `{"ok":true,"configLoaded":true,"configHash":"<sha256>"}`; si no hay configuración, `configLoaded:false` y `configHash:null`. No devuelve el contenido de la configuración. |
-| `test_actuator` | `id`, `value` | `{"ok":true}` |
-| `read_sensor` | `id` | `{"ok":true,"id":"...","value":bool}` para el botón del MVP |
-| `stream_sensors` | `enabled`, `periodMs` | `{"ok":true}` + eventos `{"event":"sensors","values":{id:n}}` |
-| `safe_mode` | `enabled` | `true` pausa y `false` inicia/reanuda las automatizaciones cargadas |
+| `test_actuator` | `id`, `value` | LED: booleano; servo: ángulo 0–180° por un segundo; zumbador: booleano, con tono breve al activar. Solo mientras el dispositivo está pausado. |
+| `read_sensor` | `id` | `{"ok":true,"id":"...","value":...}`. Botón: booleano; analógicos: lectura ADC cruda; HC-SR04: cm; DHT11: objeto `temperatureC`/`humidityPct`. |
+| `stream_sensors` | `enabled`, `periodMs` | `{"ok":true,"enabled":bool}` y eventos `{"event":"sensors","values":{id:valor}}`. Período admitido: 250–5000 ms; si hay DHT11, mínimo 1000 ms. |
+| `safe_mode` | `enabled` | `true` pausa y apaga salidas; `false` inicia automatización y streaming de sensores. |
 | `format_storage` | `confirm:true` | formatea LittleFS solo cuando no se pudo montar; rechaza si ya está disponible o hay una configuración cargada |
 
 Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required` y `line_too_large`.
@@ -35,15 +36,15 @@ Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `p
 
 `get_config` devuelve la configuración persistida completa como `{"ok":true,"config":{...}}` y no modifica el dispositivo. La PWA lo consulta desde el detalle del dispositivo cuando existe una configuración cargada y también al descargarla explícitamente desde **Mis proyectos** cuando no coincide con ningún proyecto local. La descarga valida la configuración y crea un proyecto local nuevo sin sobrescribir otros. El detalle muestra todos los valores, incluidas las credenciales Wi-Fi; el historial de comunicación de la PWA redacta `device.wifi.password` en pantalla y exportaciones.
 
-El envío de `set_config` no inicia la automatización. La PWA requiere una acción explícita para enviar y otra para iniciar (`safe_mode: false`). Una vez iniciadas, las automatizaciones continúan en el ESP32 aunque se desconecte el USB. Al reiniciar, el firmware reanuda las automatizaciones habilitadas de la última configuración válida.
+El envío de `set_config` no inicia la automatización. La PWA requiere una acción explícita para enviar y otra para iniciar (`safe_mode: false`), y detiene el streaming al pausar. Una vez iniciadas, las automatizaciones continúan en el ESP32 aunque se desconecte el USB. Al reiniciar, el firmware reanuda las automatizaciones habilitadas de la última configuración válida.
 
 **Persistencia y ejecución:** el firmware monta LittleFS sin formatearlo automáticamente. Si no puede montarlo, informa `storageReady:false`; la PWA ofrece `format_storage` tras una confirmación explícita que advierte de la pérdida de datos inaccesibles. `set_config` valida el caso MVP, escribe `/config.tmp`, conserva temporalmente `/config.bak` y reemplaza `/config.json`; ante fallo, responde `storage_error` y no cambia el estado en memoria. Al arrancar, intenta recuperar un reemplazo interrumpido, valida la configuración y reanuda las automatizaciones habilitadas. La escritura no depende de que USB siga conectado.
 
-`set_config` deja el dispositivo pausado. `safe_mode` con `enabled:true` apaga el LED y pausa; `enabled:false` permite ejecutar la regla. `test_actuator` asigna directamente `value` al LED configurado y no tiene autoapagado temporizado. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). `get_runtime_state` informa la lectura estable del botón y el estado lógico del LED que controla el firmware; la PWA consulta este comando mientras está sincronizada y conectada. Los errores de validación devuelven un código, no una confirmación con forma de éxito. `stream_sensors` y periféricos distintos de botón/LED responden `not_implemented`.
+`set_config` deja el dispositivo pausado. `safe_mode` con `enabled:true` apaga las salidas y detiene streaming; `enabled:false` habilita las automatizaciones y el streaming periódico. `test_actuator` está limitado a pruebas cortas y solo se acepta en pausa; el servo vuelve al centro al expirar el segundo y el zumbador se apaga automáticamente. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). `get_runtime_state` conserva la lectura estable del botón y el estado lógico del LED de la regla fija.
 
 El flasher web detecta la familia del chip antes de escribir y selecciona su bundle de firmware. Escribe solamente bootloader, tabla de particiones, `boot_app0` e imagen de aplicación en sus direcciones conocidas; `eraseAll:false` preserva LittleFS. La PWA verifica el hash SHA-256 de cada artefacto antes de escribir y solicita confirmación explícita. No actualiza `config.json` ni inicia la automatización tras flashear.
 
-El `chipFamily` se compila en cada target del firmware y se informa en `get_status`; la configuración persistida no incluye el perfil de placa. El perfil seleccionado se guarda como metadato del proyecto en la PWA.
+El firmware compila su familia de chip y expone el perfil activo mediante `get_status`. `set_board_profile` lo guarda como metadato del dispositivo, separado de `/config.json`; LittleFS conserva el valor durante las actualizaciones que no borran almacenamiento. La pantalla Firmware permite elegir el perfil y muestra la vista previa del pinout; al conectar, la PWA adopta el perfil guardado por el ESP32. Los proyectos creados conectados usan el perfil informado por el dispositivo; los creados offline usan la última selección local. Antes de sincronizar, la PWA exige que el perfil del proyecto coincida con el del ESP32 y valida los GPIO para ese pinout. Si difieren, el alumno puede alinear el proyecto explícitamente y corregir cualquier pin inválido.
 
 ## `config.json` (schemaVersion 1.0)
 
@@ -67,15 +68,26 @@ El `chipFamily` se compila en cada target del firmware y se informa en `get_stat
 }
 ```
 
-En `reading_changed`, `value` puede ser numérico o booleano; para botones se usa booleano (`true` al presionar). El esquema TypeScript valida referencias, roles, conflictos y pines. El firmware valida el subconjunto que ejecuta y devuelve `not_implemented` para periféricos o reglas fuera del MVP.
+En `reading_changed`, `value` puede ser numérico o booleano; para botones se usa booleano (`true` al presionar). El esquema TypeScript valida referencias, roles, conflictos y pines. El firmware ejecuta la regla fija de botón → LED descrita arriba y devuelve `not_implemented` para otras reglas; el periférico heredado `i2c_display` tampoco es ejecutable.
 
-- `peripherals[].type` (MVP): `led`, `button`, `servo`, `ultrasonic`, `dht`, `buzzer`, `i2c_display`.
+- `peripherals[].type`: `button`, `led`, `passive_buzzer`/`buzzer`, `servo`, `ultrasonic`, `potentiometer`, `photoresistor`, `dht11`/`dht`. `i2c_display` se acepta para preservar proyectos previos, pero aún no es ejecutable.
 - `role`: `sensor` | `actuator`. `id` es estable; `name` es lo que ve el alumno.
-- `authoringMode`: `form` | `blocks` | `code` (solo indica con qué editor reabrir la regla).
-- Operadores: `lt`, `lte`, `gt`, `gte`, `eq`, `neq`. Triggers: `reading_changed` (valor numérico o booleano) y `every_ms`.
-- Acciones: `set_led`, `toggle_led`, `set_servo`, `set_buzzer`, `delay` (no bloqueante en el firmware).
-- `toggle_led` es una acción aditiva para el MVP; recibe `targetId` y solo admite un periférico `led` con rol `actuator`. No incrementa la versión del esquema.
-- Para el botón de la actividad MVP, `activeLow:true`, `internalPullup:true` y `debounceMs:50` describen el cableado y la lectura esperados. El tablero sugiere GPIO26 para el botón y GPIO25 para el LED; pueden cambiarse conectando el terminal SIG a otro GPIO válido.
+- `authoringMode`: `form` | `blocks` | `code` es metadato del esquema para compatibilidad; esta fase no expone editores de reglas.
+- El esquema valida triggers y acciones ampliables (`reading_changed`, `every_ms`, `set_led`, `toggle_led`, `set_servo`, `set_buzzer`, `delay`), pero el firmware solo ejecuta la regla fija de primer botón → primer LED. No crear configuraciones con otras acciones esperando que se ejecuten.
+- `toggle_led` recibe `targetId` y requiere un periférico `led` con rol `actuator`. No incrementa la versión del esquema.
+- El perfil de placa seleccionado valida la disponibilidad de GPIO, dirección de entrada/salida y ADC1. Los terminales de DHT11 son bidireccionales y requieren GPIO capaz de salida; las entradas analógicas solo aceptan ADC1 expuesto por el perfil.
+- Para el botón, `activeLow:true`, `internalPullup:true` y `debounceMs:50` describen el cableado y la lectura esperados. El tablero sugiere GPIO26 y GPIO25 para botón y LED; pueden cambiarse conectando terminales a GPIO válidos. Se permiten combinaciones sin botón/LED y múltiples instancias, sujetas a pines libres y recursos PWM del perfil.
+
+## Componentes y consideraciones eléctricas
+
+- HC-SR04: `trig` y `echo` ocupan GPIO distintos; colocar un divisor con 1,5 kΩ desde ECHO a la unión y 1,8 kΩ desde la unión a GND. A 5 V, el GPIO recibe aproximadamente 2,73 V (`5 × 1,8 / (1,5 + 1,8)`); no conectar ECHO directamente. La ficha del módulo reporta 15 mA de corriente de trabajo, no un máximo garantizado.
+- DHT11: un GPIO bidireccional y pull-up de 4,7 kΩ a 3,3 V para el sensor desnudo; el fabricante recomienda 5 kΩ para líneas menores a 20 m, y 4,7 kΩ es el valor comercial cercano. Los módulos que ya incluyen pull-up pueden no necesitar otro.
+- Fotoresistencia: divisor con resistor fijo de 10 kΩ; potenciómetro analógico de 10 kΩ. Son elecciones de diseño para lecturas ADC, no valores universales del fabricante.
+- Zumbador pasivo piezoeléctrico: manejar mediante transistor NPN y resistencia de base de 1 kΩ; son valores ilustrativos, sujetos al transistor y zumbador elegidos.
+- SG90: no alimentar desde GPIO ni desde el regulador de 3,3 V de la placa. TowerPro especifica 4,8 V y alimentación externa; usar un regulador adecuado desde la fuente compartida de 5 V/2 A y unir las masas. TowerPro no publica corriente de bloqueo. Para el aviso agregado, la interfaz reserva **750 mA de entrada de 5 V por servo** (estimación de diseño que incluye margen para conversión, no un máximo verificado) y **20 mA por HC-SR04** (15 mA de corriente de trabajo en la ficha más 5 mA de margen). DHT11, potenciómetro y fotoresistencia aparecen alimentados a 3,3 V y no se suman a esa fuente. El tablero suma estos presupuestos y advierte si llegan a 2000 mA; estar por debajo no certifica el consumo real del servo ni la capacidad de la fuente/regulador. Medí el conjunto o usa las corrientes máximas documentadas para el modelo exacto antes de conectar.
+- El diagrama es una guía simplificada, no un plano de fabricación. No conectar 5 V a entradas ESP32; compartir GND entre placa y alimentación externa.
+
+Referencias: [TowerPro SG90](https://towerpro.com.tw/product/sg90-7/) (4,8 V, fuente externa; sin corriente publicada); [ficha HC-SR04 de ElecFreaks](https://cdn.sparkfun.com/datasheets/Sensors/Proximity/HCSR04.pdf) (5 V, 15 mA de trabajo, niveles TTL); [ficha DHT11 de Aosong](https://cdn-shop.adafruit.com/datasheets/DHT11-chinese.pdf) (3–5,5 V, pull-up 5 kΩ bajo 20 m); [datasheet ESP32 de Espressif](https://documentation.espressif.com/esp32_datasheet_en.pdf). Algunos módulos breakout incluyen resistores; verificá el modelo exacto antes de cablear. El presupuesto 750 mA/SG90 es supuesto explícito no verificado por TowerPro, por lo que la interfaz no puede certificar un diseño debajo de 2 A.
 
 ## Reglas de pines por familia
 
@@ -89,8 +101,16 @@ Las placas disponibles se representan por perfiles concretos en `packages/schema
 | ESP32-C3 | GPIO 2, 8 y 9 son strapping. |
 | ESP32-C6 | GPIO 4, 5, 8, 9 y 15 son strapping. |
 
-Los pines de strapping se advierten para evitar conflictos durante el arranque, pero no se bloquean automáticamente. El generador y el firmware rechazan pines no expuestos, reservados o incompatibles con entrada/salida.
+Los pines de strapping se advierten para evitar conflictos durante el arranque, pero no se bloquean automáticamente. El generador y el firmware rechazan pines no expuestos, reservados o incompatibles con entrada/salida. Los canales PWM disponibles por perfil también limitan cuántos servos/zumbadores pueden usarse simultáneamente.
+
+| Perfil | ADC1 disponible | Canales PWM |
+|---|---|---:|
+| ESP32-DevKitC V4 | GPIO 32, 33, 34, 35, 36, 39 | 16 |
+| ESP32-S2-DevKitM-1 V1 | GPIO 1–10 | 8 |
+| ESP32-S3-DevKitC-1 v1.1 | GPIO 1–10 | 8 |
+| ESP32-C3-DevKitM-1 V1 | GPIO 0–4 | 6 |
+| ESP32-C6-DevKitC-1 | GPIO 0–6 | 6 |
 
 ## Límites
 
-Hasta 20 periféricos y 30 automatizaciones; `config.json` ≤ 16 KB.
+Hasta 20 periféricos y 30 automatizaciones en el esquema; el firmware ejecuta solo la regla fija de primer botón → primer LED. `config.json` ≤ 16 KB.

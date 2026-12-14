@@ -46,6 +46,32 @@ describe('WebSerialTransport', () => {
     await transport.disconnect();
   });
 
+  it('dispatches asynchronous sensor events received between serial responses', async () => {
+    const readable = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{"event":"sensors","values":{"pot":2048}}\n'));
+        controller.close();
+      },
+    });
+    const port = {
+      open: vi.fn().mockResolvedValue(undefined),
+      readable,
+      writable: new WritableStream<Uint8Array>(),
+      setSignals: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal('navigator', { serial: { requestPort: vi.fn().mockResolvedValue(port) } });
+    const events: Array<Record<string, unknown>> = [];
+    const transport = new WebSerialTransport();
+    transport.onEvent((event) => events.push(event));
+    await transport.connect();
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(events).toEqual([{ event: 'sensors', values: { pot: 2048 } }]);
+    await transport.disconnect();
+  });
+
   it('closes the port so it can be reopened after disconnect', async () => {
     let isOpen = false;
     const port = {

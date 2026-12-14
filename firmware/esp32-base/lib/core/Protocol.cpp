@@ -2,6 +2,7 @@
 
 #include "Hash.h"
 #include <ArduinoJson.h>
+#include <cmath>
 #include <set>
 
 namespace {
@@ -22,25 +23,67 @@ std::string error(const char* code, const char* detail = nullptr) {
     return serialize(res);
 }
 
-bool pinExposed(int pin, const std::string& chipFamily) {
-    if (chipFamily == "ESP32") return pin <= kMaxGpio && pin != 37 && pin != 38;
-    if (chipFamily == "ESP32-S2") {
+bool pinExposed(int pin, const std::string& boardProfileId) {
+    if (boardProfileId == "esp32-devkitc-v4") return pin <= kMaxGpio && pin != 37 && pin != 38;
+    if (boardProfileId == "esp32-s2-devkitm-1-n4r2") {
         return (pin <= 17) || (pin >= 18 && pin <= 21) || pin == 26 || (pin >= 33 && pin <= 46);
     }
-    if (chipFamily == "ESP32-S3") return pin <= 21 || (pin >= 35 && pin <= 48);
-    if (chipFamily == "ESP32-C3") return pin <= 10 || (pin >= 18 && pin <= 21);
-    if (chipFamily == "ESP32-C6") return pin <= 13 || (pin >= 15 && pin <= 23);
+    if (boardProfileId == "esp32-s3-devkitc-1-v1-1-n16r8") return pin <= 21 || (pin >= 35 && pin <= 48);
+    if (boardProfileId == "esp32-c3-devkitm-1-v1-mini-1") return pin <= 10 || (pin >= 18 && pin <= 21);
+    if (boardProfileId == "esp32-c6-devkitc-1-v1-2") return pin <= 13 || (pin >= 15 && pin <= 23);
     return false;
 }
 
-bool safePin(int pin, bool output, const std::string& chipFamily) {
-    if (pin < 0 || pin > 48 || !pinExposed(pin, chipFamily)) return false;
-    if (chipFamily == "ESP32" && pin >= 6 && pin <= 11) return false;
-    if (chipFamily == "ESP32-S2" && pin == 26) return false;
-    if (chipFamily == "ESP32-S3" && pin >= 35 && pin <= 37) return false;
-    if (chipFamily == "ESP32" && output && pin >= 34) return false;
-    if ((chipFamily == "ESP32-S2" || chipFamily == "ESP32-S3") && output && pin == 46) return false;
+bool inputOnlyPin(int pin, const std::string& boardProfileId) {
+    if (boardProfileId == "esp32-devkitc-v4") return pin >= 34 && pin <= 39;
+    if (boardProfileId == "esp32-s2-devkitm-1-n4r2" ||
+        boardProfileId == "esp32-s3-devkitc-1-v1-1-n16r8") return pin == 46;
+    return false;
+}
+
+bool safePin(int pin, bool output, const std::string& boardProfileId) {
+    if (pin < 0 || pin > 48 || !pinExposed(pin, boardProfileId)) return false;
+    if (boardProfileId == "esp32-devkitc-v4" && pin >= 6 && pin <= 11) return false;
+    if (boardProfileId == "esp32-s2-devkitm-1-n4r2" && pin == 26) return false;
+    if (boardProfileId == "esp32-s3-devkitc-1-v1-1-n16r8" && pin >= 35 && pin <= 37) return false;
+    if (output && inputOnlyPin(pin, boardProfileId)) return false;
     return true;
+}
+
+bool adc1Pin(int pin, const std::string& boardProfileId) {
+    if (boardProfileId == "esp32-devkitc-v4") return pin == 32 || pin == 33 || (pin >= 34 && pin <= 36) || pin == 39;
+    if (boardProfileId == "esp32-s2-devkitm-1-n4r2" ||
+        boardProfileId == "esp32-s3-devkitc-1-v1-1-n16r8") return pin >= 1 && pin <= 10;
+    if (boardProfileId == "esp32-c3-devkitm-1-v1-mini-1") return pin >= 0 && pin <= 4;
+    if (boardProfileId == "esp32-c6-devkitc-1-v1-2") return pin >= 0 && pin <= 6;
+    return false;
+}
+
+unsigned int pwmChannelLimit(const std::string& boardProfileId) {
+    if (boardProfileId == "esp32-devkitc-v4") return 16;
+    if (boardProfileId == "esp32-s2-devkitm-1-n4r2" ||
+        boardProfileId == "esp32-s3-devkitc-1-v1-1-n16r8") return 8;
+    return 6;
+}
+
+bool isAnalogType(const std::string& type) {
+    return type == "potentiometer" || type == "photoresistor";
+}
+
+bool isDhtType(const std::string& type) {
+    return type == "dht" || type == "dht11";
+}
+
+bool isBuzzerType(const std::string& type) {
+    return type == "buzzer" || type == "passive_buzzer";
+}
+
+bool isSensorType(const std::string& type) {
+    return type == "button" || type == "ultrasonic" || isDhtType(type) || isAnalogType(type);
+}
+
+bool isActuatorType(const std::string& type) {
+    return type == "led" || type == "servo" || isBuzzerType(type);
 }
 
 bool validId(const std::string& id) {
@@ -90,12 +133,18 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
         return false;
     }
 
+    if (!boardProfileMatchesFamily(candidate.boardProfileId, candidate.chipFamily)) {
+        errorCode = "board_profile_mismatch";
+        return false;
+    }
+
     std::set<std::string> ids;
     std::set<int> usedPins;
     DeviceState next;
     next.chipFamily = candidate.chipFamily;
-    int buttonCount = 0;
-    int ledCount = 0;
+    next.boardProfileId = candidate.boardProfileId;
+    next.boardProfileStored = candidate.boardProfileStored;
+    unsigned int pwmUsers = 0;
 
     for (JsonVariantConst item : peripherals) {
         if (!item.is<JsonObjectConst>()) {
@@ -109,72 +158,121 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
             errorCode = "invalid_config";
             return false;
         }
-        const char* type = item["type"] | "";
-        const char* role = item["role"] | "";
+        const std::string type = item["type"] | "";
+        const std::string role = item["role"] | "";
         const JsonObjectConst pins = item["pins"].as<JsonObjectConst>();
-        if (std::string(type) == "button") {
-            if (std::string(role) != "sensor") {
+        if (type == "i2c_display") {
+            errorCode = "not_implemented";
+            return false;
+        }
+        if (!isSensorType(type) && !isActuatorType(type)) {
+            errorCode = "invalid_config";
+            return false;
+        }
+        const std::string expectedRole = isActuatorType(type) ? "actuator" : "sensor";
+        if (role != expectedRole || pins.isNull()) {
+            errorCode = "invalid_config";
+            return false;
+        }
+
+        PeripheralState peripheral;
+        peripheral.id = id;
+        peripheral.type = type;
+        const bool ultrasonic = type == "ultrasonic";
+        const unsigned int expectedPinCount = ultrasonic ? 2 : 1;
+        if (pins.size() != expectedPinCount) {
+            errorCode = "invalid_config";
+            return false;
+        }
+        if (!item["config"].isNull() && !item["config"].is<JsonObjectConst>()) {
+            errorCode = "invalid_config";
+            return false;
+        }
+        const JsonObjectConst settings = item["config"].as<JsonObjectConst>();
+        if (ultrasonic) {
+            if (!pins["trig"].is<int>() || !pins["echo"].is<int>()) {
                 errorCode = "invalid_config";
                 return false;
             }
-            int pin = -1;
-            if (!pins["signal"].is<int>() || (pin = pins["signal"].as<int>(), !safePin(pin, false, next.chipFamily))) {
+            peripheral.trigPin = pins["trig"].as<int>();
+            peripheral.echoPin = pins["echo"].as<int>();
+        } else {
+            if (!pins["signal"].is<int>()) {
+                errorCode = "invalid_config";
+                return false;
+            }
+            peripheral.signalPin = pins["signal"].as<int>();
+        }
+
+        const auto validatePin = [&](int pin, bool output) -> bool {
+            if (!safePin(pin, output, next.boardProfileId)) return false;
+            return usedPins.insert(pin).second;
+        };
+        if (ultrasonic) {
+            if (!validatePin(peripheral.trigPin, true) || !validatePin(peripheral.echoPin, false)) {
                 errorCode = "pin_not_allowed";
                 return false;
             }
-            if (!usedPins.insert(pin).second || ++buttonCount > 1) {
+        } else {
+            const bool output = isActuatorType(type) || isDhtType(type);
+            if (!validatePin(peripheral.signalPin, output)) {
+                errorCode = "pin_not_allowed";
+                return false;
+            }
+            if (isAnalogType(type) && !adc1Pin(peripheral.signalPin, next.boardProfileId)) {
+                errorCode = "pin_not_analog";
+                return false;
+            }
+        }
+        if (type == "button") {
+            peripheral.activeLow = true;
+            peripheral.internalPullup = true;
+            if (!readBool(settings["activeLow"], true, peripheral.activeLow) ||
+                !readBool(settings["internalPullup"], true, peripheral.internalPullup)) {
                 errorCode = "invalid_config";
                 return false;
             }
-            next.buttonId = id;
-            next.buttonPin = pin;
-            if (!readBool(item["config"]["activeLow"], true, next.buttonActiveLow) ||
-                !readBool(item["config"]["internalPullup"], true, next.buttonInternalPullup)) {
-                errorCode = "invalid_config";
-                return false;
-            }
-            const JsonVariantConst debounce = item["config"]["debounceMs"];
+            const JsonVariantConst debounce = settings["debounceMs"];
             if (!debounce.isNull()) {
                 if (!debounce.is<unsigned long>() || debounce.as<unsigned long>() < 1 ||
                     debounce.as<unsigned long>() > 1000) {
                     errorCode = "invalid_config";
                     return false;
                 }
-                next.debounceMs = debounce.as<unsigned long>();
+                peripheral.debounceMs = debounce.as<unsigned long>();
             }
-        } else if (std::string(type) == "led") {
-            if (std::string(role) != "actuator") {
+            if (next.buttonId.empty()) {
+                next.buttonId = id;
+                next.buttonPin = peripheral.signalPin;
+                next.buttonActiveLow = peripheral.activeLow;
+                next.buttonInternalPullup = peripheral.internalPullup;
+                next.debounceMs = peripheral.debounceMs;
+            }
+        } else if (type == "led") {
+            if (!readBool(settings["activeLow"], false, peripheral.activeLow)) {
                 errorCode = "invalid_config";
                 return false;
             }
-            int pin = -1;
-            if (!pins["signal"].is<int>() || (pin = pins["signal"].as<int>(), !safePin(pin, true, next.chipFamily))) {
-                errorCode = "pin_not_allowed";
-                return false;
+            if (next.ledId.empty()) {
+                next.ledId = id;
+                next.ledPin = peripheral.signalPin;
+                next.ledActiveLow = peripheral.activeLow;
             }
-            if (!usedPins.insert(pin).second || ++ledCount > 1) {
-                errorCode = "invalid_config";
-                return false;
-            }
-            next.ledId = id;
-            next.ledPin = pin;
-            if (!readBool(item["config"]["activeLow"], false, next.ledActiveLow)) {
-                errorCode = "invalid_config";
-                return false;
-            }
-        } else {
-            const std::string unsupportedType = type;
-            errorCode = unsupportedType == "servo" || unsupportedType == "ultrasonic" ||
-                        unsupportedType == "dht" || unsupportedType == "buzzer" ||
-                        unsupportedType == "i2c_display"
-                ? "not_implemented"
-                : "invalid_config";
-            return false;
+        } else if (type == "servo" || isBuzzerType(type)) {
+            ++pwmUsers;
+            peripheral.servoAngle = 90;
+        } else if (type == "ultrasonic" || isDhtType(type) || isAnalogType(type)) {
+            if (isDhtType(type)) peripheral.signalPin = pins["signal"].as<int>();
         }
+        next.peripherals.push_back(peripheral);
     }
 
-    if (buttonCount != 1 || ledCount != 1 || automations.size() > 1) {
-        errorCode = automations.size() > 1 ? "not_implemented" : "invalid_config";
+    if (pwmUsers > pwmChannelLimit(next.boardProfileId)) {
+        errorCode = "resource_limit";
+        return false;
+    }
+    if (automations.size() > 1) {
+        errorCode = "not_implemented";
         return false;
     }
     if (automations.size() > 0) {
@@ -190,6 +288,7 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
             std::string(automation["name"].as<const char*>()).empty() ||
             std::string(automation["name"].as<const char*>()).size() > 60 ||
             !automation["enabled"].is<bool>() || std::string(triggerKind) != "reading_changed" ||
+            next.buttonId.empty() || next.ledId.empty() ||
             !readString(trigger["sourceId"], sourceId) || sourceId != next.buttonId ||
             !trigger["op"].is<const char*>() || std::string(trigger["op"].as<const char*>()) != "eq" ||
             !trigger["value"].is<bool>() || !trigger["value"].as<bool>() ||
@@ -216,6 +315,15 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
 bool getId(const JsonDocument& req, std::string& id) {
     return readString(req["id"], id);
 }
+}
+
+bool boardProfileMatchesFamily(const std::string& boardProfileId, const std::string& chipFamily) {
+    if (boardProfileId == "esp32-devkitc-v4") return chipFamily == "ESP32";
+    if (boardProfileId == "esp32-s2-devkitm-1-n4r2") return chipFamily == "ESP32-S2";
+    if (boardProfileId == "esp32-s3-devkitc-1-v1-1-n16r8") return chipFamily == "ESP32-S3";
+    if (boardProfileId == "esp32-c3-devkitm-1-v1-mini-1") return chipFamily == "ESP32-C3";
+    if (boardProfileId == "esp32-c6-devkitc-1-v1-2") return chipFamily == "ESP32-C6";
+    return false;
 }
 
 bool loadConfiguration(const std::string& configJson, DeviceState& state, std::string& errorCode) {
@@ -257,12 +365,82 @@ void updateButtonState(DeviceState& state, bool pressed, unsigned long nowMs) {
     }
 }
 
+void updatePeripheralButtonState(DeviceState& state, PeripheralState& peripheral, bool pressed, unsigned long nowMs) {
+    if (!peripheral.buttonStateInitialized) {
+        peripheral.buttonStateInitialized = true;
+        peripheral.stableButtonPressed = pressed;
+        peripheral.candidateButtonPressed = pressed;
+        peripheral.buttonCandidateSinceMs = nowMs;
+    } else {
+        if (pressed != peripheral.candidateButtonPressed) {
+            peripheral.candidateButtonPressed = pressed;
+            peripheral.buttonCandidateSinceMs = nowMs;
+        } else if (pressed != peripheral.stableButtonPressed &&
+                   nowMs - peripheral.buttonCandidateSinceMs >= peripheral.debounceMs) {
+            peripheral.stableButtonPressed = pressed;
+            if (peripheral.id == state.buttonId && pressed &&
+                state.automationEnabled && !state.safeMode) {
+                state.ledOn = !state.ledOn;
+                for (PeripheralState& item : state.peripherals) {
+                    if (item.id == state.ledId) item.actuatorOn = state.ledOn;
+                }
+            }
+        }
+    }
+    peripheral.booleanReading = peripheral.stableButtonPressed;
+    peripheral.hasReading = true;
+    if (peripheral.id == state.buttonId) {
+        state.buttonStateInitialized = peripheral.buttonStateInitialized;
+        state.stableButtonPressed = peripheral.stableButtonPressed;
+        state.candidateButtonPressed = peripheral.candidateButtonPressed;
+        state.buttonCandidateSinceMs = peripheral.buttonCandidateSinceMs;
+    }
+}
+
+std::string sensorEventJson(const DeviceState& state) {
+    JsonDocument event;
+    event["event"] = "sensors";
+    JsonObject values = event["values"].to<JsonObject>();
+    for (const PeripheralState& peripheral : state.peripherals) {
+        if (!isSensorType(peripheral.type)) continue;
+        if (peripheral.type == "button") {
+            values[peripheral.id] = peripheral.booleanReading;
+        } else if (!peripheral.hasReading) {
+            values[peripheral.id] = nullptr;
+        } else if (isDhtType(peripheral.type)) {
+            JsonObject reading = values[peripheral.id].to<JsonObject>();
+            reading["temperatureC"] = peripheral.reading;
+            reading["humidityPct"] = peripheral.humidityPct;
+        } else {
+            values[peripheral.id] = peripheral.reading;
+        }
+    }
+    return serialize(event);
+}
+
+void expireActuatorTests(DeviceState& state, unsigned long nowMs) {
+    for (PeripheralState& peripheral : state.peripherals) {
+        if (peripheral.type == "servo" && peripheral.servoTestUntilMs != 0 &&
+            static_cast<long>(nowMs - peripheral.servoTestUntilMs) >= 0) {
+            peripheral.servoAngle = 90;
+            peripheral.servoTestUntilMs = 0;
+            peripheral.actuatorOn = false;
+        }
+        if (isBuzzerType(peripheral.type) && peripheral.buzzerUntilMs != 0 &&
+            static_cast<long>(nowMs - peripheral.buzzerUntilMs) >= 0) {
+            peripheral.buzzerUntilMs = 0;
+            peripheral.actuatorOn = false;
+        }
+    }
+}
+
 std::string handleCommand(
     const std::string& line,
     DeviceState& state,
     unsigned long nowMs,
     PersistConfig persistConfig,
-    FormatStorage formatStorage
+    FormatStorage formatStorage,
+    PersistBoardProfile persistBoardProfile
 ) {
     JsonDocument req;
     if (deserializeJson(req, line)) return error("bad_json");
@@ -278,10 +456,25 @@ std::string handleCommand(
         res["fw"] = FW_VERSION;
         res["schemaVersion"] = "1.0";
         res["chipFamily"] = state.chipFamily;
+        res["boardProfileId"] = state.boardProfileId;
+        res["boardProfileStored"] = state.boardProfileStored;
         res["configLoaded"] = state.configLoaded;
         res["storageReady"] = state.storageReady;
         res["safeMode"] = state.safeMode;
         res["uptimeMs"] = nowMs;
+    } else if (std::string(cmd) == "set_board_profile") {
+        std::string boardProfileId;
+        if (!readString(req["boardProfileId"], boardProfileId) ||
+            !boardProfileMatchesFamily(boardProfileId, state.chipFamily)) {
+            return error("board_profile_mismatch");
+        }
+        if (!state.storageReady) return error("storage_error");
+        if (!persistBoardProfile) return error("not_implemented");
+        if (!persistBoardProfile(boardProfileId)) return error("storage_error");
+        state.boardProfileId = boardProfileId;
+        state.boardProfileStored = true;
+        res["ok"] = true;
+        res["boardProfileId"] = state.boardProfileId;
     } else if (std::string(cmd) == "get_config_hash") {
         res["ok"] = true;
         res["configLoaded"] = state.configLoaded;
@@ -318,6 +511,7 @@ std::string handleCommand(
         if (!formatStorage()) return error("storage_error");
         state.storageReady = true;
         state.safeMode = true;
+        state.boardProfileStored = false;
         res["ok"] = true;
     } else if (std::string(cmd) == "get_config") {
         if (!state.configLoaded) return error("invalid_config");
@@ -328,24 +522,92 @@ std::string handleCommand(
     } else if (std::string(cmd) == "safe_mode") {
         if (!req["enabled"].is<bool>()) return error("invalid_config");
         state.safeMode = req["enabled"].as<bool>();
-        if (state.safeMode) state.ledOn = false;
+        state.sensorStreamEnabled = !state.safeMode;
+        state.nextSensorStreamMs = nowMs;
+        if (state.safeMode) {
+            state.ledOn = false;
+            for (PeripheralState& peripheral : state.peripherals) {
+                peripheral.actuatorOn = false;
+                peripheral.servoTestUntilMs = 0;
+                peripheral.buzzerUntilMs = 0;
+                if (peripheral.type == "servo") peripheral.servoAngle = 90;
+            }
+        }
         res["ok"] = true;
     } else if (std::string(cmd) == "test_actuator") {
         std::string id;
         if (!getId(req, id)) return error("invalid_config");
-        if (!state.configLoaded || id != state.ledId) return error("unknown_id");
-        if (!req["value"].is<bool>()) return error("invalid_config");
-        state.ledOn = req["value"].as<bool>();
+        if (!state.configLoaded) return error("invalid_config");
+        if (!state.safeMode) return error("busy");
+        PeripheralState* peripheral = nullptr;
+        for (PeripheralState& item : state.peripherals) {
+            if (item.id == id) {
+                peripheral = &item;
+                break;
+            }
+        }
+        if (!peripheral || !isActuatorType(peripheral->type)) return error("unknown_id");
+        if (peripheral->type == "led") {
+            if (!req["value"].is<bool>()) return error("invalid_config");
+            peripheral->actuatorOn = req["value"].as<bool>();
+            if (id == state.ledId) state.ledOn = peripheral->actuatorOn;
+        } else if (peripheral->type == "servo") {
+            if (!req["value"].is<int>()) return error("invalid_config");
+            const int angle = req["value"].as<int>();
+            if (angle < 0 || angle > 180) return error("invalid_config");
+            peripheral->servoAngle = angle;
+            peripheral->servoTestUntilMs = nowMs + 1000;
+            peripheral->actuatorOn = true;
+        } else {
+            if (!req["value"].is<bool>()) return error("invalid_config");
+            peripheral->actuatorOn = req["value"].as<bool>();
+            peripheral->buzzerUntilMs = peripheral->actuatorOn ? nowMs + 180 : 0;
+        }
         res["ok"] = true;
     } else if (std::string(cmd) == "read_sensor") {
         std::string id;
         if (!getId(req, id)) return error("invalid_config");
-        if (!state.configLoaded || id != state.buttonId) return error("unknown_id");
+        if (!state.configLoaded) return error("invalid_config");
+        const PeripheralState* peripheral = nullptr;
+        for (const PeripheralState& item : state.peripherals) {
+            if (item.id == id) {
+                peripheral = &item;
+                break;
+            }
+        }
+        if (!peripheral || !isSensorType(peripheral->type)) return error("unknown_id");
         res["ok"] = true;
         res["id"] = id;
-        res["value"] = state.stableButtonPressed;
+        if (peripheral->type == "button") {
+            res["value"] = peripheral->booleanReading;
+        } else if (!peripheral->hasReading) {
+            res["value"] = nullptr;
+        } else if (isDhtType(peripheral->type)) {
+            JsonObject reading = res["value"].to<JsonObject>();
+            reading["temperatureC"] = peripheral->reading;
+            reading["humidityPct"] = peripheral->humidityPct;
+        } else {
+            res["value"] = peripheral->reading;
+            if (peripheral->type == "ultrasonic") res["unit"] = "cm";
+            if (isAnalogType(peripheral->type)) res["unit"] = "raw";
+        }
     } else if (std::string(cmd) == "stream_sensors") {
-        return error("not_implemented");
+        if (!state.configLoaded || !req["enabled"].is<bool>()) return error("invalid_config");
+        const bool enabled = req["enabled"].as<bool>();
+        unsigned long periodMs = state.sensorStreamPeriodMs;
+        if (enabled && !req["periodMs"].is<unsigned long>()) return error("invalid_config");
+        if (enabled) {
+            periodMs = req["periodMs"].as<unsigned long>();
+            if (periodMs < 250 || periodMs > 5000) return error("invalid_config");
+            for (const PeripheralState& peripheral : state.peripherals) {
+                if (isDhtType(peripheral.type) && periodMs < 1000) return error("invalid_config");
+            }
+        }
+        state.sensorStreamEnabled = enabled && !state.safeMode;
+        state.sensorStreamPeriodMs = periodMs;
+        state.nextSensorStreamMs = nowMs;
+        res["ok"] = true;
+        res["enabled"] = state.sensorStreamEnabled;
     } else {
         return error("unknown_cmd");
     }

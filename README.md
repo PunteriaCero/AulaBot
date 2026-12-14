@@ -10,16 +10,16 @@ Proyecto de plataforma educativa de robótica con ESP32 para alumnos de 8–14 a
 
 La PWA está pensada para que un alumno pueda pasar de una idea a un circuito que funciona, sin tener que configurar el ESP32 desde una consola. La interfaz debe explicar qué hacer en cada paso, mostrar el estado de la placa y traducir errores técnicos en instrucciones claras.
 
-> **Estado actual:** el flujo MVP está implementado: biblioteca local con menú por proyecto, circuito visual de botón/LED con estado en vivo, automatizaciones opcionales, sincronización y control por serie, y flasher web empaquetado para uso offline. Las pruebas E2E usan un transporte virtual interno; la operación física y el flasheo deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
+> **Estado actual:** la PWA y el firmware admiten múltiples botones, LED, zumbadores pasivos, servos SG90, HC-SR04, potenciómetros, fotoresistencias y DHT11. El diagrama guía el cableado, asocia los accesorios pasivos al componente y muestra lecturas periódicas y pruebas breves a través de `SerialTransport`. La automatización disponible sigue siendo fija: primer botón → alternar primer LED; no hay editor de reglas. Las pruebas E2E usan un transporte virtual; la operación física y el flasheo deben probarse en hardware.
 
 ### Recorrido del MVP
 
-1. **Biblioteca local.** Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los borradores, incluso incompletos, se guardan automáticamente.
-2. **Circuito.** Es la pantalla principal del proyecto. Agregar botón y LED, arrastrarlos por el tablero y conectar su terminal de señal a pines GPIO. La guía usa GPIO26 para el botón y GPIO25 para el LED, permite cambiar conexiones y advierte sobre pines especiales.
-3. **Estado y sincronización.** La barra del proyecto muestra el estado de conexión/sincronización. Al estar conectado y sincronizado, el circuito refleja automáticamente el estado reportado para cada componente.
-4. **Automatizaciones (opcional).** Crear con formulario la regla “al presionar el botón, alternar el LED”. El MVP admite una regla en la UI; bloques y código son etapas posteriores sobre el mismo `Config`.
-5. **Iniciar y observar.** La barra del proyecto permite iniciar o pausar cuando hay una automatización habilitada y la configuración está conectada y sincronizada. La placa ejecuta de forma autónoma aunque se desconecte.
-6. **Preparar firmware.** La pantalla Firmware permite actualizar explícitamente, comprobar el almacenamiento e inicializarlo con confirmación si no puede montarse. El flasheo preserva LittleFS cuando está disponible.
+1. **Biblioteca local.** Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los proyectos conectados adoptan el perfil reportado por el ESP32; sin conexión usan el último perfil elegido en Firmware.
+2. **Circuito.** Agregar una o varias instancias de los componentes compatibles, moverlas y conectar cada terminal a GPIO. La validación aplica las restricciones del perfil de placa y reserva ADC1 para sensores analógicos.
+3. **Estado y sincronización.** La barra del proyecto muestra conexión/sincronización. Al iniciar, las lecturas periódicas muestran distancia, temperatura/humedad y valores ADC crudos.
+4. **Automatización (opcional).** Se conserva la regla fija “al presionar el primer botón, alternar el primer LED”. No hay editor de reglas programables en esta fase.
+5. **Probar actuadores.** Con proyecto sincronizado y pausado se puede enviar un tono breve al zumbador o mover brevemente el servo; pausar detiene el streaming y reinicia salidas.
+6. **Preparar firmware.** La pantalla Firmware permite elegir el modelo exacto y revisar su pinout, guardar el perfil en el ESP32, actualizar explícitamente y comprobar o inicializar el almacenamiento con confirmación. Al sincronizar, el perfil del proyecto debe coincidir con el guardado en la placa y sus pines deben ser válidos. El flasheo preserva LittleFS cuando está disponible.
 
 ```mermaid
 flowchart TD
@@ -55,7 +55,7 @@ flowchart LR
     E --> L["/config.json en LittleFS"]
 ```
 
-La PWA conserva los proyectos en el almacenamiento local del navegador y permite importarlos/exportarlos como JSON. Las pruebas de la actividad se realizan con una ESP32; `VirtualSerialTransport` se usa únicamente en las pruebas automatizadas, no como opción de la aplicación. El flasher compila y empaqueta cuatro imágenes ESP32 durante el build; no borra LittleFS, no carga proyectos ni inicia automatizaciones automáticamente. El detalle de responsabilidades, protocolo y sincronización está en [docs/architecture.md](docs/architecture.md) y [docs/protocol-and-schema.md](docs/protocol-and-schema.md). Los requisitos y criterios de aceptación están en [docs/specs/aulabot-mvp/spec.md](docs/specs/aulabot-mvp/spec.md); las tareas acotadas al MVP, en [docs/specs/aulabot-mvp/tasks.md](docs/specs/aulabot-mvp/tasks.md).
+La PWA conserva los proyectos en el almacenamiento local del navegador y permite importarlos/exportarlos como JSON. Las pruebas de hardware deben realizarse con una placa ESP32 compatible. `VirtualSerialTransport` se usa solo en pruebas automatizadas. El flasher empaqueta firmware para ESP32, S2, S3, C3 y C6 sin borrar LittleFS, cargar proyectos ni iniciar automatizaciones automáticamente. Consultá las notas de alimentación y adaptación de señal en [docs/protocol-and-schema.md](docs/protocol-and-schema.md) antes de conectar módulos.
 
 ## Estructura
 

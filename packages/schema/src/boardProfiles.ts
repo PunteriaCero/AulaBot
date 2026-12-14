@@ -26,6 +26,8 @@ export interface BoardProfile {
   forbiddenPins: readonly number[];
   inputOnlyPins: readonly number[];
   strappingPins: readonly number[];
+  adcPins: readonly number[];
+  pwmChannels: number;
 }
 
 const gpio = (number: number, label = `IO${number}`): BoardHeaderPin => ({ label, gpio: number });
@@ -44,6 +46,8 @@ export const BOARD_PROFILES = [
     forbiddenPins: [6, 7, 8, 9, 10, 11],
     inputOnlyPins: [34, 35, 36, 37, 38, 39],
     strappingPins: [0, 2, 5, 12, 15],
+    adcPins: [32, 33, 34, 35, 36, 39],
+    pwmChannels: 16,
   },
   {
     id: 'esp32-s2-devkitm-1-n4r2',
@@ -57,6 +61,8 @@ export const BOARD_PROFILES = [
     forbiddenPins: [26],
     inputOnlyPins: [46],
     strappingPins: [0, 45],
+    adcPins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    pwmChannels: 8,
   },
   {
     id: 'esp32-s3-devkitc-1-v1-1-n16r8',
@@ -70,6 +76,8 @@ export const BOARD_PROFILES = [
     forbiddenPins: [35, 36, 37],
     inputOnlyPins: [46],
     strappingPins: [0, 45, 46],
+    adcPins: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10],
+    pwmChannels: 8,
   },
   {
     id: 'esp32-c3-devkitm-1-v1-mini-1',
@@ -83,6 +91,8 @@ export const BOARD_PROFILES = [
     forbiddenPins: [],
     inputOnlyPins: [],
     strappingPins: [2, 8, 9],
+    adcPins: [0, 1, 2, 3, 4],
+    pwmChannels: 6,
   },
   {
     id: 'esp32-c6-devkitc-1-v1-2',
@@ -96,6 +106,8 @@ export const BOARD_PROFILES = [
     forbiddenPins: [],
     inputOnlyPins: [],
     strappingPins: [4, 5, 8, 9, 15],
+    adcPins: [0, 1, 2, 3, 4, 5, 6],
+    pwmChannels: 6,
   },
 ] as const satisfies readonly BoardProfile[];
 

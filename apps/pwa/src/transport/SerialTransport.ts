@@ -9,6 +9,7 @@ export interface SerialTransport {
   disconnect(): Promise<void>;
   onDisconnect(cb: () => void): void;
   onTraffic(cb: (direction: SerialTrafficDirection, line: string) => void): void;
+  onEvent(cb: (event: Record<string, unknown>) => void): void;
 }
 
 /** Envía un comando y devuelve la primera respuesta JSON, ignorando logs de arranque. */

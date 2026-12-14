@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import type { BoardProfileId } from '@aulabot/schema';
 import type { ProjectRecord } from '../projects/ProjectStore';
-import { renderCircuitEditor } from './CircuitBoard';
+import {
+  estimateExternalLoad,
+  EXTERNAL_SUPPLY_LIMIT_MA,
+  renderCircuitEditor,
+} from './CircuitBoard';
 
 function project(boardProfileId: BoardProfileId): ProjectRecord {
   const now = new Date(0).toISOString();
@@ -45,5 +49,57 @@ describe('renderCircuitEditor board profiles', () => {
     expect(markup).toContain('data-board-profile="esp32-c6-devkitc-1-v1-2"');
     expect(markup.match(/class="gpio-pin board-header-pin/g)).toHaveLength(9);
     expect(gpios.slice(0, 13)).toEqual([4, 5, 6, 7, 0, 1, 8, 10, 11, 2, 3, 16, 17]);
+  });
+});
+
+describe('shared external supply budget', () => {
+  const peripherals = (servoCount: number, ultrasonicCount: number) => [
+    ...Array.from({ length: servoCount }, (_, index) => ({
+      id: `servo_${index}`,
+      name: `Servo ${index}`,
+      type: 'servo' as const,
+      role: 'actuator' as const,
+      pins: { signal: index + 1 },
+      config: {},
+    })),
+    ...Array.from({ length: ultrasonicCount }, (_, index) => ({
+      id: `ultrasonic_${index}`,
+      name: `HC-SR04 ${index}`,
+      type: 'ultrasonic' as const,
+      role: 'sensor' as const,
+      pins: { trig: index + 20, echo: index + 30 },
+      config: {},
+    })),
+  ];
+
+  it('sums the per-component source budget and flags totals at or above 2 A', () => {
+    const underBudget = estimateExternalLoad(peripherals(2, 18));
+    const overBudget = estimateExternalLoad(peripherals(3, 17));
+
+    expect(underBudget.totalBudgetMa).toBe(1860);
+    expect(underBudget.totalBudgetMa).toBeLessThan(EXTERNAL_SUPPLY_LIMIT_MA);
+    expect(overBudget.totalBudgetMa).toBe(2590);
+    expect(overBudget.totalBudgetMa).toBeGreaterThan(EXTERNAL_SUPPLY_LIMIT_MA);
+  });
+
+  it('shows the SG90 4.8 V regulator requirement and the below-budget estimate', () => {
+    const record = project('esp32-devkitc-v4');
+    record.config.peripherals = peripherals(1, 0);
+    const markup = renderCircuitEditor(record, state, undefined);
+
+    expect(markup).toContain('Regulador externo 5 V → 4,8 V');
+    expect(markup).toContain('VCC · 4,8V REG.');
+    expect(markup).toContain('1 SG90 × 750 mA + 0 HC-SR04 × 20 mA = 750 mA de 2000 mA');
+    expect(markup).not.toContain('ADVERTENCIA: la carga estimada alcanza o supera el límite de la fuente');
+  });
+
+  it('renders the aggregate and an explicit warning when the source budget is exceeded', () => {
+    const record = project('esp32-devkitc-v4');
+    record.config.peripherals = peripherals(3, 17);
+    const markup = renderCircuitEditor(record, state, undefined);
+
+    expect(markup).toContain('3 SG90 × 750 mA + 17 HC-SR04 × 20 mA = 2590 mA de 2000 mA');
+    expect(markup).toContain('ADVERTENCIA: la carga estimada alcanza o supera el límite de la fuente');
+    expect(markup).toContain('no máximo publicado');
   });
 });

@@ -1,5 +1,11 @@
 import { ESPLoader, Transport } from 'esptool-js';
-import { CHIP_FAMILIES, isChipFamily, type ChipFamily } from '@aulabot/schema';
+import {
+  CHIP_FAMILIES,
+  getBoardProfile,
+  isChipFamily,
+  type BoardProfileId,
+  type ChipFamily,
+} from '@aulabot/schema';
 
 interface FirmwareImage {
   file: string;
@@ -117,6 +123,7 @@ async function loadFirmwareImages(images: FirmwareImage[]): Promise<string[]> {
 
 export async function flashFirmware(
   port: SerialPort,
+  boardProfileId: BoardProfileId,
   onProgress: (progress: number) => void,
   onLog: (message: string) => void,
 ): Promise<{ firmwareVersion: string; port: SerialPort }> {
@@ -143,6 +150,10 @@ export async function flashFirmware(
     const chipFamily = loader.chip.CHIP_NAME;
     if (!isChipFamily(chipFamily)) {
       throw new Error(`La placa detectada (${detectedChip}) no es compatible con el firmware AulaBot.`);
+    }
+    const selectedProfile = getBoardProfile(boardProfileId);
+    if (selectedProfile.family !== chipFamily) {
+      throw new Error(`El modelo ${selectedProfile.name} no coincide con la familia detectada (${chipFamily}). No se escribió el firmware.`);
     }
     const board = manifest.boards[chipFamily];
     const files = await loadFirmwareImages(board.images);
