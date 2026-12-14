@@ -17,14 +17,24 @@ import { redactCommunicationLine } from './transport/communicationHistory';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
 import { PortSelectionCancelledError, WebSerialTransport } from './transport/WebSerialTransport';
+import {
+  createEmptyTeacherPlan,
+  createEmptyTeacherPlanSequence,
+  TeacherPlanStore,
+  type TeacherPlanDraft,
+  type TeacherPlanSequence,
+} from './teacher/TeacherPlanStore';
 
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
 const store = new ProjectStore();
+const teacherPlanStore = new TeacherPlanStore();
 let currentProjectId: string | undefined;
 let tab: 'circuit' | 'automation' = 'circuit';
-let activeScreen: 'project' | 'firmware' = 'project';
+let activeScreen: 'project' | 'firmware' | 'teacher' = 'project';
+let teacherPlanDraft: TeacherPlanDraft | undefined;
+let teacherPlanError = '';
 let activeDialog: 'device-info' | 'history' | undefined;
 let transport: SerialTransport | undefined;
 let connected = false;
@@ -855,6 +865,217 @@ function firmwareMarkup(): string {
     </section>`;
 }
 
+type TeacherPlanTextField = Exclude<keyof TeacherPlanDraft, 'format' | 'formatVersion' | 'sequences'>;
+
+function teacherTextField(
+  label: string,
+  field: TeacherPlanTextField,
+  value: string,
+  multiline = false,
+  placeholder = '',
+): string {
+  const control = multiline
+    ? `<textarea rows="3" data-plan-field="${field}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value)}</textarea>`
+    : `<input data-plan-field="${field}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" />`;
+  return `<label>${label}${control}</label>`;
+}
+
+function teacherSequenceField(
+  label: string,
+  field: keyof TeacherPlanSequence,
+  value: string,
+  multiline = false,
+  placeholder = '',
+): string {
+  const control = multiline
+    ? `<textarea rows="3" data-sequence-field="${field}" placeholder="${escapeHtml(placeholder)}">${escapeHtml(value)}</textarea>`
+    : `<input data-sequence-field="${field}" value="${escapeHtml(value)}" placeholder="${escapeHtml(placeholder)}" />`;
+  return `<label>${label}${control}</label>`;
+}
+
+function teacherSequenceMarkup(sequence: TeacherPlanSequence, index: number, count: number): string {
+  return `
+    <fieldset class="teacher-sequence" data-teacher-sequence data-testid="teacher-sequence">
+      <legend>Unidad o secuencia ${index + 1}</legend>
+      <div class="teacher-sequence-heading">
+        <p class="muted">Organizá los aprendizajes y actividades a lo largo del ciclo lectivo.</p>
+        <button class="secondary" type="button" data-action="remove-teacher-sequence" data-index="${index}" ${count === 1 ? 'disabled' : ''}>Quitar unidad</button>
+      </div>
+      <div class="grid-two">
+        ${teacherSequenceField('Nombre de la unidad o secuencia', 'title', sequence.title, false, 'Ej.: Entradas, salidas y automatizaciones')}
+        ${teacherSequenceField('Duración estimada', 'duration', sequence.duration, false, 'Ej.: 4 clases')}
+        ${teacherSequenceField('Propósitos o aprendizajes', 'learningGoals', sequence.learningGoals, true)}
+        ${teacherSequenceField('Contenidos', 'contents', sequence.contents, true)}
+        ${teacherSequenceField('Ejercicios y actividades de robótica', 'activities', sequence.activities, true, 'Describí el desafío, los pasos y cómo probar la solución.')}
+        ${teacherSequenceField('Recursos', 'resources', sequence.resources, true)}
+        ${teacherSequenceField('Evaluación de la secuencia', 'evaluation', sequence.evaluation, true, 'Criterios, evidencias e instrumentos')}
+      </div>
+    </fieldset>`;
+}
+
+function teacherFormMarkup(plan: TeacherPlanDraft): string {
+  return `
+    <section class="step-panel teacher-builder" aria-labelledby="teacher-builder-title">
+      <div class="section-head">
+        <div>
+          <p class="eyebrow">Plantilla adaptable</p>
+          <h2 id="teacher-builder-title">Prepará tu planificación anual</h2>
+          <p>Completá los datos del curso y agregá las unidades o secuencias que necesites.</p>
+        </div>
+      </div>
+      <p class="hint">Este formulario organiza tus aportes; no genera ni reemplaza el diseño curricular oficial. Los cambios se guardan automáticamente solo en este navegador.</p>
+      <form id="teacher-plan-form" data-testid="teacher-plan-form">
+        <h3>Datos del curso</h3>
+        <div class="grid-two teacher-form-grid">
+          ${teacherTextField('Jurisdicción (provincia o CABA)', 'jurisdiction', plan.jurisdiction)}
+          ${teacherTextField('Institución', 'institution', plan.institution)}
+          ${teacherTextField('Docente (opcional)', 'teacherName', plan.teacherName)}
+          ${teacherTextField('Ciclo lectivo', 'schoolYear', plan.schoolYear, false, 'Ej.: 2026')}
+          ${teacherTextField('Nivel y modalidad', 'level', plan.level, false, 'Ej.: Primaria · Segundo ciclo')}
+          ${teacherTextField('Año/ciclo y curso/división', 'course', plan.course, false, 'Usá la denominación de tu jurisdicción')}
+          ${teacherTextField('Espacio curricular', 'subject', plan.subject, false, 'Ej.: Educación tecnológica')}
+          ${teacherTextField('Diseño curricular y referencias locales', 'curriculumReference', plan.curriculumReference, true, 'Área, eje, aprendizaje o página que corresponda')}
+        </div>
+
+        <h3>Marco y decisiones pedagógicas</h3>
+        <div class="grid-two teacher-form-grid">
+          ${teacherTextField('Contexto del grupo', 'context', plan.context, true)}
+          ${teacherTextField('Fundamentación', 'rationale', plan.rationale, true)}
+          ${teacherTextField('Propósitos y aprendizajes esperados', 'learningGoals', plan.learningGoals, true)}
+          ${teacherTextField('Contenidos', 'contents', plan.contents, true)}
+          ${teacherTextField('Estrategias de enseñanza', 'teachingStrategies', plan.teachingStrategies, true)}
+          ${teacherTextField('Inclusión y ajustes para el grupo', 'inclusion', plan.inclusion, true)}
+          ${teacherTextField('Evaluación anual: criterios, evidencias e instrumentos', 'evaluation', plan.evaluation, true)}
+          ${teacherTextField('Bibliografía y otros recursos', 'bibliography', plan.bibliography, true)}
+        </div>
+
+        <div class="section-head teacher-units-head">
+          <div><h3>Unidades, secuencias y ejercicios</h3><p>La cantidad y el orden dependen de tu planificación y del calendario escolar local.</p></div>
+          <button class="secondary" type="button" data-action="add-teacher-sequence" data-testid="add-teacher-sequence">Agregar unidad o secuencia</button>
+        </div>
+        <div class="teacher-sequences">
+          ${plan.sequences.map((sequence, index) => teacherSequenceMarkup(sequence, index, plan.sequences.length)).join('')}
+        </div>
+      </form>
+      <div class="teacher-save-status" id="teacher-plan-save-status" role="${teacherPlanError ? 'alert' : 'status'}" data-testid="teacher-save-status">${escapeHtml(teacherPlanError || 'Los cambios se guardan automáticamente en este navegador; no se envían a ningún servidor.')}</div>
+      <div class="action-line teacher-form-actions">
+        <button class="primary" type="button" data-action="print-teacher-plan" data-testid="print-teacher-plan">Imprimir o guardar como PDF</button>
+        <button class="secondary" type="button" data-action="clear-teacher-plan" data-testid="clear-teacher-plan">Borrar planificación</button>
+      </div>
+    </section>`;
+}
+
+function teacherPrintField(label: string, value: string): string {
+  const text = escapeHtml(value.trim()).replace(/\n/g, '<br>') || '—';
+  return `<section class="teacher-print-field"><h3>${label}</h3><p>${text}</p></section>`;
+}
+
+function teacherPrintDocumentMarkup(plan: TeacherPlanDraft): string {
+  const sequences = plan.sequences.map((sequence, index) => `
+    <section class="teacher-print-sequence">
+      <h2>${index + 1}. ${escapeHtml(sequence.title.trim() || `Unidad o secuencia ${index + 1}`)}</h2>
+      <p><strong>Duración:</strong> ${escapeHtml(sequence.duration.trim() || '—')}</p>
+      ${teacherPrintField('Propósitos o aprendizajes', sequence.learningGoals)}
+      ${teacherPrintField('Contenidos', sequence.contents)}
+      ${teacherPrintField('Ejercicios y actividades', sequence.activities)}
+      ${teacherPrintField('Recursos', sequence.resources)}
+      ${teacherPrintField('Evaluación', sequence.evaluation)}
+    </section>`).join('');
+
+  return `
+    <section class="teacher-print-document" data-testid="teacher-print-document">
+      <p class="eyebrow">AulaBot · Robótica educativa</p>
+      <h1>Planificación didáctica anual</h1>
+      <dl class="teacher-print-meta">
+        <div><dt>Jurisdicción</dt><dd>${escapeHtml(plan.jurisdiction || '—')}</dd></div>
+        <div><dt>Institución</dt><dd>${escapeHtml(plan.institution || '—')}</dd></div>
+        <div><dt>Docente</dt><dd>${escapeHtml(plan.teacherName || '—')}</dd></div>
+        <div><dt>Ciclo lectivo</dt><dd>${escapeHtml(plan.schoolYear || '—')}</dd></div>
+        <div><dt>Nivel y modalidad</dt><dd>${escapeHtml(plan.level || '—')}</dd></div>
+        <div><dt>Año/ciclo y curso/división</dt><dd>${escapeHtml(plan.course || '—')}</dd></div>
+        <div><dt>Espacio curricular</dt><dd>${escapeHtml(plan.subject || '—')}</dd></div>
+        <div><dt>Diseño curricular y referencias locales</dt><dd>${escapeHtml(plan.curriculumReference || '—')}</dd></div>
+      </dl>
+      ${teacherPrintField('Contexto del grupo', plan.context)}
+      ${teacherPrintField('Fundamentación', plan.rationale)}
+      ${teacherPrintField('Propósitos y aprendizajes esperados', plan.learningGoals)}
+      ${teacherPrintField('Contenidos', plan.contents)}
+      ${teacherPrintField('Estrategias de enseñanza', plan.teachingStrategies)}
+      ${teacherPrintField('Inclusión y ajustes', plan.inclusion)}
+      ${teacherPrintField('Evaluación anual', plan.evaluation)}
+      ${teacherPrintField('Bibliografía y otros recursos', plan.bibliography)}
+      <h2>Unidades, secuencias y ejercicios</h2>
+      ${sequences}
+      <p class="teacher-print-note">Planificación orientativa elaborada por el equipo docente. Adecuar al diseño curricular, normativa y proyecto institucional vigentes.</p>
+    </section>`;
+}
+
+function teacherMarkup(): string {
+  const planSection = teacherPlanDraft
+    ? `${teacherFormMarkup(teacherPlanDraft)}${teacherPrintDocumentMarkup(teacherPlanDraft)}`
+    : `<section class="step-panel teacher-storage-error" role="alert">
+        <h2>No se pudo abrir el borrador local</h2>
+        <p>${escapeHtml(teacherPlanError)}</p>
+        <p>Podés borrar el borrador dañado y empezar una planificación nueva.</p>
+        <button class="danger" type="button" data-action="clear-teacher-plan">Borrar borrador y empezar de nuevo</button>
+      </section>`;
+
+  return `
+    <section class="teacher-screen" data-testid="teacher-screen">
+      <section class="teacher-intro">
+        <p class="eyebrow">Espacio para docentes</p>
+        <h1>Planificá robótica para tu curso</h1>
+        <p>Una guía práctica para vincular propuestas con AulaBot, los aprendizajes del nivel y el diseño curricular de tu jurisdicción.</p>
+      </section>
+
+      <section class="step-panel teacher-guidance" aria-labelledby="teacher-guidance-title">
+        <div class="section-head">
+          <div><p class="eyebrow">Antes de planificar</p><h2 id="teacher-guidance-title">Qué establece el marco nacional</h2></div>
+        </div>
+        <div class="warning">
+          <strong>No hay un único formulario nacional de planificación docente.</strong>
+          <span>En las fuentes oficiales consultadas no encontramos un formato nacional obligatorio para presentarla. Confirmá los requisitos de supervisión, institución y jurisdicción.</span>
+        </div>
+        <p>La Ley de Educación Nacional 26.206 indica que el trabajo docente debe respetar los lineamientos y diseños curriculares de la Nación y de la jurisdicción (art. 67), y prevé acuerdos federales sobre estructuras y aprendizajes comunes (art. 85). La forma de organizar y presentar la planificación debe verificarse localmente.</p>
+        <p>La Resolución CFE 343/18 aprobó los NAP de Educación Digital, Programación y Robótica y acordó que las jurisdicciones los incorporen en sus documentos curriculares. Están organizados por ciclos, no como una secuencia nacional fija año por año; sus aprendizajes no son indicadores vinculantes de promoción. Tomalos como marco común y articulalos con el diseño vigente de tu jurisdicción.</p>
+        <p>Fundamentación, propósitos, contenidos, secuencias, actividades y evaluación son apartados útiles para organizar una planificación; esta guía no los presenta como requisitos obligatorios fijados por un formato nacional.</p>
+        <ul class="teacher-source-list">
+          <li><a href="https://www.argentina.gob.ar/normativa/nacional/ley-26206-123542/texto" target="_blank" rel="noreferrer">Ley de Educación Nacional 26.206 (texto oficial)</a></li>
+          <li><a href="https://www.educ.ar/recursos/150123/nap-de-educacion-digital-programacion-y-robotica" target="_blank" rel="noreferrer">NAP de Educación Digital, Programación y Robótica · Resolución CFE 343/18</a></li>
+          <li><a href="https://www.argentina.gob.ar/nucleos-de-aprendizaje-prioritarios" target="_blank" rel="noreferrer">Núcleos de Aprendizajes Prioritarios · portal oficial</a></li>
+        </ul>
+        <p class="muted">Consultá también el diseño curricular, la normativa de evaluación y las pautas de planificación de tu provincia o CABA y de tu institución. En ETP y otras modalidades, revisá sus marcos específicos.</p>
+      </section>
+
+      <section class="teacher-examples" aria-labelledby="teacher-examples-title">
+        <div class="section-head">
+          <div><p class="eyebrow">Ideas para adaptar</p><h2 id="teacher-examples-title">Progresión orientativa de ejercicios</h2></div>
+        </div>
+        <p class="muted">Son propuestas de AulaBot, no una secuencia oficial prescrita. Ajustá la complejidad al año, los saberes previos, los recursos y el currículo local. Los ejemplos se limitan al prototipo actual de botón y LED.</p>
+        <div class="teacher-example-grid">
+          <article class="panel teacher-example-card">
+            <h3>Primaria · Primer ciclo</h3>
+            <p>Reconocer el botón como entrada y el LED como salida; anticipar qué sucede al presionar y registrar observaciones con dibujos o palabras.</p>
+          </article>
+          <article class="panel teacher-example-card">
+            <h3>Primaria · Segundo ciclo</h3>
+            <p>Diseñar, probar y depurar una secuencia simple de entrada y salida; proponer una mejora para una necesidad del aula o la escuela.</p>
+          </article>
+          <article class="panel teacher-example-card">
+            <h3>Secundaria · Ciclo Básico</h3>
+            <p>Representar una automatización «cuando ocurre X, hacer Y», probar distintos casos y explicar cómo corregir un resultado inesperado.</p>
+          </article>
+          <article class="panel teacher-example-card">
+            <h3>Secundaria · Ciclo Orientado</h3>
+            <p>Elegir un problema del entorno, diseñar un prototipo con botón y LED, justificar sus decisiones y analizar qué otras entradas o salidas requeriría una solución completa.</p>
+          </article>
+        </div>
+      </section>
+
+      ${planSection}
+    </section>`;
+}
+
 function readyClass(issue: string): string {
   return issue ? '' : 'connected';
 }
@@ -873,13 +1094,14 @@ function render(): void {
   const statusLabel = connectionStatusLabel();
   const connectLabel = connected ? 'Desconectar' : 'Conectar';
   const firmwareActionLabel = connectionStatus === 'outdated' ? 'Actualizar firmware' : 'Firmware y almacenamiento';
-  const screenActionMarkup = activeScreen === 'firmware'
-    ? `<button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
-        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
+  const screenActionMarkup = activeScreen === 'project'
+    ? `<button class="secondary" data-action="show-teacher" data-testid="teacher-open">Para docentes</button>
+      <button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
       </button>`
-    : `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
-          <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
-        </button>`;
+    : `<button class="ghost icon-button" data-action="show-project" aria-label="Volver a la aplicación" title="Volver a la aplicación">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="m15 18-6-6 6-6M9 12h12"/></svg>
+      </button>`;
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
@@ -899,7 +1121,13 @@ function render(): void {
           ${screenActionMarkup}
         </div>
       </header>
-      ${activeScreen === 'firmware' ? firmwareMarkup() : project ? workspaceMarkup(project) : libraryMarkup(projects)}
+      ${activeScreen === 'firmware'
+        ? firmwareMarkup()
+        : activeScreen === 'teacher'
+          ? teacherMarkup()
+          : project
+            ? workspaceMarkup(project)
+            : libraryMarkup(projects)}
       ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : ''}
       <div class="feedback" aria-live="polite"></div>
       <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.</p>
@@ -1009,6 +1237,68 @@ function downloadCommunicationHistory(): void {
   URL.revokeObjectURL(url);
 }
 
+function collectTeacherPlanForm(): TeacherPlanDraft {
+  const form = root!.querySelector<HTMLFormElement>('#teacher-plan-form');
+  if (!form) throw new Error('No se encontró el formulario de planificación docente.');
+
+  const planValue = (field: TeacherPlanTextField): string =>
+    form.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-plan-field="${field}"]`)?.value ?? '';
+  const sequences = Array.from(form.querySelectorAll<HTMLElement>('[data-teacher-sequence]'))
+    .map((section): TeacherPlanSequence => {
+      const sequenceValue = (field: keyof TeacherPlanSequence): string =>
+        section.querySelector<HTMLInputElement | HTMLTextAreaElement>(`[data-sequence-field="${field}"]`)?.value ?? '';
+      return {
+        title: sequenceValue('title'),
+        duration: sequenceValue('duration'),
+        learningGoals: sequenceValue('learningGoals'),
+        contents: sequenceValue('contents'),
+        activities: sequenceValue('activities'),
+        resources: sequenceValue('resources'),
+        evaluation: sequenceValue('evaluation'),
+      };
+    });
+
+  return {
+    format: 'aulabot-teacher-plan',
+    formatVersion: 1,
+    jurisdiction: planValue('jurisdiction'),
+    institution: planValue('institution'),
+    teacherName: planValue('teacherName'),
+    schoolYear: planValue('schoolYear'),
+    level: planValue('level'),
+    course: planValue('course'),
+    subject: planValue('subject'),
+    curriculumReference: planValue('curriculumReference'),
+    context: planValue('context'),
+    rationale: planValue('rationale'),
+    learningGoals: planValue('learningGoals'),
+    contents: planValue('contents'),
+    teachingStrategies: planValue('teachingStrategies'),
+    inclusion: planValue('inclusion'),
+    evaluation: planValue('evaluation'),
+    bibliography: planValue('bibliography'),
+    sequences: sequences.length ? sequences : [createEmptyTeacherPlanSequence()],
+  };
+}
+
+function saveTeacherPlanDraft(draft: TeacherPlanDraft): void {
+  teacherPlanDraft = draft;
+  try {
+    teacherPlanStore.save(draft);
+    teacherPlanError = '';
+  } catch (error) {
+    teacherPlanError = `No se pudo guardar el borrador local: ${errorText(error)}`;
+  }
+
+  const status = root!.querySelector<HTMLElement>('#teacher-plan-save-status');
+  if (status) {
+    status.textContent = teacherPlanError || 'Borrador guardado en este navegador.';
+    status.setAttribute('role', teacherPlanError ? 'alert' : 'status');
+  }
+  const printDocument = root!.querySelector<HTMLElement>('.teacher-print-document');
+  if (printDocument) printDocument.outerHTML = teacherPrintDocumentMarkup(draft);
+}
+
 async function handleAction(button: HTMLButtonElement): Promise<void> {
   const action = button.dataset.action;
   button.closest<HTMLDetailsElement>('details.project-menu')?.removeAttribute('open');
@@ -1064,9 +1354,45 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       activeScreen = 'firmware';
       feedback = '';
       render();
+    } else if (action === 'show-teacher') {
+      activeScreen = 'teacher';
+      feedback = '';
+      try {
+        teacherPlanDraft = teacherPlanStore.load();
+        teacherPlanError = '';
+      } catch (error) {
+        teacherPlanDraft = undefined;
+        teacherPlanError = errorText(error);
+      }
+      render();
     } else if (action === 'show-project') {
       activeScreen = 'project';
       feedback = '';
+      render();
+    } else if (action === 'add-teacher-sequence') {
+      const draft = collectTeacherPlanForm();
+      draft.sequences.push(createEmptyTeacherPlanSequence());
+      saveTeacherPlanDraft(draft);
+      render();
+    } else if (action === 'remove-teacher-sequence') {
+      const index = Number(button.dataset.index);
+      const draft = collectTeacherPlanForm();
+      if (!Number.isInteger(index) || index < 0 || index >= draft.sequences.length) {
+        throw new Error('La unidad que querés quitar no es válida.');
+      }
+      draft.sequences.splice(index, 1);
+      if (!draft.sequences.length) draft.sequences.push(createEmptyTeacherPlanSequence());
+      saveTeacherPlanDraft(draft);
+      render();
+    } else if (action === 'print-teacher-plan') {
+      const draft = collectTeacherPlanForm();
+      saveTeacherPlanDraft(draft);
+      window.print();
+    } else if (action === 'clear-teacher-plan') {
+      if (!window.confirm('Se borrará el borrador de planificación guardado en este navegador. ¿Continuar?')) return;
+      teacherPlanStore.clear();
+      teacherPlanDraft = createEmptyTeacherPlan();
+      teacherPlanError = '';
       render();
     } else if (action === 'show-device-info' || action === 'refresh-device-info') {
       await openDeviceInfo();
@@ -1279,6 +1605,29 @@ root.addEventListener('cancel', (event) => {
   activeDialog = undefined;
   render();
 }, true);
+
+root.addEventListener('submit', (event) => {
+  if (event.target instanceof HTMLFormElement && event.target.id === 'teacher-plan-form') {
+    event.preventDefault();
+  }
+});
+
+root.addEventListener('input', (event) => {
+  if (activeScreen !== 'teacher' || !teacherPlanDraft) return;
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement) ||
+      !target.matches('[data-plan-field], [data-sequence-field]')) return;
+  try {
+    saveTeacherPlanDraft(collectTeacherPlanForm());
+  } catch (error) {
+    teacherPlanError = errorText(error);
+    const status = root!.querySelector<HTMLElement>('#teacher-plan-save-status');
+    if (status) {
+      status.textContent = teacherPlanError;
+      status.setAttribute('role', 'alert');
+    }
+  }
+});
 
 root.addEventListener('click', (event) => {
   const target = event.target;

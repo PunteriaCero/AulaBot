@@ -245,6 +245,37 @@ p { line-height: 1.55; }
 .firmware-steps li { padding-left: 5px; line-height: 1.6; }
 .flash-progress { display: flex; align-items: center; gap: 12px; margin-top: 18px; }
 .flash-progress progress { width: 100%; }
+.teacher-screen { display: grid; gap: 18px; }
+.teacher-intro { padding: clamp(24px, 5vw, 42px); border-radius: 22px; background: #dff2ef; }
+.teacher-intro h1 { margin-bottom: 10px; }
+.teacher-intro p:last-child { max-width: 760px; margin-bottom: 0; color: #496574; }
+.teacher-guidance > p { line-height: 1.65; }
+.teacher-guidance .warning { display: grid; gap: 5px; margin: 16px 0; }
+.teacher-source-list { display: grid; gap: 8px; padding-left: 22px; line-height: 1.5; }
+.teacher-source-list a { color: var(--teal-dark); font-weight: 700; }
+.teacher-examples { display: grid; gap: 10px; }
+.teacher-examples > .section-head { margin-bottom: 0; }
+.teacher-examples > p { margin: 0; }
+.teacher-example-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.teacher-example-card { padding: 18px; }
+.teacher-example-card p { margin: 8px 0 0; color: var(--muted); line-height: 1.55; }
+.teacher-builder > .section-head { margin: 0 0 16px; }
+.teacher-builder > .section-head p { margin-top: 6px; }
+.teacher-builder form > h3 { margin: 24px 0 12px; }
+.teacher-form-grid { margin-bottom: 14px; }
+.teacher-form-grid label, .teacher-sequence label { align-content: start; }
+.teacher-builder textarea { width: 100%; min-height: 86px; resize: vertical; border: 1px solid var(--line); border-radius: 10px; padding: 11px 12px; background: white; color: var(--ink); font: inherit; }
+.teacher-builder textarea:focus { outline: 3px solid rgba(12, 139, 131, .17); border-color: var(--teal); }
+.teacher-units-head { align-items: center; margin: 26px 0 14px; }
+.teacher-sequences { display: grid; gap: 14px; }
+.teacher-sequence { min-width: 0; margin: 0; padding: 18px; border: 1px solid var(--line); border-radius: 16px; }
+.teacher-sequence legend { padding: 0 8px; color: var(--ink); font-weight: 700; }
+.teacher-sequence-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 0 0 14px; }
+.teacher-sequence-heading p { margin: 0; }
+.teacher-save-status { margin-top: 16px; color: var(--teal-dark); font-size: .9rem; }
+.teacher-save-status[role="alert"] { color: #9c3d2c; }
+.teacher-storage-error { max-width: 800px; margin: auto; }
+.teacher-print-document { display: none; }
 .footer-note { margin-top: 30px; color: var(--muted); font-size: .82rem; text-align: center; }
 .hidden { display: none !important; }
 
@@ -256,6 +287,8 @@ p { line-height: 1.55; }
   .hero { align-items: start; }
   .hero-art { width: 88px; height: 88px; flex-basis: 88px; border-radius: 24px; font-size: 42px; }
   .grid-two { grid-template-columns: 1fr; }
+  .teacher-example-grid { grid-template-columns: 1fr; }
+  .teacher-sequence-heading { align-items: stretch; flex-direction: column; }
   .rule-card { grid-template-columns: 1fr; }
   .rule-arrow { transform: rotate(90deg); text-align: center; }
 }
@@ -269,4 +302,24 @@ p { line-height: 1.55; }
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-art { animation: none; }
+}
+
+@page { margin: 18mm; }
+@media print {
+  body { min-width: 0; background: white; color: #111; }
+  .shell { max-width: none; padding: 0; }
+  .shell > :not(.teacher-screen) { display: none !important; }
+  .teacher-screen > :not(.teacher-print-document) { display: none !important; }
+  .teacher-print-document { display: block !important; color: #111; font: 11pt/1.45 'Segoe UI', sans-serif; }
+  .teacher-print-document h1 { margin: 0 0 18px; font-size: 22pt; }
+  .teacher-print-document h2 { margin: 22px 0 10px; font-size: 15pt; }
+  .teacher-print-document h3 { margin: 12px 0 4px; font-size: 11pt; }
+  .teacher-print-document p { margin: 4px 0 10px; }
+  .teacher-print-meta { display: grid; grid-template-columns: repeat(2, 1fr); gap: 8px 18px; margin: 0 0 20px; }
+  .teacher-print-meta div { padding: 7px 0; border-bottom: 1px solid #bbb; }
+  .teacher-print-meta dt { font-size: 9pt; }
+  .teacher-print-meta dd { margin: 3px 0 0; font-weight: 700; }
+  .teacher-print-field, .teacher-print-sequence { break-inside: avoid; page-break-inside: avoid; }
+  .teacher-print-sequence { margin-top: 16px; padding-top: 8px; border-top: 1px solid #bbb; }
+  .teacher-print-note { margin-top: 24px !important; padding-top: 10px; border-top: 1px solid #bbb; font-size: 9pt; }
 }

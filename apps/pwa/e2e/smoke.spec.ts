@@ -383,3 +383,42 @@ test('marca como incompatible el firmware que no coincide con la PWA', async ({ 
   await expect(page.getByTestId('status')).toHaveClass(/outdated/);
   await expect(page.getByTestId('open-firmware')).toBeVisible();
 });
+
+test('guía docente permite armar, guardar y preparar para imprimir un plan anual', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('teacher-open').click();
+
+  await expect(page.getByTestId('teacher-screen')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Qué establece el marco nacional' })).toBeVisible();
+  await expect(page.getByText(/no hay un único formulario nacional/i)).toBeVisible();
+  await expect(page.getByRole('link', { name: /NAP de Educación Digital/i })).toHaveAttribute('href', /educ\.ar/);
+  await page.getByLabel('Año/ciclo y curso/división').fill('4.º año · 2.ª división');
+  await page.getByLabel('Fundamentación').fill('Vincular robótica con problemas del entorno escolar.');
+  await page.getByLabel('Ejercicios y actividades de robótica').first().fill('Probar el botón como entrada y el LED como salida.');
+  await page.getByTestId('add-teacher-sequence').click();
+  await expect(page.getByTestId('teacher-sequence')).toHaveCount(2);
+  await page.getByLabel('Nombre de la unidad o secuencia').nth(1).fill('Automatizaciones');
+  await page.getByLabel('Ejercicios y actividades de robótica').nth(1).fill('Diseñar y probar una regla para el LED.');
+  await expect(page.getByTestId('teacher-save-status')).toContainText('Borrador guardado');
+
+  await page.emulateMedia({ media: 'print' });
+  await expect(page.getByTestId('teacher-print-document')).toBeVisible();
+  await expect(page.getByTestId('teacher-print-document')).toContainText('Automatizaciones');
+  await expect(page.getByTestId('teacher-plan-form')).toBeHidden();
+  await page.emulateMedia({ media: 'screen' });
+
+  await page.evaluate(() => {
+    (window as Window & { __teacherPrintCalled?: boolean }).__teacherPrintCalled = false;
+    window.print = () => {
+      (window as Window & { __teacherPrintCalled?: boolean }).__teacherPrintCalled = true;
+    };
+  });
+  await page.getByTestId('print-teacher-plan').click();
+  expect(await page.evaluate(() => (window as Window & { __teacherPrintCalled?: boolean }).__teacherPrintCalled)).toBe(true);
+
+  await page.reload();
+  await page.getByTestId('teacher-open').click();
+  await expect(page.getByLabel('Año/ciclo y curso/división')).toHaveValue('4.º año · 2.ª división');
+  await expect(page.getByLabel('Fundamentación')).toHaveValue('Vincular robótica con problemas del entorno escolar.');
+  await expect(page.getByTestId('teacher-sequence')).toHaveCount(2);
+});
