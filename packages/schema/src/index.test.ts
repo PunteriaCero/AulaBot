@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkPin, validateConfig, type Config } from './index';
+import { checkPin, getBoardProfile, validateConfig, type Config } from './index';
 
 const base: Config = {
   schemaVersion: '1.0',
@@ -26,12 +26,35 @@ describe('checkPin', () => {
   it('bloquea pines de flash, solo-entrada como salida y strapping', () => {
     expect(checkPin(7, 'output')).toBe('forbidden');
     expect(checkPin(34, 'output')).toBe('input_only');
-    expect(checkPin(37, 'output')).toBe('input_only');
-    expect(checkPin(38, 'output')).toBe('input_only');
+    expect(checkPin(39, 'output')).toBe('input_only');
     expect(checkPin(34, 'input')).toBeNull();
     expect(checkPin(12, 'output')).toBe('strapping');
     expect(checkPin(25, 'output')).toBeNull();
     expect(checkPin(99, 'input')).toBe('out_of_range');
+  });
+
+  it('aplica disponibilidad y restricciones del perfil de placa seleccionado', () => {
+    expect(checkPin(26, 'input', 'esp32-s2-devkitm-1-n4r2')).toBe('forbidden');
+    expect(checkPin(35, 'output', 'esp32-s3-devkitc-1-v1-1-n16r8')).toBe('forbidden');
+    expect(checkPin(46, 'output', 'esp32-s3-devkitc-1-v1-1-n16r8')).toBe('input_only');
+    expect(checkPin(14, 'input', 'esp32-c3-devkitm-1-v1-mini-1')).toBe('not_available');
+    expect(checkPin(6, 'output', 'esp32-c3-devkitm-1-v1-mini-1')).toBeNull();
+  });
+});
+
+describe('board profiles', () => {
+  it('preserves physical header order and non-GPIO positions', () => {
+    const classic = getBoardProfile('esp32-devkitc-v4');
+    expect(classic.headers[0].pins.slice(0, 4).map((headerPin) => headerPin.label)).toEqual([
+      '3V3',
+      'EN',
+      'VP',
+      'VN',
+    ]);
+
+    const c6 = getBoardProfile('esp32-c6-devkitc-1-v1-2');
+    expect(c6.headers[0].pins.at(-1)).toEqual({ label: 'NC' });
+    expect(c6.headers[1].pins.at(-1)).toEqual({ label: 'NC' });
   });
 });
 
@@ -47,6 +70,15 @@ describe('validateConfig', () => {
     const res = validateConfig(bad);
     expect(res.ok).toBe(false);
     if (!res.ok) expect(res.issues.length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('valida una configuracion usando la familia de placa correspondiente', () => {
+    const c3Config = structuredClone(base);
+    c3Config.peripherals[0].pins.signal = 7;
+    c3Config.peripherals[1].pins.signal = 6;
+
+    expect(validateConfig(c3Config, 'esp32-c3-devkitm-1-v1-mini-1').ok).toBe(true);
+    expect(validateConfig(c3Config).ok).toBe(false);
   });
 
   it('rechaza referencias a periféricos inexistentes', () => {

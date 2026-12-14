@@ -1,4 +1,5 @@
 import { ESPLoader, Transport } from 'esptool-js';
+import { CHIP_FAMILIES, isChipFamily, type ChipFamily } from '@aulabot/schema';
 
 interface FirmwareImage {
   file: string;
@@ -7,17 +8,75 @@ interface FirmwareImage {
   sha256: string;
 }
 
+interface BoardFirmware {
+  board: string;
+  images: FirmwareImage[];
+}
+
 interface FirmwareManifest {
   format: 'aulabot-firmware';
-  formatVersion: 1;
+  formatVersion: 2;
   firmwareVersion: string;
-  chip: 'ESP32';
-  board: string;
   eraseAll: false;
   flashSize: 'keep';
   flashMode: 'keep';
   flashFreq: 'keep';
-  images: FirmwareImage[];
+  boards: Record<ChipFamily, BoardFirmware>;
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null;
+}
+
+function isFirmwareImage(value: unknown): value is FirmwareImage {
+  if (!isRecord(value)) return false;
+  return typeof value.file === 'string' &&
+    /^[A-Za-z0-9._-]+$/.test(value.file) &&
+    Number.isInteger(value.address) && Number(value.address) >= 0 &&
+    Number.isInteger(value.size) && Number(value.size) > 0 &&
+    typeof value.sha256 === 'string' && /^[a-f0-9]{64}$/.test(value.sha256);
+}
+
+function parseFirmwareManifest(value: unknown): FirmwareManifest {
+  if (
+    !isRecord(value) ||
+    value.format !== 'aulabot-firmware' ||
+    value.formatVersion !== 2 ||
+    typeof value.firmwareVersion !== 'string' ||
+    value.eraseAll !== false ||
+    value.flashSize !== 'keep' ||
+    value.flashMode !== 'keep' ||
+    value.flashFreq !== 'keep' ||
+    !isRecord(value.boards)
+  ) {
+    throw new Error('El manifiesto de firmware no es válido.');
+  }
+
+  const boards = {} as Record<ChipFamily, BoardFirmware>;
+  for (const family of CHIP_FAMILIES) {
+    const board = value.boards[family];
+    if (
+      !isRecord(board) ||
+      typeof board.board !== 'string' ||
+      !Array.isArray(board.images) ||
+      board.images.length !== 4 ||
+      !board.images.every(isFirmwareImage)
+    ) {
+      throw new Error(`El manifiesto de firmware no contiene imágenes válidas para ${family}.`);
+    }
+    boards[family] = { board: board.board, images: board.images };
+  }
+
+  return {
+    format: 'aulabot-firmware',
+    formatVersion: 2,
+    firmwareVersion: value.firmwareVersion,
+    eraseAll: false,
+    flashSize: 'keep',
+    flashMode: 'keep',
+    flashFreq: 'keep',
+    boards,
+  };
 }
 
 export function bytesToBinaryString(bytes: Uint8Array): string {
@@ -36,23 +95,15 @@ async function sha256Bytes(bytes: Uint8Array): Promise<string> {
   return Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
-async function loadFirmwareBundle(): Promise<{ manifest: FirmwareManifest; files: string[] }> {
+async function loadFirmwareManifest(): Promise<FirmwareManifest> {
   const manifestResponse = await fetch('/firmware/manifest.json');
   if (!manifestResponse.ok) throw new Error('No se encontró el firmware AulaBot empaquetado.');
-  const manifest = await manifestResponse.json() as FirmwareManifest;
-  if (
-    manifest.format !== 'aulabot-firmware' ||
-    manifest.formatVersion !== 1 ||
-    manifest.chip !== 'ESP32' ||
-    manifest.eraseAll !== false ||
-    !Array.isArray(manifest.images) ||
-    manifest.images.length !== 4
-  ) {
-    throw new Error('El manifiesto de firmware no es válido.');
-  }
+  return parseFirmwareManifest(await manifestResponse.json() as unknown);
+}
 
+async function loadFirmwareImages(images: FirmwareImage[]): Promise<string[]> {
   const files: string[] = [];
-  for (const image of manifest.images) {
+  for (const image of images) {
     const response = await fetch(`/firmware/${encodeURIComponent(image.file)}`);
     if (!response.ok) throw new Error(`No se pudo cargar ${image.file}.`);
     const bytes = new Uint8Array(await response.arrayBuffer());
@@ -61,7 +112,7 @@ async function loadFirmwareBundle(): Promise<{ manifest: FirmwareManifest; files
     }
     files.push(bytesToBinaryString(bytes));
   }
-  return { manifest, files };
+  return files;
 }
 
 export async function flashFirmware(
@@ -70,10 +121,8 @@ export async function flashFirmware(
   onLog: (message: string) => void,
 ): Promise<{ firmwareVersion: string; port: SerialPort }> {
   if (!('serial' in navigator)) throw new Error('Este navegador no permite flashear por USB. Usá Chrome o Edge de escritorio.');
-  const { manifest, files } = await loadFirmwareBundle();
+  const manifest = await loadFirmwareManifest();
   const serialTransport = new Transport(port, false);
-  const sizes = manifest.images.map((image) => image.size);
-  const totalSize = sizes.reduce((sum, size) => sum + size, 0);
   const terminal = {
     clean: () => {},
     writeLine: (message: string) => onLog(message),
@@ -91,10 +140,15 @@ export async function flashFirmware(
   try {
     onLog('Conectando con el ESP32. Si no entra en modo de arranque, mantené BOOT y reintentá.');
     const detectedChip = await loader.main();
-    if (loader.chip.CHIP_NAME !== 'ESP32') {
-      throw new Error(`La placa detectada (${detectedChip}) no es compatible con este firmware ESP32.`);
+    const chipFamily = loader.chip.CHIP_NAME;
+    if (!isChipFamily(chipFamily)) {
+      throw new Error(`La placa detectada (${detectedChip}) no es compatible con el firmware AulaBot.`);
     }
-    const fileArray = manifest.images.map((image, index) => ({
+    const board = manifest.boards[chipFamily];
+    const files = await loadFirmwareImages(board.images);
+    const sizes = board.images.map((image) => image.size);
+    const totalSize = sizes.reduce((sum, size) => sum + size, 0);
+    const fileArray = board.images.map((image, index) => ({
       address: image.address,
       data: files[index],
     }));
@@ -112,7 +166,7 @@ export async function flashFirmware(
       },
     });
     onProgress(100);
-    onLog(`Firmware AulaBot ${manifest.firmwareVersion} instalado. Reiniciando la placa.`);
+    onLog(`Firmware AulaBot ${manifest.firmwareVersion} para ${chipFamily} instalado. Reiniciando la placa.`);
     await loader.after('hard_reset');
     return { firmwareVersion: manifest.firmwareVersion, port };
   } finally {

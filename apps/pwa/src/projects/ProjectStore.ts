@@ -1,4 +1,10 @@
-import { configSchema, type Config } from '@aulabot/schema';
+import {
+  configSchema,
+  DEFAULT_BOARD_PROFILE_ID,
+  isBoardProfileId,
+  type BoardProfileId,
+  type Config,
+} from '@aulabot/schema';
 
 const STORAGE_KEY = 'aulabot.projects.v1';
 
@@ -10,6 +16,7 @@ export interface ProjectRecord {
   createdAt: string;
   updatedAt: string;
   config: Config;
+  boardProfileId: BoardProfileId;
   editorLayout?: CircuitEditorLayout;
 }
 
@@ -36,6 +43,11 @@ function parseProject(value: unknown): ProjectRecord {
   if (!value || typeof value !== 'object') throw new Error('proyecto_invalido');
   const project = value as Partial<ProjectRecord>;
   const parsedConfig = configSchema.safeParse(project.config);
+  const boardProfileId = project.boardProfileId === undefined
+    ? DEFAULT_BOARD_PROFILE_ID
+    : isBoardProfileId(project.boardProfileId)
+      ? project.boardProfileId
+      : undefined;
   if (
     project.format !== 'aulabot-project' ||
     project.formatVersion !== 1 ||
@@ -43,13 +55,15 @@ function parseProject(value: unknown): ProjectRecord {
     typeof project.projectName !== 'string' ||
     typeof project.createdAt !== 'string' ||
     typeof project.updatedAt !== 'string' ||
-    !parsedConfig.success
+    !parsedConfig.success ||
+    !boardProfileId
   ) {
     throw new Error('proyecto_invalido');
   }
   return {
     ...project,
     config: parsedConfig.data,
+    boardProfileId,
     editorLayout: parseEditorLayout(project.editorLayout),
   } as ProjectRecord;
 }
@@ -101,7 +115,7 @@ export class ProjectStore {
     return value.map(parseProject);
   }
 
-  create(projectName: string): ProjectRecord {
+  create(projectName: string, boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): ProjectRecord {
     const name = projectName.trim();
     if (!name) throw new Error('nombre_requerido');
     const now = new Date().toISOString();
@@ -113,12 +127,13 @@ export class ProjectStore {
       createdAt: now,
       updatedAt: now,
       config: createEmptyConfig(name),
+      boardProfileId,
     };
     this.write([...this.list(), project]);
     return project;
   }
 
-  createFromConfig(config: Config): ProjectRecord {
+  createFromConfig(config: Config, boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): ProjectRecord {
     const projects = this.list();
     const baseName = config.device.name.trim() || 'Proyecto del ESP32';
     const now = new Date().toISOString();
@@ -130,6 +145,7 @@ export class ProjectStore {
       createdAt: now,
       updatedAt: now,
       config,
+      boardProfileId,
     });
     this.write([...projects, project]);
     return project;

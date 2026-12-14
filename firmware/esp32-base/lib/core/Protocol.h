@@ -2,6 +2,7 @@
 #include <string>
 
 struct DeviceState {
+    std::string chipFamily = "ESP32";
     bool configLoaded = false;
     bool storageReady = false;
     bool safeMode = false;

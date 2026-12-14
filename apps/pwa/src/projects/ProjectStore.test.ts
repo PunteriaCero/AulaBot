@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { DEFAULT_BOARD_PROFILE_ID } from '@aulabot/schema';
 import { ProjectStore } from './ProjectStore';
 
 class MemoryStorage {
@@ -53,5 +54,20 @@ describe('ProjectStore', () => {
       ...project,
       editorLayout: { button: { x: 1200, y: 240 } },
     })).toThrow('proyecto_invalido');
+  });
+
+  it('persists the selected board and defaults old project files to the classic board', () => {
+    const store = new ProjectStore(new MemoryStorage());
+    const project = store.create('Placa S3');
+    const saved = store.save({
+      ...project,
+      boardProfileId: 'esp32-s3-devkitc-1-v1-1-n16r8',
+    });
+
+    expect(store.get(project.projectId)?.boardProfileId).toBe('esp32-s3-devkitc-1-v1-1-n16r8');
+
+    const legacy = store.importProject(JSON.stringify({ ...saved, boardProfileId: undefined }));
+    expect(legacy.boardProfileId).toBe('esp32-devkitc-v4');
+    expect(legacy.boardProfileId).toBe(DEFAULT_BOARD_PROFILE_ID);
   });
 });

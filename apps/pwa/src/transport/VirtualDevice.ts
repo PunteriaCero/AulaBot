@@ -1,4 +1,10 @@
-import { validateConfig, type Config } from '@aulabot/schema';
+import {
+  DEFAULT_BOARD_PROFILE_ID,
+  getBoardProfile,
+  validateConfig,
+  type BoardProfileId,
+  type Config,
+} from '@aulabot/schema';
 import { sha256Hex } from '../projects/hash';
 
 export interface VirtualDeviceHandler {
@@ -6,7 +12,7 @@ export interface VirtualDeviceHandler {
   setButtonPressed(pressed: boolean): void;
 }
 
-export function createVirtualDevice(): VirtualDeviceHandler {
+export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): VirtualDeviceHandler {
   let config: Config | undefined;
   let configHash: string | undefined;
   let storageReady = true;
@@ -30,6 +36,7 @@ export function createVirtualDevice(): VirtualDeviceHandler {
           ok: true,
           fw: '0.0.2',
           schemaVersion: '1.0',
+          chipFamily: getBoardProfile(boardProfileId).family,
           configLoaded: Boolean(config),
           storageReady,
           safeMode,
@@ -51,7 +58,7 @@ export function createVirtualDevice(): VirtualDeviceHandler {
         return JSON.stringify({ ok: true });
       case 'set_config': {
         if (!storageReady) return JSON.stringify({ ok: false, error: 'storage_error' });
-        const validation = validateConfig(request.config);
+        const validation = validateConfig(request.config, boardProfileId);
         if (!validation.ok) return JSON.stringify({ ok: false, error: 'invalid_config' });
         if (
           validation.config.peripherals.filter((item) => item.type === 'button').length !== 1 ||

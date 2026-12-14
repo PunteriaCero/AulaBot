@@ -1,4 +1,11 @@
-import { checkPin, type Config } from '@aulabot/schema';
+import {
+  checkPin,
+  getBoardProfile,
+  type BoardHeaderPin,
+  type BoardProfile,
+  type BoardProfileId,
+  type Config,
+} from '@aulabot/schema';
 import type { CircuitEditorLayout, ProjectRecord } from '../projects/ProjectStore';
 
 export type CircuitComponentType = 'button' | 'led';
@@ -24,9 +31,35 @@ function componentPosition(layout: CircuitEditorLayout | undefined, type: Circui
   return layout?.[type] ?? DEFAULT_POSITIONS[type];
 }
 
-function pinPosition(pin: number): CircuitPosition {
-  const sideIndex = pin < 20 ? pin : pin - 20;
-  return { x: pin < 20 ? 360 : 640, y: 88 + sideIndex * 18.5 };
+function headerPinPosition(
+  profile: BoardProfile,
+  headerIndex: number,
+  pinIndex: number,
+): CircuitPosition {
+  const maxRows = Math.max(...profile.headers.map((header) => header.pins.length));
+  const spacing = Math.min(18.5, 350 / Math.max(1, maxRows - 1));
+  return {
+    x: headerIndex === 0 ? 360 : 640,
+    y: 88 + pinIndex * spacing,
+  };
+}
+
+function pinPosition(pin: number, profile: BoardProfile): CircuitPosition | undefined {
+  for (let headerIndex = 0; headerIndex < profile.headers.length; headerIndex++) {
+    const header = profile.headers[headerIndex];
+    const pinIndex = header.pins.findIndex((headerPin) => headerPin.gpio === pin);
+    if (pinIndex >= 0) return headerPinPosition(profile, headerIndex, pinIndex);
+  }
+  return undefined;
+}
+
+function groundPosition(profile: BoardProfile): CircuitPosition | undefined {
+  for (let headerIndex = 0; headerIndex < profile.headers.length; headerIndex++) {
+    const header = profile.headers[headerIndex];
+    const pinIndex = header.pins.findIndex((headerPin) => headerPin.label === 'GND');
+    if (pinIndex >= 0) return headerPinPosition(profile, headerIndex, pinIndex);
+  }
+  return undefined;
 }
 
 function signalTerminal(position: CircuitPosition): CircuitPosition {
@@ -37,21 +70,22 @@ function groundTerminal(position: CircuitPosition): CircuitPosition {
   return { x: position.x < 500 ? position.x - 64 : position.x + 64, y: position.y };
 }
 
-function signalPath(pin: number, position: CircuitPosition): string {
-  const start = pinPosition(pin);
+function signalPath(pin: number, position: CircuitPosition, profile: BoardProfile): string | undefined {
+  const start = pinPosition(pin, profile);
+  if (!start) return undefined;
   const end = signalTerminal(position);
-  const sameSide = (pin < 20) === (position.x < 500);
+  const sameSide = (start.x < 500) === (position.x < 500);
   if (!sameSide) return `M ${start.x} ${start.y} C ${start.x} 22, ${end.x} 22, ${end.x} ${end.y}`;
-  const direction = pin < 20 ? -1 : 1;
+  const direction = start.x < 500 ? -1 : 1;
   return `M ${start.x} ${start.y} C ${start.x + direction * 55} ${start.y}, ${end.x - direction * 45} ${end.y}, ${end.x} ${end.y}`;
 }
 
-function groundPath(position: CircuitPosition): string {
-  const leftSide = position.x < 500;
+function groundPath(position: CircuitPosition, profile: BoardProfile): string | undefined {
+  const end = groundPosition(profile);
+  if (!end) return undefined;
   const start = groundTerminal(position);
-  const end = { x: leftSide ? 360 : 640, y: 482 };
-  const direction = leftSide ? -1 : 1;
-  return `M ${start.x} ${start.y} C ${start.x + direction * 45} ${start.y}, ${end.x + direction * 45} ${end.y}, ${end.x} ${end.y}`;
+  const direction = start.x < 500 ? -1 : 1;
+  return `M ${start.x} ${start.y} C ${start.x + direction * 45} ${start.y}, ${end.x - direction * 45} ${end.y}, ${end.x} ${end.y}`;
 }
 
 function componentMarkup(
@@ -111,39 +145,64 @@ function componentMarkup(
     </g>`;
 }
 
-function componentWiresMarkup(type: CircuitComponentType, position: CircuitPosition, config: Config): string {
+function componentWiresMarkup(
+  type: CircuitComponentType,
+  position: CircuitPosition,
+  config: Config,
+  profile: BoardProfile,
+): string {
   const peripheral = config.peripherals.find((item) => item.type === type);
   if (!peripheral) return '';
+  const signal = signalPath(peripheral.pins.signal, position, profile);
+  const ground = groundPath(position, profile);
   return `
-    <path class="circuit-wire signal-wire" data-circuit-wire="${type}" data-pin="${peripheral.pins.signal}" d="${signalPath(peripheral.pins.signal, position)}" />
-    <path class="circuit-wire ground-wire" data-ground-wire="${type}" d="${groundPath(position)}" />`;
+    ${signal ? `<path class="circuit-wire signal-wire" data-circuit-wire="${type}" data-pin="${peripheral.pins.signal}" d="${signal}" />` : ''}
+    ${ground ? `<path class="circuit-wire ground-wire" data-ground-wire="${type}" d="${ground}" />` : ''}`;
 }
 
-function pinMarkup(pin: number, selectedWire: CircuitComponentType | undefined, config: Config): string {
+function pinMarkup(
+  headerPin: BoardHeaderPin,
+  headerIndex: number,
+  pinIndex: number,
+  profileId: BoardProfileId,
+  selectedWire: CircuitComponentType | undefined,
+  config: Config,
+): string {
+  const gpio = headerPin.gpio;
+  const position = headerPinPosition(getBoardProfile(profileId), headerIndex, pinIndex);
+  const pin = gpio ?? -1;
   const buttonConnected = config.peripherals.some((item) => item.type === 'button' && item.pins.signal === pin);
   const ledConnected = config.peripherals.some((item) => item.type === 'led' && item.pins.signal === pin);
-  const buttonIssue = checkPin(pin, 'input');
-  const ledIssue = checkPin(pin, 'output');
+  const buttonIssue = gpio === undefined ? 'not_available' : checkPin(gpio, 'input', profileId);
+  const ledIssue = gpio === undefined ? 'not_available' : checkPin(gpio, 'output', profileId);
   const issue = selectedWire === 'button' ? buttonIssue : selectedWire === 'led' ? ledIssue : null;
-  const forbidden = buttonIssue === 'forbidden' && ledIssue === 'forbidden';
+  const forbidden = gpio === undefined || (
+    buttonIssue !== null && buttonIssue !== 'strapping' &&
+    ledIssue !== null && ledIssue !== 'strapping'
+  );
   const blocked = selectedWire
     ? issue !== null && issue !== 'strapping'
     : forbidden;
   const strapping = buttonIssue === 'strapping' || ledIssue === 'strapping';
-  const selected = selectedWire && !blocked;
+  const selected = Boolean(selectedWire && !blocked);
+  const x = position.x;
+  const labelX = position.x < 500 ? 338 : 662;
+  const anchor = position.x < 500 ? 'end' : 'start';
+  const pinLabel = gpio === undefined
+    ? headerPin.label
+    : headerPin.label === `IO${gpio}` ? `GPIO${gpio}` : `${headerPin.label} / GPIO${gpio}`;
   const label = blocked
-    ? `GPIO${pin} prohibido para la memoria flash`
+    ? gpio === undefined
+      ? `${headerPin.label}, no es un GPIO seleccionable`
+      : `GPIO${gpio} no disponible en ${getBoardProfile(profileId).name}`
     : selectedWire
-      ? `Conectar a GPIO${pin}${strapping ? ', pin de arranque: requiere cuidado' : ''}`
-      : `GPIO${pin}${strapping ? ', pin de arranque: requiere cuidado' : ''}`;
-  const x = pin < 20 ? 360 : 640;
-  const labelX = pin < 20 ? 338 : 662;
-  const anchor = pin < 20 ? 'end' : 'start';
+      ? `Conectar a GPIO${gpio}${strapping ? ', pin de arranque: requiere cuidado' : ''}`
+      : `GPIO${gpio}${strapping ? ', pin de arranque: requiere cuidado' : ''}`;
   return `
-    <g class="gpio-pin ${buttonConnected || ledConnected ? 'gpio-connected' : ''} ${selected ? 'gpio-selectable' : ''} ${blocked ? 'gpio-blocked' : ''} ${strapping ? 'gpio-strapping' : ''}"
-       data-gpio="${pin}" tabindex="${blocked ? '-1' : '0'}" role="button" aria-disabled="${blocked}" aria-label="${label}">
-      <circle cx="${x}" cy="${pinPosition(pin).y}" r="7" />
-      <text x="${labelX}" y="${pinPosition(pin).y + 4}" text-anchor="${anchor}">GPIO${pin}</text>
+    <g class="gpio-pin ${gpio === undefined ? 'board-header-pin' : ''} ${buttonConnected || ledConnected ? 'gpio-connected' : ''} ${selected ? 'gpio-selectable' : ''} ${blocked ? 'gpio-blocked' : ''} ${strapping ? 'gpio-strapping' : ''}"
+       ${gpio === undefined ? '' : `data-gpio="${gpio}"`} tabindex="${blocked ? '-1' : '0'}" role="button" aria-disabled="${blocked}" aria-label="${label}">
+      <circle cx="${x}" cy="${position.y}" r="7" />
+      <text x="${labelX}" y="${position.y + 4}" text-anchor="${anchor}">${pinLabel}</text>
     </g>`;
 }
 
@@ -152,13 +211,21 @@ export function renderCircuitEditor(
   state: RuntimeDisplayState,
   selectedWire: CircuitComponentType | undefined,
 ): string {
+  const profile = getBoardProfile(project.boardProfileId);
   const positions = {
     button: componentPosition(project.editorLayout, 'button'),
     led: componentPosition(project.editorLayout, 'led'),
   };
   const hasButton = project.config.peripherals.some((item) => item.type === 'button');
   const hasLed = project.config.peripherals.some((item) => item.type === 'led');
-  const gpioPins = Array.from({ length: 40 }, (_, pin) => pinMarkup(pin, selectedWire, project.config)).join('');
+  const headerPins = profile.headers.map((header, headerIndex) =>
+    header.pins.map((headerPin, pinIndex) =>
+      pinMarkup(headerPin, headerIndex, pinIndex, profile.id, selectedWire, project.config),
+    ).join(''),
+  ).join('');
+  const headerNames = profile.headers.map((header, headerIndex) =>
+    `<text class="board-header-name" x="${headerIndex === 0 ? 360 : 640}" y="77" text-anchor="middle">${header.name}</text>`,
+  ).join('');
   const selectionHint = selectedWire
     ? `Ahora elegí un pin GPIO para el terminal SIG del ${selectedWire === 'button' ? 'botón' : 'LED'}.`
     : 'Elegí SIG en un componente y luego un GPIO para dibujar su conexión.';
@@ -173,10 +240,10 @@ export function renderCircuitEditor(
         <span class="muted">${selectionHint}</span>
       </div>
       <div class="circuit-canvas-scroll">
-        <svg class="circuit-canvas" viewBox="0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}" role="img" aria-label="Tablero de conexiones de la ESP32 con botón y LED">
+        <svg class="circuit-canvas" data-board-profile="${profile.id}" viewBox="0 0 ${VIEW_WIDTH} ${VIEW_HEIGHT}" role="img" aria-label="Tablero de conexiones de la ESP32 con botón y LED">
           <rect class="canvas-background" x="0" y="0" width="${VIEW_WIDTH}" height="${VIEW_HEIGHT}" rx="18" />
-          ${componentWiresMarkup('button', positions.button, project.config)}
-          ${componentWiresMarkup('led', positions.led, project.config)}
+          ${componentWiresMarkup('button', positions.button, project.config, profile)}
+          ${componentWiresMarkup('led', positions.led, project.config, profile)}
           <rect class="esp-board" x="380" y="56" width="240" height="420" rx="20" />
           <circle class="esp-mount-hole" cx="397" cy="73" r="6" />
           <circle class="esp-mount-hole" cx="603" cy="73" r="6" />
@@ -186,12 +253,12 @@ export function renderCircuitEditor(
             <path d="M 443 69 V 83 H 450 V 76 H 457 V 83 H 464 V 76 H 471 V 83 H 478 V 76 H 485 V 83 H 492 V 76 H 499 V 83 H 506 V 76 H 513 V 83 H 520 V 76 H 527 V 83 H 534 V 69" />
             <path d="M 439 67 H 538" />
           </g>
-          <text class="board-title" x="500" y="108" text-anchor="middle">AulaBot · ESP32</text>
+          <text class="board-title" x="500" y="108" text-anchor="middle">AulaBot · ${profile.family}</text>
           <rect class="esp-module" x="414" y="118" width="172" height="116" rx="10" />
           <rect class="esp-module-antenna" x="424" y="124" width="152" height="18" rx="3" />
           <path class="esp-module-trace" d="M 433 128 V 137 H 440 V 130 H 447 V 137 H 454 V 130 H 461 V 137 H 468 V 130 H 475 V 137 H 482 V 130 H 489 V 137 H 496 V 130 H 503 V 137 H 510 V 130 H 517 V 137 H 524 V 130 H 531 V 137 H 538 V 130 H 545 V 137 H 552 V 130 H 559 V 137 H 567" />
           <rect class="esp-module-shield" x="424" y="147" width="152" height="78" rx="6" />
-          <text class="board-module-label" x="500" y="181" text-anchor="middle">ESP-WROOM-32</text>
+          <text class="board-module-label" x="500" y="181" text-anchor="middle">${profile.module}</text>
           <text class="board-module-subtitle" x="500" y="199" text-anchor="middle">Wi-Fi · Bluetooth</text>
           <rect class="esp-chip" x="438" y="254" width="124" height="48" rx="7" />
           <text class="board-chip-label" x="500" y="275" text-anchor="middle">USB · UART</text>
@@ -207,11 +274,8 @@ export function renderCircuitEditor(
           <rect class="esp-usb-port" x="466" y="430" width="68" height="32" rx="6" />
           <rect class="esp-usb-insert" x="474" y="437" width="52" height="17" rx="3" />
           <path class="esp-usb-detail" d="M 489 442 V 449 M 500 442 V 449 M 511 442 V 449" />
-          ${gpioPins}
-          <path class="ground-rail" d="M 360 482 H 640" />
-          <circle class="ground-pin" cx="360" cy="482" r="8" />
-          <circle class="ground-pin" cx="640" cy="482" r="8" />
-          <text class="ground-label" x="500" y="508" text-anchor="middle">GND común</text>
+          ${headerNames}
+          ${headerPins}
           <text class="canvas-note" x="500" y="540" text-anchor="middle">Vista simplificada · confirmá los pines en tu placa</text>
           ${componentMarkup('button', positions.button, project.config, state, selectedWire)}
           ${componentMarkup('led', positions.led, project.config, state, selectedWire)}
@@ -247,12 +311,16 @@ export function updateCircuitComponentPosition(
   type: CircuitComponentType,
   position: CircuitPosition,
   config: Config,
+  boardProfileId: BoardProfileId,
 ): void {
   const group = svg.querySelector<SVGGElement>(`[data-circuit-component="${type}"]`);
   group?.setAttribute('transform', `translate(${position.x} ${position.y})`);
   const peripheral = config.peripherals.find((item) => item.type === type);
   const signalWire = svg.querySelector<SVGPathElement>(`[data-circuit-wire="${type}"]`);
   const groundWire = svg.querySelector<SVGPathElement>(`[data-ground-wire="${type}"]`);
-  if (peripheral && signalWire) signalWire.setAttribute('d', signalPath(peripheral.pins.signal, position));
-  if (groundWire) groundWire.setAttribute('d', groundPath(position));
+  const profile = getBoardProfile(boardProfileId);
+  const signal = peripheral ? signalPath(peripheral.pins.signal, position, profile) : undefined;
+  const ground = groundPath(position, profile);
+  if (signal && signalWire) signalWire.setAttribute('d', signal);
+  if (ground && groundWire) groundWire.setAttribute('d', ground);
 }

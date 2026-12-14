@@ -1,4 +1,20 @@
 import { z } from 'zod';
+import {
+  DEFAULT_BOARD_PROFILE_ID,
+  getBoardProfile,
+  type BoardProfileId,
+} from './boardProfiles';
+
+export {
+  BOARD_PROFILES,
+  CHIP_FAMILIES,
+  DEFAULT_BOARD_PROFILE_ID,
+  getBoardProfile,
+  getBoardProfileForFamily,
+  isBoardProfileId,
+  isChipFamily,
+} from './boardProfiles';
+export type { BoardHeader, BoardHeaderPin, BoardProfile, BoardProfileId, ChipFamily } from './boardProfiles';
 
 export const SCHEMA_VERSION = '1.0';
 export const MAX_PERIPHERALS = 20;
@@ -8,15 +24,23 @@ export const MAX_AUTOMATIONS = 30;
 export const FORBIDDEN_PINS = [6, 7, 8, 9, 10, 11] as const;
 export const STRAPPING_PINS = [0, 2, 5, 12, 15] as const;
 export const INPUT_ONLY_PINS = [34, 35, 36, 37, 38, 39] as const;
-const MAX_GPIO = 39;
+const MAX_GPIO = 48;
 
-export type PinIssue = 'out_of_range' | 'forbidden' | 'input_only' | 'strapping';
+export type PinIssue = 'out_of_range' | 'not_available' | 'forbidden' | 'input_only' | 'strapping';
 
-export function checkPin(pin: number, direction: 'input' | 'output'): PinIssue | null {
+export function checkPin(
+  pin: number,
+  direction: 'input' | 'output',
+  boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
+): PinIssue | null {
   if (!Number.isInteger(pin) || pin < 0 || pin > MAX_GPIO) return 'out_of_range';
-  if ((FORBIDDEN_PINS as readonly number[]).includes(pin)) return 'forbidden';
-  if (direction === 'output' && (INPUT_ONLY_PINS as readonly number[]).includes(pin)) return 'input_only';
-  if ((STRAPPING_PINS as readonly number[]).includes(pin)) return 'strapping';
+  const profile = getBoardProfile(boardProfileId);
+  if (!profile.headers.some((header) => header.pins.some((headerPin) => headerPin.gpio === pin))) {
+    return 'not_available';
+  }
+  if (profile.forbiddenPins.includes(pin)) return 'forbidden';
+  if (direction === 'output' && profile.inputOnlyPins.includes(pin)) return 'input_only';
+  if (profile.strappingPins.includes(pin)) return 'strapping';
   return null;
 }
 
@@ -94,7 +118,10 @@ export interface ValidationIssue {
 }
 
 /** Valida estructura, ids únicos, referencias cruzadas y pines seguros. */
-export function validateConfig(input: unknown): { ok: true; config: Config } | { ok: false; issues: ValidationIssue[] } {
+export function validateConfig(
+  input: unknown,
+  boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
+): { ok: true; config: Config } | { ok: false; issues: ValidationIssue[] } {
   const parsed = configSchema.safeParse(input);
   if (!parsed.success) {
     return {
@@ -113,7 +140,7 @@ export function validateConfig(input: unknown): { ok: true; config: Config } | {
     ids.add(p.id);
     for (const [name, value] of Object.entries(p.pins)) {
       const direction = p.role === 'actuator' || name === 'trig' ? 'output' : 'input';
-      const issue = checkPin(value, direction);
+      const issue = checkPin(value, direction, boardProfileId);
       if (issue && issue !== 'strapping') {
         issues.push({ path: `peripherals.${i}.pins.${name}`, message: `pin ${value} no permitido (${issue})` });
       }

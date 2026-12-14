@@ -1,4 +1,16 @@
-import { checkPin, validateConfig, type Config, type Peripheral } from '@aulabot/schema';
+import {
+  BOARD_PROFILES,
+  checkPin,
+  DEFAULT_BOARD_PROFILE_ID,
+  getBoardProfileForFamily,
+  isBoardProfileId,
+  isChipFamily,
+  validateConfig,
+  type BoardProfileId,
+  type ChipFamily,
+  type Config,
+  type Peripheral,
+} from '@aulabot/schema';
 import './styles.css';
 import { ProjectStore, type CircuitEditorLayout, type ProjectRecord } from './projects/ProjectStore';
 import {
@@ -39,6 +51,7 @@ let teacherPlanLoaded = false;
 let activeDialog: 'device-info' | 'history' | undefined;
 let transport: SerialTransport | undefined;
 let connected = false;
+let detectedChipFamily: ChipFamily | undefined;
 let compatible = false;
 let connectionStatus: 'disconnected' | 'connecting' | 'connected' | 'outdated' | 'error' = 'disconnected';
 let storageReady = false;
@@ -151,6 +164,16 @@ function currentProject(): ProjectRecord | undefined {
   return currentProjectId ? store.get(currentProjectId) : undefined;
 }
 
+function detectedBoardProfileId(): BoardProfileId | undefined {
+  return detectedChipFamily ? getBoardProfileForFamily(detectedChipFamily).id : undefined;
+}
+
+function applyDetectedBoardProfile(project: ProjectRecord): ProjectRecord {
+  const profileId = detectedBoardProfileId();
+  if (!connected || !profileId || project.boardProfileId === profileId) return project;
+  return updateProject(project, project.config, project.editorLayout, profileId);
+}
+
 function setFeedback(message: string, kind: 'hint' | 'error' | 'warning' = 'hint') {
   feedback = message;
   feedbackKind = kind;
@@ -185,8 +208,11 @@ function mvpReady(config: Config): boolean {
     automation.cooldownMs === 0;
 }
 
-function configValidationMessage(config: Config): string {
-  const validation = validateConfig(config);
+function configValidationMessage(
+  config: Config,
+  boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
+): string {
+  const validation = validateConfig(config, boardProfileId);
   if (!validation.ok) return validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
   if (!mvpReady(validation.config)) return 'Agregá un botón y un LED válidos para enviar el proyecto.';
   return '';
@@ -216,8 +242,9 @@ function updateProject(
   project: ProjectRecord,
   config: Config,
   editorLayout: CircuitEditorLayout | undefined = project.editorLayout,
+  boardProfileId: BoardProfileId = project.boardProfileId,
 ): ProjectRecord {
-  const saved = store.save({ ...project, config, editorLayout });
+  const saved = store.save({ ...project, config, editorLayout, boardProfileId });
   loadedProjectIds.delete(project.projectId);
   runtimeStateAvailable = false;
   sensorPollingFailed = false;
@@ -225,14 +252,14 @@ function updateProject(
   return saved;
 }
 
-function nextSafePin(config: Config, type: CircuitComponentType): number {
+function nextSafePin(config: Config, type: CircuitComponentType, boardProfileId: BoardProfileId): number {
   const preferred = type === 'button' ? 26 : 25;
   const direction = type === 'button' ? 'input' : 'output';
   const candidates = [preferred, ...Array.from({ length: 40 }, (_, pin) => pin)];
   const pin = candidates.find((candidate, index) =>
     candidates.indexOf(candidate) === index &&
     !config.peripherals.some((item) => item.pins.signal === candidate) &&
-    checkPin(candidate, direction) === null,
+    checkPin(candidate, direction, boardProfileId) === null,
   );
   if (pin === undefined) throw new Error('No quedan pines seguros disponibles para este componente.');
   return pin;
@@ -244,7 +271,7 @@ function addCircuitComponent(type: CircuitComponentType, position?: CircuitPosit
   if (project.config.peripherals.some((item) => item.type === type)) {
     throw new Error(`El proyecto ya tiene ${type === 'button' ? 'un botón' : 'un LED'}.`);
   }
-  const pin = nextSafePin(project.config, type);
+  const pin = nextSafePin(project.config, type, project.boardProfileId);
   const peripheral: Peripheral = type === 'button'
     ? {
         id: 'boton',
@@ -275,7 +302,7 @@ function connectCircuitComponent(type: CircuitComponentType, pin: number): void 
   if (!project) throw new Error('Abrí un proyecto antes de conectar componentes.');
   const peripheral = project.config.peripherals.find((item) => item.type === type);
   if (!peripheral) throw new Error('Agregá el componente antes de conectarlo.');
-  const issue = checkPin(pin, type === 'button' ? 'input' : 'output');
+  const issue = checkPin(pin, type === 'button' ? 'input' : 'output', project.boardProfileId);
   if (issue && issue !== 'strapping') {
     throw new Error(`GPIO${pin} no es válido para ${type === 'button' ? 'un botón' : 'un LED'} (${issue}).`);
   }
@@ -320,6 +347,7 @@ function connect(t: SerialTransport): Promise<void> {
     try {
       loadedConfigHash = undefined;
       loadedProjectIds.clear();
+      detectedChipFamily = undefined;
       connectionStatus = 'connecting';
       connectionText = 'Conectando';
       automationPaused = undefined;
@@ -335,6 +363,7 @@ function connect(t: SerialTransport): Promise<void> {
       syncText = 'No verificable';
       t.onDisconnect(() => {
         connected = false;
+        detectedChipFamily = undefined;
         compatible = false;
         loadedConfigHash = undefined;
         loadedProjectIds.clear();
@@ -357,13 +386,19 @@ function connect(t: SerialTransport): Promise<void> {
         return;
       }
       const status = await sendToDevice(t, { cmd: 'get_status' });
+      detectedChipFamily = isChipFamily(status.chipFamily) ? status.chipFamily : undefined;
+      const activeProject = currentProject();
+      if (activeProject) applyDetectedBoardProfile(activeProject);
       compatible = status.fw === '0.0.2' && status.schemaVersion === '1.0';
       connectionStatus = compatible ? 'connected' : 'outdated';
       storageReady = status.storageReady === true;
       automationPaused = typeof status.safeMode === 'boolean' ? status.safeMode : undefined;
+      const familyStatus = detectedChipFamily
+        ? ` · ${detectedChipFamily} detectado`
+        : ' · no se pudo detectar la familia; elegi la placa manualmente';
       boardInfo = compatible
-        ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}`
-        : 'Puerto abierto, pero el firmware o el esquema no son compatibles.';
+        ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}${familyStatus}`
+        : `Puerto abierto, pero el firmware o el esquema no son compatibles.${familyStatus}`;
       syncText = 'No verificable';
       if (compatible) await checkSync();
       render();
@@ -448,7 +483,8 @@ async function downloadEspProject(): Promise<void> {
     if (response.ok !== true || !isRecord(response.config)) {
       throw new Error(`No se pudo leer la configuración del ESP32 (${String(response.error ?? 'respuesta_invalida')}).`);
     }
-    const validation = validateConfig(response.config);
+    const boardProfileId = detectedBoardProfileId() ?? DEFAULT_BOARD_PROFILE_ID;
+    const validation = validateConfig(response.config, boardProfileId);
     if (!validation.ok) {
       throw new Error(`La configuración del ESP32 no es válida: ${validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`);
     }
@@ -458,7 +494,7 @@ async function downloadEspProject(): Promise<void> {
     if (loadedProjectIds.size > 0) {
       feedback = 'La configuración ya coincide con un proyecto de la biblioteca; no se creó un duplicado.';
     } else {
-      const project = store.createFromConfig(validation.config);
+      const project = store.createFromConfig(validation.config, boardProfileId);
       await refreshLoadedProjectMatches();
       feedback = `Se descargó “${project.projectName}” desde el ESP32.`;
     }
@@ -501,7 +537,7 @@ async function sendProjectConfig(): Promise<void> {
   const project = currentProject();
   if (!project || !transport || !compatible) throw new Error('Conectá una placa compatible antes de enviar.');
   if (!storageReady) throw new Error('El almacenamiento de la placa no está inicializado. Confirmá su inicialización primero.');
-  const issue = configValidationMessage(project.config);
+  const issue = configValidationMessage(project.config, project.boardProfileId);
   if (issue) throw new Error(issue);
   if (!window.confirm(`Se reemplazará la configuración de la placa con “${project.projectName}”. La placa quedará pausada. ¿Continuar?`)) return;
   const response = await sendToDevice(transport, { cmd: 'set_config', config: project.config });
@@ -632,6 +668,7 @@ function circuitMarkup(project: ProjectRecord): string {
     <p class="eyebrow">Circuito</p>
     <h2>Armá tu circuito</h2>
     <p class="muted">Agregá componentes, arrastralos al tablero y conectá su terminal SIG a un GPIO.</p>
+    ${boardProfileSelectorMarkup(project)}
     ${renderCircuitEditor(project, {
       available: currentRuntimeStateAvailable(),
       buttonPressed: boardButtonPressed,
@@ -639,6 +676,27 @@ function circuitMarkup(project: ProjectRecord): string {
     }, selectedWirePeripheral)}
     ${ledControlMarkup(project)}
     ${ready ? '' : '<p class="muted">Agregá un botón y un LED para ver la automatización sugerida. Podés moverlos y cambiar sus conexiones cuando quieras.</p>'}`;
+}
+
+function boardProfileSelectorMarkup(project: ProjectRecord): string {
+  const selectedProfile = BOARD_PROFILES.find((profile) => profile.id === project.boardProfileId);
+  if (!selectedProfile) throw new Error('El proyecto tiene un perfil de placa desconocido.');
+  const selectorDisabled = connected && detectedChipFamily !== undefined;
+  const detectionStatus = detectedChipFamily
+    ? `${detectedChipFamily} detectado por el firmware.`
+    : connected
+      ? 'No se pudo identificar la familia; elegi la placa manualmente.'
+      : 'Se detectara la familia al conectar la placa.';
+  return `
+    <div class="board-profile-setting">
+      <label for="board-profile-select">Modelo de ESP32</label>
+      <select id="board-profile-select" data-field="board-profile" data-testid="board-profile-select" aria-describedby="board-profile-status" ${selectorDisabled ? 'disabled' : ''}>
+        ${BOARD_PROFILES.map((profile) => `
+          <option value="${profile.id}" ${profile.id === selectedProfile.id ? 'selected' : ''}>${escapeHtml(profile.name)} (${escapeHtml(profile.module)})</option>
+        `).join('')}
+      </select>
+      <span class="muted" id="board-profile-status">${detectionStatus}</span>
+    </div>`;
 }
 
 function runtimeStatusMarkup(): string {
@@ -694,7 +752,7 @@ function automationMarkup(project: ProjectRecord): string {
 }
 
 function projectStatusMarkup(project: ProjectRecord): string {
-  const validationIssue = configValidationMessage(project.config);
+  const validationIssue = configValidationMessage(project.config, project.boardProfileId);
   const hasEnabledAutomation = project.config.automations.some((automation) => automation.enabled);
   const canSync = connected && compatible && storageReady && syncText !== 'Sincronizada' && !validationIssue;
   const showSyncAction = !connected || !compatible || !storageReady || syncText !== 'Sincronizada';
@@ -754,7 +812,7 @@ function projectStatusMarkup(project: ProjectRecord): string {
 }
 
 function workspaceMarkup(project: ProjectRecord): string {
-  const validationIssue = configValidationMessage(project.config);
+  const validationIssue = configValidationMessage(project.config, project.boardProfileId);
   const tabMarkup = `
     <nav class="tabs" aria-label="Secciones del proyecto">
       <button class="${tab === 'circuit' ? 'active' : ''}" data-action="navigate" data-tab="circuit">Circuito</button>
@@ -1420,7 +1478,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'new-project') {
       const name = window.prompt('¿Cómo se va a llamar tu proyecto?', 'Mi primer robot');
       if (name === null) return;
-      const project = store.create(name);
+      const project = store.create(name, detectedBoardProfileId() ?? DEFAULT_BOARD_PROFILE_ID);
       currentProjectId = project.projectId;
       tab = 'circuit';
       runtimeStateAvailable = false;
@@ -1430,6 +1488,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       render();
     } else if (action === 'open-project') {
       currentProjectId = button.dataset.id;
+      const project = currentProject();
+      if (project) applyDetectedBoardProfile(project);
       tab = 'circuit';
       runtimeStateAvailable = false;
       selectedWirePeripheral = undefined;
@@ -1846,7 +1906,7 @@ root.addEventListener('pointermove', (event) => {
     y: pointer.y + draggingComponent.offset.y,
   });
   draggingComponent.position = position;
-  updateCircuitComponentPosition(svg, draggingComponent.type, position, project.config);
+  updateCircuitComponentPosition(svg, draggingComponent.type, position, project.config, project.boardProfileId);
 });
 
 root.addEventListener('pointerup', (event) => {
@@ -1889,13 +1949,20 @@ root.addEventListener('pointercancel', () => {
 
 root.addEventListener('change', async (event) => {
   const target = event.target;
-  if (!(target instanceof HTMLInputElement)) return;
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
   try {
     const project = currentProject();
-    if (target.dataset.field === 'device-name' && project) {
+    if (target.dataset.field === 'board-profile' && project) {
+      if (connected && detectedChipFamily) {
+        throw new Error('El perfil detectado no se puede cambiar mientras la placa esta conectada.');
+      }
+      if (!isBoardProfileId(target.value)) throw new Error('El perfil de placa seleccionado no es valido.');
+      updateProject(project, project.config, project.editorLayout, target.value);
+      render();
+    } else if (target.dataset.field === 'device-name' && project) {
       updateProject(project, { ...project.config, device: { ...project.config.device, name: target.value } });
       render();
-    } else if (target.dataset.field === 'rule-enabled' && project) {
+    } else if (target.dataset.field === 'rule-enabled' && project && target instanceof HTMLInputElement) {
       const automation = project.config.automations[0];
       if (automation) {
         updateProject(project, {
@@ -1904,9 +1971,10 @@ root.addEventListener('change', async (event) => {
         });
         render();
       }
-    } else if (target.id === 'import-file' && target.files?.[0]) {
+    } else if (target instanceof HTMLInputElement && target.id === 'import-file' && target.files?.[0]) {
       const imported = store.importProject(await target.files[0].text());
       currentProjectId = imported.projectId;
+      applyDetectedBoardProfile(imported);
       tab = 'circuit';
       runtimeStateAvailable = false;
       selectedWirePeripheral = undefined;

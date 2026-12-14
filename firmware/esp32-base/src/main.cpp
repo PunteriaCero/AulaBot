@@ -2,6 +2,10 @@
 #include <LittleFS.h>
 #include "Protocol.h"
 
+#ifndef AULABOT_CHIP_FAMILY
+#define AULABOT_CHIP_FAMILY "ESP32"
+#endif
+
 static DeviceState state;
 static String rx;
 static bool fsReady = false;
@@ -74,6 +78,7 @@ static void writeLed() {
 }
 
 void setup() {
+    state.chipFamily = AULABOT_CHIP_FAMILY;
     Serial.begin(115200);
     fsReady = LittleFS.begin(false);
     if (fsReady) {

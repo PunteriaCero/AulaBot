@@ -15,7 +15,7 @@
     "test:unit": "pnpm -r --if-present test:unit",
     "test:e2e": "pnpm --filter @aulabot/pwa test:e2e",
     "test:fw:native": "pio test -d firmware/esp32-base -e native",
-    "fw:build": "pio run -d firmware/esp32-base -e esp32dev",
+    "fw:build": "pio run -d firmware/esp32-base",
     "fw:upload": "pio run -d firmware/esp32-base -e esp32dev -t upload",
     "hw:ports": "pnpm --filter @aulabot/scripts hw:ports",
     "hw:test": "pnpm --filter @aulabot/scripts hw:test",

@@ -1,9 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function connectTestBoard(page: Page, failRuntimeReads = false): Promise<void> {
-  await page.evaluate(async (failRuntimeReads) => {
+async function connectTestBoard(
+  page: Page,
+  failRuntimeReads = false,
+  boardProfileId?: string,
+): Promise<void> {
+  await page.evaluate(async ({ failRuntimeReads, boardProfileId }) => {
     const w = window as any;
-    const device = w.__aulabot.createVirtualDevice();
+    const device = w.__aulabot.createVirtualDevice(boardProfileId);
     w.__aulabot.setButtonPressed = device.setButtonPressed;
     const transport = new w.__aulabot.VirtualSerialTransport((line: string) => {
       const request = JSON.parse(line);
@@ -13,7 +17,7 @@ async function connectTestBoard(page: Page, failRuntimeReads = false): Promise<v
       return device(line);
     });
     await w.__aulabot.useVirtual(transport);
-  }, failRuntimeReads);
+  }, { failRuntimeReads, boardProfileId });
 }
 
 async function connectOutdatedBoard(page: Page): Promise<void> {
@@ -100,6 +104,20 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await expect(page.getByTestId('connect-usb')).toContainText('Conectar');
   await page.getByTestId('communication-history').click();
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
+});
+
+test('selecciona el perfil detectado y bloquea el selector mientras está conectado', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto C3'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await expect(page.getByTestId('board-profile-select')).toHaveValue('esp32-devkitc-v4');
+
+  await connectTestBoard(page, false, 'esp32-c3-devkitm-1-v1-mini-1');
+
+  const selector = page.getByTestId('board-profile-select');
+  await expect(selector).toHaveValue('esp32-c3-devkitm-1-v1-mini-1');
+  await expect(selector).toBeDisabled();
 });
 
 test('anima el robot de la pantalla principal y respeta movimiento reducido', async ({ page }) => {
@@ -430,8 +448,12 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
   expect(manifest.firmwareVersion).toBe('0.0.2');
+  expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
-  expect(manifest.images).toHaveLength(4);
+  expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);
+  for (const board of Object.values(manifest.boards) as Array<{ images: unknown[] }>) {
+    expect(board.images).toHaveLength(4);
+  }
 });
 
 test('muestra la actualización de firmware en una pantalla guiada', async ({ page }) => {

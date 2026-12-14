@@ -48,10 +48,12 @@ void test_ping() {
 
 void test_get_status() {
     DeviceState st;
+    st.chipFamily = "ESP32-S3";
     st.safeMode = true;
     auto r = parse(handleCommand("{\"cmd\":\"get_status\"}", st, 1234));
     TEST_ASSERT_TRUE(r["ok"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("1.0", r["schemaVersion"] | "");
+    TEST_ASSERT_EQUAL_STRING("ESP32-S3", r["chipFamily"] | "");
     TEST_ASSERT_TRUE(r["safeMode"].as<bool>());
     TEST_ASSERT_EQUAL_UINT32(1234, r["uptimeMs"].as<uint32_t>());
 }
@@ -109,6 +111,24 @@ void test_set_config_persists_and_pauses() {
     TEST_ASSERT_EQUAL(25, st.ledPin);
     TEST_ASSERT_EQUAL_STRING(st.configHash.c_str(), response["configHash"] | "");
     TEST_ASSERT_EQUAL_STRING(st.configJson.c_str(), persistedConfig.c_str());
+}
+
+void test_configuration_uses_and_preserves_chip_family() {
+    DeviceState st;
+    st.chipFamily = "ESP32-C3";
+    persistSucceeded = true;
+    std::string c3Config = validConfig;
+    const size_t buttonPin = c3Config.find("\"signal\":26");
+    c3Config.replace(buttonPin, 11, "\"signal\":4");
+    const size_t ledPin = c3Config.find("\"signal\":25");
+    c3Config.replace(ledPin, 11, "\"signal\":5");
+    const std::string command = std::string("{\"cmd\":\"set_config\",\"config\":") + c3Config + "}";
+
+    JsonDocument response = parse(handleCommand(command, st, 0, persistConfig));
+    TEST_ASSERT_TRUE(response["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("ESP32-C3", st.chipFamily.c_str());
+    TEST_ASSERT_EQUAL(4, st.buttonPin);
+    TEST_ASSERT_EQUAL(5, st.ledPin);
 }
 
 void test_failed_persist_does_not_replace_state() {
@@ -235,6 +255,7 @@ int main(int, char**) {
     RUN_TEST(test_unknown_and_unimplemented);
     RUN_TEST(test_sha256_known_vector);
     RUN_TEST(test_set_config_persists_and_pauses);
+    RUN_TEST(test_configuration_uses_and_preserves_chip_family);
     RUN_TEST(test_failed_persist_does_not_replace_state);
     RUN_TEST(test_configuration_rejects_forbidden_and_input_only_output_pins);
     RUN_TEST(test_button_debounce_toggles_only_on_stable_press);

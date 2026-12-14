@@ -18,7 +18,7 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | cmd | Parámetros | Respuesta |
 |---|---|---|
 | `ping` | – | `{"ok":true,"pong":true}` |
-| `get_status` | – | `{"ok":true,"fw":"0.0.2","schemaVersion":"1.0","configLoaded":bool,"storageReady":bool,"safeMode":bool,"uptimeMs":n}` |
+| `get_status` | – | `{"ok":true,"fw":"0.0.2","schemaVersion":"1.0","chipFamily":"ESP32-S3",...}`; `chipFamily` indica el target del firmware (`ESP32`, `ESP32-S2`, `ESP32-S3`, `ESP32-C3` o `ESP32-C6`) |
 | `get_runtime_state` | – | `{"ok":true,"buttonPressed":bool,"ledOn":bool}`; requiere una configuración cargada |
 | `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio. Responde `{"ok":true,"configHash":"<sha256>"}` o `{"ok":false,"error":"<código>","detail":"..."}` |
 | `get_config` | – | `{"ok":true,"config":{...}}` |
@@ -41,7 +41,9 @@ El envío de `set_config` no inicia la automatización. La PWA requiere una acci
 
 `set_config` deja el dispositivo pausado. `safe_mode` con `enabled:true` apaga el LED y pausa; `enabled:false` permite ejecutar la regla. `test_actuator` asigna directamente `value` al LED configurado y no tiene autoapagado temporizado. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). `get_runtime_state` informa la lectura estable del botón y el estado lógico del LED que controla el firmware; la PWA consulta este comando mientras está sincronizada y conectada. Los errores de validación devuelven un código, no una confirmación con forma de éxito. `stream_sensors` y periféricos distintos de botón/LED responden `not_implemented`.
 
-El flasher web escribe solamente bootloader, tabla de particiones, `boot_app0` e imagen de aplicación en sus direcciones ESP32 conocidas; `eraseAll:false` preserva LittleFS. La PWA verifica el hash SHA-256 de cada artefacto antes de escribir y solicita confirmación explícita. No actualiza `config.json` ni inicia la automatización tras flashear.
+El flasher web detecta la familia del chip antes de escribir y selecciona su bundle de firmware. Escribe solamente bootloader, tabla de particiones, `boot_app0` e imagen de aplicación en sus direcciones conocidas; `eraseAll:false` preserva LittleFS. La PWA verifica el hash SHA-256 de cada artefacto antes de escribir y solicita confirmación explícita. No actualiza `config.json` ni inicia la automatización tras flashear.
+
+El `chipFamily` se compila en cada target del firmware y se informa en `get_status`; la configuración persistida no incluye el perfil de placa. El perfil seleccionado se guarda como metadato del proyecto en la PWA.
 
 ## `config.json` (schemaVersion 1.0)
 
@@ -75,12 +77,19 @@ En `reading_changed`, `value` puede ser numérico o booleano; para botones se us
 - `toggle_led` es una acción aditiva para el MVP; recibe `targetId` y solo admite un periférico `led` con rol `actuator`. No incrementa la versión del esquema.
 - Para el botón de la actividad MVP, `activeLow:true`, `internalPullup:true` y `debounceMs:50` describen el cableado y la lectura esperados. El tablero sugiere GPIO26 para el botón y GPIO25 para el LED; pueden cambiarse conectando el terminal SIG a otro GPIO válido.
 
-## Reglas de pines (ESP32 clásico)
+## Reglas de pines por familia
 
-- Prohibidos: GPIO 6–11 (flash SPI).
-- Strapping (advertir/evitar, incluyendo GPIO0 que suele conectarse a BOOT y GPIO2 aunque algunas placas conectan allí el LED integrado): 0, 2, 5, 12, 15.
-- Solo entrada: 34–39 (no válidos para actuadores ni `trig`).
-- Rango válido: 0–39.
+Las placas disponibles se representan por perfiles concretos en `packages/schema`. El diagrama muestra los headers en orden físico y la validación solo admite GPIO expuestos por el perfil activo.
+
+| Familia | Restricciones |
+|---|---|
+| ESP32 | GPIO 6–11 prohibidos (flash SPI); GPIO 34–39 solo entrada; GPIO 0, 2, 5, 12 y 15 son strapping. |
+| ESP32-S2 | GPIO 26 reservado por PSRAM; GPIO 46 solo entrada; GPIO 0 y 45 son strapping. |
+| ESP32-S3 | GPIO 35–37 reservados por PSRAM octal; GPIO 46 solo entrada; GPIO 0, 45 y 46 son strapping. |
+| ESP32-C3 | GPIO 2, 8 y 9 son strapping. |
+| ESP32-C6 | GPIO 4, 5, 8, 9 y 15 son strapping. |
+
+Los pines de strapping se advierten para evitar conflictos durante el arranque, pero no se bloquean automáticamente. El generador y el firmware rechazan pines no expuestos, reservados o incompatibles con entrada/salida.
 
 ## Límites
 

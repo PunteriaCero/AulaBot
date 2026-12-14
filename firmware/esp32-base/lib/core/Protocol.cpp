@@ -22,9 +22,24 @@ std::string error(const char* code, const char* detail = nullptr) {
     return serialize(res);
 }
 
-bool safePin(int pin, bool output) {
-    if (pin < 0 || pin > kMaxGpio || (pin >= 6 && pin <= 11)) return false;
-    if (output && pin >= 34) return false;
+bool pinExposed(int pin, const std::string& chipFamily) {
+    if (chipFamily == "ESP32") return pin <= kMaxGpio && pin != 37 && pin != 38;
+    if (chipFamily == "ESP32-S2") {
+        return (pin <= 17) || (pin >= 18 && pin <= 21) || pin == 26 || (pin >= 33 && pin <= 46);
+    }
+    if (chipFamily == "ESP32-S3") return pin <= 21 || (pin >= 35 && pin <= 48);
+    if (chipFamily == "ESP32-C3") return pin <= 10 || (pin >= 18 && pin <= 21);
+    if (chipFamily == "ESP32-C6") return pin <= 13 || (pin >= 15 && pin <= 23);
+    return false;
+}
+
+bool safePin(int pin, bool output, const std::string& chipFamily) {
+    if (pin < 0 || pin > 48 || !pinExposed(pin, chipFamily)) return false;
+    if (chipFamily == "ESP32" && pin >= 6 && pin <= 11) return false;
+    if (chipFamily == "ESP32-S2" && pin == 26) return false;
+    if (chipFamily == "ESP32-S3" && pin >= 35 && pin <= 37) return false;
+    if (chipFamily == "ESP32" && output && pin >= 34) return false;
+    if ((chipFamily == "ESP32-S2" || chipFamily == "ESP32-S3") && output && pin == 46) return false;
     return true;
 }
 
@@ -78,6 +93,7 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
     std::set<std::string> ids;
     std::set<int> usedPins;
     DeviceState next;
+    next.chipFamily = candidate.chipFamily;
     int buttonCount = 0;
     int ledCount = 0;
 
@@ -102,7 +118,7 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
                 return false;
             }
             int pin = -1;
-            if (!pins["signal"].is<int>() || (pin = pins["signal"].as<int>(), !safePin(pin, false))) {
+            if (!pins["signal"].is<int>() || (pin = pins["signal"].as<int>(), !safePin(pin, false, next.chipFamily))) {
                 errorCode = "pin_not_allowed";
                 return false;
             }
@@ -132,7 +148,7 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
                 return false;
             }
             int pin = -1;
-            if (!pins["signal"].is<int>() || (pin = pins["signal"].as<int>(), !safePin(pin, true))) {
+            if (!pins["signal"].is<int>() || (pin = pins["signal"].as<int>(), !safePin(pin, true, next.chipFamily))) {
                 errorCode = "pin_not_allowed";
                 return false;
             }
@@ -212,7 +228,7 @@ bool loadConfiguration(const std::string& configJson, DeviceState& state, std::s
         errorCode = "invalid_config";
         return false;
     }
-    DeviceState candidate;
+    DeviceState candidate = state;
     if (!buildConfiguration(config.as<JsonVariantConst>(), candidate, errorCode)) return false;
     candidate.configJson = configJson;
     candidate.configHash = sha256Hex(configJson);
@@ -261,6 +277,7 @@ std::string handleCommand(
         res["ok"] = true;
         res["fw"] = FW_VERSION;
         res["schemaVersion"] = "1.0";
+        res["chipFamily"] = state.chipFamily;
         res["configLoaded"] = state.configLoaded;
         res["storageReady"] = state.storageReady;
         res["safeMode"] = state.safeMode;
@@ -277,7 +294,7 @@ std::string handleCommand(
         res["ledOn"] = state.ledOn;
     } else if (std::string(cmd) == "set_config") {
         if (!req["config"].is<JsonObjectConst>()) return error("invalid_config");
-        DeviceState candidate;
+        DeviceState candidate = state;
         std::string errorCode;
         if (!buildConfiguration(req["config"].as<JsonVariantConst>(), candidate, errorCode)) {
             return error(errorCode.c_str());
