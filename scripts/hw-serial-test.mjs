@@ -49,7 +49,7 @@ function openMock() {
       const msg = JSON.parse(line);
       if (msg.cmd === 'ping') push(JSON.stringify({ ok: true, pong: true }));
       else if (msg.cmd === 'get_status')
-        push(JSON.stringify({ ok: true, fw: '0.0.1', schemaVersion: '1.0', configLoaded: false, safeMode: false, uptimeMs: 1 }));
+        push(JSON.stringify({ ok: true, fw: '0.0.2', schemaVersion: '1.0', configLoaded: false, safeMode: false, uptimeMs: 1 }));
       else push(JSON.stringify({ ok: false, error: 'unknown_cmd' }));
     },
     readLine: (ms) =>

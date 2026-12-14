@@ -10,6 +10,12 @@ export interface ProjectRecord {
   createdAt: string;
   updatedAt: string;
   config: Config;
+  editorLayout?: CircuitEditorLayout;
+}
+
+export interface CircuitEditorLayout {
+  button?: { x: number; y: number };
+  led?: { x: number; y: number };
 }
 
 type ProjectStorage = Pick<Storage, 'getItem' | 'setItem'>;
@@ -41,7 +47,38 @@ function parseProject(value: unknown): ProjectRecord {
   ) {
     throw new Error('proyecto_invalido');
   }
-  return { ...project, config: parsedConfig.data } as ProjectRecord;
+  return {
+    ...project,
+    config: parsedConfig.data,
+    editorLayout: parseEditorLayout(project.editorLayout),
+  } as ProjectRecord;
+}
+
+function parseEditorLayout(value: unknown): CircuitEditorLayout | undefined {
+  if (value === undefined) return undefined;
+  if (!value || typeof value !== 'object') throw new Error('proyecto_invalido');
+
+  const layout = value as Partial<CircuitEditorLayout>;
+  const result: CircuitEditorLayout = {};
+  for (const component of ['button', 'led'] as const) {
+    const position = layout[component];
+    if (position === undefined) continue;
+    if (
+      !position ||
+      typeof position.x !== 'number' ||
+      typeof position.y !== 'number' ||
+      !Number.isFinite(position.x) ||
+      !Number.isFinite(position.y) ||
+      position.x < 80 ||
+      position.x > 920 ||
+      position.y < 80 ||
+      position.y > 500
+    ) {
+      throw new Error('proyecto_invalido');
+    }
+    result[component] = { x: position.x, y: position.y };
+  }
+  return result;
 }
 
 export class ProjectStore {

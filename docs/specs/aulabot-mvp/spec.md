@@ -18,7 +18,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 |---|---|
 | Conexión Web Serial | Implementada; hardware real requiere prueba HIL |
 | Biblioteca local, borradores e importación/exportación | Implementados |
-| Asistente de circuito y formulario botón/LED | Implementados |
+| Tablero visual de circuito botón/LED y formulario de automatización | Implementados |
 | Pruebas individuales por serie | Implementadas para botón y LED |
 | `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
 | Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
@@ -27,8 +27,8 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 ### Incluido en el MVP
 
 - Biblioteca local con varios proyectos, guardado automático incluso de borradores incompletos, importación/exportación y operaciones básicas.
-- Asistente para iniciar un proyecto vacío y construir una actividad de botón + LED.
-- Selección editable de pines sugeridos, validación de seguridad y guía de cableado.
+- Tablero para agregar y arrastrar botón + LED, conectar terminales de señal a GPIO y guardar la distribución local.
+- Pines iniciales seguros (GPIO26 para botón, GPIO25 para LED), validación de seguridad y guía de cableado.
 - Pruebas independientes de los dos periféricos.
 - Un formulario guiado para crear una regla: **al presionar el botón, alternar el LED**.
 - Pruebas de la actividad en una ESP32 compatible; la PWA no ofrece un simulador funcional.
@@ -134,9 +134,9 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 ### 5.3 Asistente de circuito
 
 - El asistente crea un proyecto vacío y guía a agregar **un botón** y **un LED**. No precarga la automatización resuelta.
-- GPIO0 es la recomendación inicial para la señal del botón (BOOT en muchas placas ESP32 DevKit/WROOM) y GPIO2 para la señal del LED integrado en placas compatibles. Se pueden cambiar por pines compatibles. Ambos son pines de arranque especiales y debe mostrarse la advertencia correspondiente; mantener GPIO0 bajo durante un reinicio puede activar el modo de programación.
+- El tablero recomienda GPIO26 para la señal del botón y GPIO25 para el LED, y permite reconectarlos a pines compatibles. Los pines de arranque se identifican con una advertencia; los GPIO prohibidos o incompatibles no se pueden seleccionar.
 - Cableado esperado: LED con resistencia en serie y botón entre GPIO y GND usando pull-up interno. El botón es activo en bajo.
-- La guía actualiza el diagrama cuando cambian los pines.
+- El tablero actualiza los cables cuando cambian las conexiones y muestra el estado reportado por la placa cuando está conectada y sincronizada.
 - Si el pin es inválido, está ocupado o es incompatible con la dirección, se explica la corrección y no se permite validar/enviar.
 - Nunca se escanean pines ni se seleccionan por fuerza. Se aplican las reglas de [protocol-and-schema.md](../../protocol-and-schema.md).
 
@@ -215,7 +215,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 1. Un alumno puede crear un proyecto vacío, nombrarlo y encontrarlo luego en la biblioteca local.
 2. Los cambios se guardan automáticamente aunque el borrador todavía sea inválido o incompleto.
 3. La PWA se puede usar offline después de instalar/cargar sus recursos; conserva la biblioteca local y los recursos de firmware acordados.
-4. El asistente crea un circuito de botón y LED, recomienda GPIO0 para el botón y GPIO2 para el LED integrado en placas compatibles, y permite cambiar pines con validación segura y advertencia de pines de arranque.
+4. El tablero permite agregar y mover un botón y un LED, conecta SIG a GPIO26 y GPIO25 por defecto, y permite cambiar conexiones con validación segura y advertencias de pines de arranque.
 5. El alumno puede probar botón y LED por separado antes de crear la automatización.
 6. El formulario crea la regla botón presionado → `toggle_led`; el LED inicia apagado y una pulsación estable genera una sola alternancia.
 7. La prueba funcional requiere una ESP32 compatible; la PWA no muestra un modo simulador ni una opción de placa virtual. El transporte virtual existe solo en las pruebas automatizadas.

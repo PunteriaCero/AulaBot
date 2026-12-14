@@ -270,6 +270,11 @@ std::string handleCommand(
         res["configLoaded"] = state.configLoaded;
         if (state.configLoaded) res["configHash"] = state.configHash;
         else res["configHash"] = nullptr;
+    } else if (std::string(cmd) == "get_runtime_state") {
+        if (!state.configLoaded) return error("invalid_config");
+        res["ok"] = true;
+        res["buttonPressed"] = state.stableButtonPressed;
+        res["ledOn"] = state.ledOn;
     } else if (std::string(cmd) == "set_config") {
         if (!req["config"].is<JsonObjectConst>()) return error("invalid_config");
         DeviceState candidate;

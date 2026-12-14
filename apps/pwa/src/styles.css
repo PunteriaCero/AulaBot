@@ -93,6 +93,59 @@ p { line-height: 1.55; }
 .error { padding: 12px 14px; border-radius: 12px; background: #fff0eb; color: #9c3d2c; font-size: .9rem; }
 .wire-card { padding: 16px; border-radius: 14px; background: #f4f8f8; }
 .wire-card svg { display: block; width: 100%; max-height: 210px; }
+.circuit-editor { margin-top: 20px; }
+.component-palette { display: flex; align-items: center; flex-wrap: wrap; gap: 9px; margin-bottom: 12px; }
+.palette-title { color: var(--ink); font-weight: 700; }
+.component-palette .muted { flex-basis: 100%; font-size: .86rem; }
+.circuit-canvas-scroll { overflow: auto; border: 1px solid var(--line); border-radius: 16px; background: #f4f8f8; }
+.circuit-canvas { display: block; width: 100%; min-width: 860px; height: auto; touch-action: none; user-select: none; }
+.canvas-background { fill: #f4f8f8; }
+.esp-board { fill: #245873; stroke: #183c57; stroke-width: 3; }
+.esp-chip { fill: #152e3b; stroke: #80a2b1; stroke-width: 2; }
+.board-title, .board-chip-label { fill: white; font-size: 19px; font-weight: 700; }
+.board-subtitle { fill: #c5dbe2; font-size: 12px; letter-spacing: 3px; }
+.board-chip-label { fill: #b6d0d9; font-size: 14px; }
+.gpio-pin { cursor: pointer; }
+.gpio-pin circle { fill: #d3a64a; stroke: #fff3d4; stroke-width: 2; transition: fill .12s, r .12s; }
+.gpio-pin text { fill: #647988; font: 11px 'DM Sans', 'Segoe UI', sans-serif; cursor: pointer; }
+.gpio-pin.gpio-selectable circle { fill: var(--teal); stroke: white; }
+.gpio-pin.gpio-selectable:hover circle, .gpio-pin.gpio-selectable:focus circle { r: 10px; stroke: #f4c95d; stroke-width: 4; }
+.gpio-pin.gpio-connected circle { fill: #e8795b; }
+.gpio-pin.gpio-blocked { cursor: not-allowed; opacity: .38; }
+.gpio-pin.gpio-strapping text { fill: #f4c95d; }
+.circuit-wire { fill: none; stroke-width: 4; stroke-linecap: round; }
+.signal-wire { stroke: var(--teal); }
+.ground-wire, .ground-rail { stroke: #53606a; }
+.ground-rail { stroke-width: 5; }
+.ground-pin { fill: #53606a; stroke: white; stroke-width: 2; }
+.ground-label, .canvas-note { fill: var(--muted); font: 12px 'DM Sans', 'Segoe UI', sans-serif; }
+.circuit-component { cursor: grab; }
+.circuit-component:active { cursor: grabbing; }
+.component-body { fill: white; stroke: #9eb4bd; stroke-width: 2; filter: drop-shadow(0 3px 4px rgba(24,60,87,.12)); }
+.component-title { fill: var(--ink); font: 700 13px 'DM Sans', 'Segoe UI', sans-serif; letter-spacing: 1px; }
+.component-state { fill: var(--muted); font: 700 9px 'DM Sans', 'Segoe UI', sans-serif; letter-spacing: .5px; }
+.button-cap { fill: #e8795b; stroke: #a64e39; stroke-width: 3; transition: cy .12s; }
+.button-pressed .button-cap { fill: #bf513d; }
+.led-bulb { fill: #dce5e8; stroke: #869da6; stroke-width: 3; transition: fill .15s, filter .15s; }
+.led-on .led-bulb { fill: #f4c95d; stroke: #e8795b; filter: drop-shadow(0 0 10px #f4c95d); }
+.component-terminal { fill: #e8795b; stroke: white; stroke-width: 2; cursor: crosshair; }
+.component-terminal:focus, .wire-selected .signal-terminal { stroke: #f4c95d; stroke-width: 5; }
+.ground-terminal { fill: #53606a; cursor: default; }
+.terminal-label { fill: var(--muted); font: 700 8px 'DM Sans', 'Segoe UI', sans-serif; pointer-events: none; }
+.circuit-legend { display: flex; flex-wrap: wrap; gap: 14px 24px; padding: 12px 4px; color: var(--muted); font-size: .88rem; }
+.circuit-legend span { display: inline-flex; align-items: center; gap: 7px; }
+.legend-dot { width: 12px; height: 12px; border-radius: 50%; background: #e8795b; }
+.legend-dot.led-dot { background: #dce5e8; border: 1px solid #869da6; }
+.legend-dot.led-dot.is-on { background: #f4c95d; box-shadow: 0 0 8px #f4c95d; }
+.circuit-safety { margin-top: 4px; }
+.runtime-monitor { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
+.runtime-device { display: flex; align-items: center; gap: 11px; min-width: 145px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 13px; background: #fbfdfd; }
+.runtime-device strong, .runtime-device small { display: block; }
+.runtime-device small { margin-top: 2px; color: var(--muted); }
+.runtime-button-icon { width: 24px; height: 24px; border: 5px solid #e8795b; border-radius: 50%; background: #fff; }
+.runtime-button-icon.is-pressed { background: #e8795b; }
+.runtime-led-icon { width: 22px; height: 22px; border: 3px solid #869da6; border-radius: 50%; background: #dce5e8; }
+.runtime-led-icon.is-on { border-color: #e8795b; background: #f4c95d; box-shadow: 0 0 11px #f4c95d; }
 .action-line { display: flex; flex-wrap: wrap; gap: 9px; margin-top: 16px; }
 .rule-card { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 12px; margin: 20px 0; }
 .rule-part { min-height: 100px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }

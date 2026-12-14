@@ -1,7 +1,12 @@
 import { validateConfig, type Config } from '@aulabot/schema';
 import { sha256Hex } from '../projects/hash';
 
-export function createVirtualDevice() {
+export interface VirtualDeviceHandler {
+  (line: string): Promise<string>;
+  setButtonPressed(pressed: boolean): void;
+}
+
+export function createVirtualDevice(): VirtualDeviceHandler {
   let config: Config | undefined;
   let configHash: string | undefined;
   let storageReady = true;
@@ -9,7 +14,7 @@ export function createVirtualDevice() {
   let ledOn = false;
   let buttonPressed = false;
 
-  return async (line: string): Promise<string> => {
+  const handle = async (line: string): Promise<string> => {
     let request: Record<string, unknown>;
     try {
       request = JSON.parse(line) as Record<string, unknown>;
@@ -23,7 +28,7 @@ export function createVirtualDevice() {
       case 'get_status':
         return JSON.stringify({
           ok: true,
-          fw: '0.0.1',
+          fw: '0.0.2',
           schemaVersion: '1.0',
           configLoaded: Boolean(config),
           storageReady,
@@ -32,6 +37,9 @@ export function createVirtualDevice() {
         });
       case 'get_config_hash':
         return JSON.stringify({ ok: true, configLoaded: Boolean(config), configHash: configHash ?? null });
+      case 'get_runtime_state':
+        if (!config) return JSON.stringify({ ok: false, error: 'invalid_config' });
+        return JSON.stringify({ ok: true, buttonPressed, ledOn });
       case 'format_storage':
         if (request.confirm !== true) return JSON.stringify({ ok: false, error: 'invalid_config' });
         if (storageReady || config) return JSON.stringify({ ok: false, error: 'format_not_required' });
@@ -83,4 +91,17 @@ export function createVirtualDevice() {
         return JSON.stringify({ ok: false, error: 'unknown_cmd' });
     }
   };
+  handle.setButtonPressed = (pressed: boolean) => {
+    const wasPressed = buttonPressed;
+    buttonPressed = pressed;
+    if (
+      pressed &&
+      !wasPressed &&
+      !safeMode &&
+      config?.automations[0]?.enabled
+    ) {
+      ledOn = !ledOn;
+    }
+  };
+  return handle;
 }

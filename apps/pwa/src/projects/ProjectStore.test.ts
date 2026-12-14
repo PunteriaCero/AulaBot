@@ -25,4 +25,22 @@ describe('ProjectStore', () => {
     expect(() => store.importProject('{')).toThrow();
     expect(store.list()).toHaveLength(1);
   });
+
+  it('persists component positions and rejects positions outside the editor canvas', () => {
+    const store = new ProjectStore(new MemoryStorage());
+    const project = store.create('Tablero');
+    store.save({
+      ...project,
+      editorLayout: { button: { x: 180, y: 240 }, led: { x: 760, y: 360 } },
+    });
+
+    expect(store.get(project.projectId)?.editorLayout).toEqual({
+      button: { x: 180, y: 240 },
+      led: { x: 760, y: 360 },
+    });
+    expect(() => store.save({
+      ...project,
+      editorLayout: { button: { x: 1200, y: 240 } },
+    })).toThrow('proyecto_invalido');
+  });
 });

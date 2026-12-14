@@ -56,6 +56,27 @@ void test_get_status() {
     TEST_ASSERT_EQUAL_UINT32(1234, r["uptimeMs"].as<uint32_t>());
 }
 
+void test_get_runtime_state_reports_debounced_button_and_led() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+    updateButtonState(st, false, 0);
+    updateButtonState(st, true, 10);
+    updateButtonState(st, true, 60);
+
+    auto response = parse(handleCommand("{\"cmd\":\"get_runtime_state\"}", st, 60));
+    TEST_ASSERT_TRUE(response["ok"].as<bool>());
+    TEST_ASSERT_TRUE(response["buttonPressed"].as<bool>());
+    TEST_ASSERT_TRUE(response["ledOn"].as<bool>());
+}
+
+void test_get_runtime_state_requires_configuration() {
+    DeviceState st;
+    auto response = parse(handleCommand("{\"cmd\":\"get_runtime_state\"}", st, 0));
+    TEST_ASSERT_FALSE(response["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("invalid_config", response["error"] | "");
+}
+
 void test_bad_json() {
     DeviceState st;
     auto r = parse(handleCommand("{no es json", st, 0));
@@ -208,6 +229,8 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_ping);
     RUN_TEST(test_get_status);
+    RUN_TEST(test_get_runtime_state_reports_debounced_button_and_led);
+    RUN_TEST(test_get_runtime_state_requires_configuration);
     RUN_TEST(test_bad_json);
     RUN_TEST(test_unknown_and_unimplemented);
     RUN_TEST(test_sha256_known_vector);

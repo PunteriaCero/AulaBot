@@ -42,7 +42,7 @@ const images = [
 const manifest = {
   format: 'aulabot-firmware',
   formatVersion: 1,
-  firmwareVersion: '0.0.1',
+  firmwareVersion: '0.0.2',
   chip: 'ESP32',
   board: 'esp32dev',
   eraseAll: false,

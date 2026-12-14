@@ -10,16 +10,16 @@ Proyecto de plataforma educativa de robótica con ESP32 para alumnos de 8–14 a
 
 La PWA está pensada para que un alumno pueda pasar de una idea a un circuito que funciona, sin tener que configurar el ESP32 desde una consola. La interfaz debe explicar qué hacer en cada paso, mostrar el estado de la placa y traducir errores técnicos en instrucciones claras.
 
-> **Estado actual:** el flujo MVP está implementado: biblioteca local, asistente de botón/LED, formulario, pruebas de componentes con ESP32, sincronización y controles por serie, firmware autónomo y flasher web empaquetado para uso offline. Las pruebas E2E usan un transporte virtual interno; la operación física y el flasheo deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
+> **Estado actual:** el flujo MVP está implementado: biblioteca local, tablero visual de botón/LED, formulario de automatización, pruebas de componentes con ESP32, sincronización y controles por serie, estado en vivo y flasher web empaquetado para uso offline. Las pruebas E2E usan un transporte virtual interno; la operación física y el flasheo deben probarse en una placa compatible. El firmware del MVP soporta un botón, un LED y una regla `toggle_led`; los otros periféricos del esquema quedan para etapas posteriores.
 
 ### Recorrido del MVP
 
 1. **Biblioteca local.** Crear, continuar, renombrar, eliminar, importar y exportar proyectos; los borradores, incluso incompletos, se guardan automáticamente.
-2. **Asistente de circuito.** Empezar con un proyecto vacío y agregar botón y LED. La guía recomienda GPIO0 (BOOT en muchas placas ESP32 DevKit/WROOM) para el botón y GPIO2 para el LED integrado en placas compatibles, permite cambiarlos con validación y advierte que GPIO0 es un pin de arranque.
+2. **Tablero de circuito.** Empezar con un proyecto vacío, agregar botón y LED, arrastrarlos por el tablero y conectar su terminal de señal a pines GPIO. La guía usa GPIO26 para el botón y GPIO25 para el LED, permite cambiar conexiones y advierte sobre pines especiales.
 3. **Prueba individual.** Conectar una ESP32 compatible para leer el botón y controlar el LED por separado.
 4. **Automatización.** Crear con formulario la regla “al presionar el botón, alternar el LED”. El MVP admite una regla en la UI; bloques y código son etapas posteriores sobre el mismo `Config`.
 5. **Probar y transferir.** Conectar la ESP32 sin alterar el proyecto. La PWA valida firmware y configuración, compara `configHash`, muestra un resumen y pide confirmación antes de reemplazar la configuración de la placa.
-6. **Iniciar y observar.** Enviar e iniciar son acciones separadas. La placa ejecuta de forma autónoma aunque se desconecte USB.
+6. **Iniciar y observar.** Enviar e iniciar son acciones separadas. Con USB conectado, el tablero refleja el botón y el LED reportados por el firmware; la placa ejecuta de forma autónoma aunque se desconecte.
 7. **Preparar firmware.** Ante firmware incompatible, el MVP ofrece un paso explícito de flasheo con imagen incluida para uso offline, guía BOOT y protección de LittleFS.
 
 ```mermaid

@@ -25,7 +25,7 @@ flowchart LR
     subgraph Browser["Navegador del alumno"]
         UI["PWA: biblioteca y flujo guiado"]
         STORE["Biblioteca local: proyectos y borradores"]
-        PERIPH["Guía de circuito botón/LED"]
+        PERIPH["Tablero visual de circuito botón/LED"]
         EDITORS["Formulario MVP; bloques/código después"]
         APP["Casos de uso: validar, probar, sincronizar e iniciar"]
         SCHEMA["packages/schema: Config, validateConfig y checkPin"]
@@ -73,7 +73,7 @@ flowchart LR
 |---|---|
 | PWA | Presentar el flujo en pasos, explicar el cableado, gestionar proyectos y mostrar estado y errores comprensibles. |
 | Biblioteca local | Guardar automáticamente proyectos completos e incompletos, importarlos y exportarlos sin una nube. |
-| Editores | El formulario implementa el MVP; bloques y código posteriores modificarán el mismo `Config`. |
+| Editores | El tablero visual configura periféricos; el formulario implementa la regla MVP. Bloques y código posteriores modificarán el mismo `Config`. |
 | `packages/schema` | Definir tipos y validaciones compartidas para configuración, referencias, límites y pines. |
 | `SerialTransport` | Abstraer la lectura y escritura de líneas para Web Serial y permitir que las pruebas automatizadas inyecten un transporte. |
 | `WebSerialTransport` | Conectar con el puerto USB autorizado por el usuario desde un navegador compatible. |
@@ -209,17 +209,16 @@ sequenceDiagram
     Transport-->>UI: Resultado
     UI-->>Alumno: Mostrar lectura o confirmar acción
 
-    opt Monitoreo continuo
-        UI->>Transport: stream_sensors enabled=true
-        loop Mientras el monitoreo esté activo
-            Firmware-->>Transport: event=sensors con valores
-            Transport-->>UI: Evento de telemetría
-            UI-->>Alumno: Actualizar lecturas
-        end
+    loop Mientras esté conectado y sincronizado
+        UI->>Transport: get_runtime_state
+        Transport->>Firmware: Consultar botón estable y salida lógica del LED
+        Firmware-->>Transport: buttonPressed + ledOn
+        Transport-->>UI: Actualizar tablero visual
+        UI-->>Alumno: Mostrar estado de botón y LED
     end
 ```
 
-`set_config`, `get_config_hash`, `test_actuator`, `read_sensor` y `safe_mode` están implementados para el botón y el LED. `stream_sensors` y los periféricos posteriores todavía no están implementados.
+`set_config`, `get_config_hash`, `test_actuator`, `read_sensor`, `get_runtime_state` y `safe_mode` están implementados para el botón y el LED. `stream_sensors` y los periféricos posteriores todavía no están implementados.
 
 ## Errores, seguridad y estado visible
 
@@ -235,7 +234,8 @@ sequenceDiagram
 |---|---|
 | PWA con conexión USB por Web Serial | Implementada; uso físico requiere prueba HIL |
 | Biblioteca local, borradores, importación/exportación | Implementadas; guardado persistente en el navegador |
-| Asistente de circuito, validación de pines y formulario | Implementados para botón y LED |
+| Tablero visual con arrastre, conexiones GPIO y validación de pines | Implementado para botón y LED |
+| Estado visual en vivo de botón y LED | Implementado mediante `get_runtime_state` por serie |
 | Pruebas de componentes en ESP32 | Implementadas en PWA; validar en hardware compatible |
 | Protocolo `ping`, `get_status`, configuración y pruebas de periféricos | Implementado para el caso MVP |
 | `toggle_led`, `get_config_hash` y sincronización | Implementados; E2E con transporte virtual interno |

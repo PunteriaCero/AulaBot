@@ -69,7 +69,7 @@ export function defaultDevice(line: string): string {
     case 'ping':
       return JSON.stringify({ ok: true, pong: true });
     case 'get_status':
-      return JSON.stringify({ ok: true, fw: '0.0.1', schemaVersion: '1.0', configLoaded: false, safeMode: false, uptimeMs: 0 });
+      return JSON.stringify({ ok: true, fw: '0.0.2', schemaVersion: '1.0', configLoaded: false, safeMode: false, uptimeMs: 0 });
     default:
       return JSON.stringify({ ok: false, error: 'unknown_cmd' });
   }

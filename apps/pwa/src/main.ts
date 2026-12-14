@@ -1,6 +1,15 @@
-import { checkPin, validateConfig, type Config } from '@aulabot/schema';
+import { checkPin, validateConfig, type Config, type Peripheral } from '@aulabot/schema';
 import './styles.css';
-import { ProjectStore, type ProjectRecord } from './projects/ProjectStore';
+import { ProjectStore, type CircuitEditorLayout, type ProjectRecord } from './projects/ProjectStore';
+import {
+  clampCircuitPosition,
+  pointInCircuitSvg,
+  renderCircuitEditor,
+  updateCircuitComponentPosition,
+  type CircuitComponentType,
+  type CircuitPosition,
+  type RuntimeDisplayState,
+} from './circuit/CircuitBoard';
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
 import { sendCommand, type SerialTransport } from './transport/SerialTransport';
@@ -25,13 +34,23 @@ let feedback = '';
 let feedbackKind: 'hint' | 'error' | 'warning' = 'hint';
 let logs: string[] = [];
 let boardButtonPressed = false;
-let manualLedOn = false;
+let boardLedOn = false;
+let runtimeStateAvailable = false;
 let flashInProgress = false;
 let flashProgress = 0;
 let commandQueue: Promise<void> = Promise.resolve();
 let sensorPollingTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingBusy = false;
 let sensorPollingFailed = false;
+let selectedWirePeripheral: CircuitComponentType | undefined;
+let draggingPaletteComponent: { type: CircuitComponentType; pointerId: number } | undefined;
+let draggingComponent: {
+  type: CircuitComponentType;
+  projectId: string;
+  offset: CircuitPosition;
+  position: CircuitPosition;
+  pointerId: number;
+} | undefined;
 
 function sendToDevice(
   target: SerialTransport,
@@ -111,35 +130,6 @@ function configValidationMessage(config: Config): string {
   return '';
 }
 
-function createCircuit(config: Config, buttonPin: number, ledPin: number): Config {
-  const buttonIssue = checkPin(buttonPin, 'input');
-  const ledIssue = checkPin(ledPin, 'output');
-  if (buttonIssue && buttonIssue !== 'strapping') throw new Error(`El pin del botón no es válido (${buttonIssue}).`);
-  if (ledIssue && ledIssue !== 'strapping') throw new Error(`El pin del LED no es válido (${ledIssue}).`);
-  if (buttonPin === ledPin) throw new Error('El botón y el LED no pueden usar el mismo pin.');
-  return {
-    ...config,
-    peripherals: [
-      {
-        id: 'boton',
-        name: 'Botón',
-        type: 'button',
-        role: 'sensor',
-        pins: { signal: buttonPin },
-        config: { activeLow: true, internalPullup: true, debounceMs: 50 },
-      },
-      {
-        id: 'luz',
-        name: 'LED',
-        type: 'led',
-        role: 'actuator',
-        pins: { signal: ledPin },
-        config: { activeLow: false, pwm: false },
-      },
-    ],
-  };
-}
-
 function addAutomation(config: Config): Config {
   if (!config.peripherals.some((item) => item.id === 'boton' && item.type === 'button') ||
       !config.peripherals.some((item) => item.id === 'luz' && item.type === 'led')) {
@@ -160,10 +150,106 @@ function addAutomation(config: Config): Config {
   };
 }
 
-function updateProject(project: ProjectRecord, config: Config): ProjectRecord {
-  const saved = store.save({ ...project, config });
+function updateProject(
+  project: ProjectRecord,
+  config: Config,
+  editorLayout: CircuitEditorLayout | undefined = project.editorLayout,
+): ProjectRecord {
+  const saved = store.save({ ...project, config, editorLayout });
+  runtimeStateAvailable = false;
+  sensorPollingFailed = false;
   if (connected) syncText = 'Pendiente de envío';
   return saved;
+}
+
+function nextSafePin(config: Config, type: CircuitComponentType): number {
+  const preferred = type === 'button' ? 26 : 25;
+  const direction = type === 'button' ? 'input' : 'output';
+  const candidates = [preferred, ...Array.from({ length: 40 }, (_, pin) => pin)];
+  const pin = candidates.find((candidate, index) =>
+    candidates.indexOf(candidate) === index &&
+    !config.peripherals.some((item) => item.pins.signal === candidate) &&
+    checkPin(candidate, direction) === null,
+  );
+  if (pin === undefined) throw new Error('No quedan pines seguros disponibles para este componente.');
+  return pin;
+}
+
+function addCircuitComponent(type: CircuitComponentType, position?: CircuitPosition): void {
+  const project = currentProject();
+  if (!project) throw new Error('Abrí un proyecto antes de agregar componentes.');
+  if (project.config.peripherals.some((item) => item.type === type)) {
+    throw new Error(`El proyecto ya tiene ${type === 'button' ? 'un botón' : 'un LED'}.`);
+  }
+  const pin = nextSafePin(project.config, type);
+  const peripheral: Peripheral = type === 'button'
+    ? {
+        id: 'boton',
+        name: 'Botón',
+        type: 'button',
+        role: 'sensor',
+        pins: { signal: pin },
+        config: { activeLow: true, internalPullup: true, debounceMs: 50 },
+      }
+    : {
+        id: 'luz',
+        name: 'LED',
+        type: 'led',
+        role: 'actuator',
+        pins: { signal: pin },
+        config: { activeLow: false, pwm: false },
+      };
+  const editorLayout = {
+    ...project.editorLayout,
+    [type]: clampCircuitPosition(position ?? (type === 'button' ? { x: 820, y: 190 } : { x: 820, y: 360 })),
+  };
+  updateProject(project, { ...project.config, peripherals: [...project.config.peripherals, peripheral] }, editorLayout);
+  feedback = `${peripheral.name} agregado y conectado a GPIO${pin}.`;
+}
+
+function connectCircuitComponent(type: CircuitComponentType, pin: number): void {
+  const project = currentProject();
+  if (!project) throw new Error('Abrí un proyecto antes de conectar componentes.');
+  const peripheral = project.config.peripherals.find((item) => item.type === type);
+  if (!peripheral) throw new Error('Agregá el componente antes de conectarlo.');
+  const issue = checkPin(pin, type === 'button' ? 'input' : 'output');
+  if (issue && issue !== 'strapping') {
+    throw new Error(`GPIO${pin} no es válido para ${type === 'button' ? 'un botón' : 'un LED'} (${issue}).`);
+  }
+  if (project.config.peripherals.some((item) => item.id !== peripheral.id && item.pins.signal === pin)) {
+    throw new Error(`GPIO${pin} ya está conectado a otro componente.`);
+  }
+  const peripherals = project.config.peripherals.map((item) =>
+    item.id === peripheral.id ? { ...item, pins: { ...item.pins, signal: pin } } : item,
+  );
+  updateProject(project, { ...project.config, peripherals });
+  selectedWirePeripheral = undefined;
+  feedback = issue === 'strapping'
+    ? `Conexión guardada en GPIO${pin}. Atención: es un pin de arranque especial.`
+    : `Conexión guardada: ${peripheral.name} → GPIO${pin}.`;
+  feedbackKind = issue === 'strapping' ? 'warning' : 'hint';
+}
+
+function removeCircuitComponent(type: CircuitComponentType): void {
+  const project = currentProject();
+  if (!project) return;
+  const peripheral = project.config.peripherals.find((item) => item.type === type);
+  if (!peripheral) return;
+  const automation = project.config.automations.length > 0;
+  const message = automation
+    ? `¿Quitar ${peripheral.name} y la regla que lo usa?`
+    : `¿Quitar ${peripheral.name} del tablero?`;
+  if (!window.confirm(message)) return;
+  const editorLayout = { ...project.editorLayout };
+  delete editorLayout[type];
+  updateProject(project, {
+    ...project.config,
+    peripherals: project.config.peripherals.filter((item) => item.id !== peripheral.id),
+    automations: automation ? [] : project.config.automations,
+  }, editorLayout);
+  selectedWirePeripheral = undefined;
+  feedback = `${peripheral.name} quitado del tablero.`;
+  render();
 }
 
 function connect(t: SerialTransport): Promise<void> {
@@ -171,6 +257,7 @@ function connect(t: SerialTransport): Promise<void> {
     try {
       await t.connect();
       transport = t;
+      runtimeStateAvailable = false;
       connected = true;
       compatible = false;
       connectionText = 'Conectado';
@@ -179,6 +266,7 @@ function connect(t: SerialTransport): Promise<void> {
       t.onDisconnect(() => {
         connected = false;
         compatible = false;
+        runtimeStateAvailable = false;
         connectionText = 'Se desconectó el cable, revisá la conexión';
         boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
         syncText = 'No verificable';
@@ -193,7 +281,7 @@ function connect(t: SerialTransport): Promise<void> {
         return;
       }
       const status = await sendToDevice(t, { cmd: 'get_status' });
-      compatible = status.fw === '0.0.1' && status.schemaVersion === '1.0';
+      compatible = status.fw === '0.0.2' && status.schemaVersion === '1.0';
       storageReady = status.storageReady === true;
       boardInfo = compatible
         ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}`
@@ -280,65 +368,36 @@ function libraryMarkup(projects: ProjectRecord[]): string {
 }
 
 function circuitMarkup(project: ProjectRecord): string {
-  const button = project.config.peripherals.find((item) => item.type === 'button');
-  const led = project.config.peripherals.find((item) => item.type === 'led');
-  const buttonPin = button?.pins.signal ?? 0;
-  const ledPin = led?.pins.signal ?? 2;
-  const warning = checkPin(Number(buttonPin), 'input') === 'strapping' ||
-      checkPin(Number(ledPin), 'output') === 'strapping'
-    ? '<div class="warning">Uno de estos GPIO es un pin de arranque especial. Elegí otro si no tenés experiencia.</div>'
-    : '';
+  const hasButton = project.config.peripherals.some((item) => item.type === 'button');
+  const hasLed = project.config.peripherals.some((item) => item.type === 'led');
+  const ready = hasButton && hasLed;
   return `
-    <div class="grid-two">
-      <div>
-        <p class="eyebrow">Paso 1 de 3 · Circuito</p>
-        <h2>Armemos el botón y el LED</h2>
-        <p class="muted">Empezamos con dos componentes fáciles de probar. Los pines sugeridos se pueden cambiar.</p>
-        ${button && led ? `
-          <div class="form-row">
-            <label>Pin del botón
-              <input data-field="button-pin" type="number" min="0" max="39" value="${buttonPin}" />
-            </label>
-            <label>Pin del LED
-              <input data-field="led-pin" type="number" min="0" max="39" value="${ledPin}" />
-            </label>
-          </div>
-          <div class="hint" style="margin-top:12px">El botón usa pull-up interno y se conecta entre GPIO y GND. El LED necesita una resistencia en serie.</div>
-          ${warning}
-          <div class="action-line"><button class="secondary" data-action="save-pins">Guardar pines</button><button data-action="go-automation">Siguiente: crear regla →</button></div>
-        ` : `
-          <div class="form-row">
-            <label>GPIO para botón
-              <input data-field="new-button-pin" type="number" min="0" max="39" value="0" />
-            </label>
-            <label>GPIO para LED
-              <input data-field="new-led-pin" type="number" min="0" max="39" value="2" />
-            </label>
-          </div>
-          <div class="hint" style="margin-top:12px">Sugeridos: GPIO0 (BOOT en muchas placas ESP32 DevKit/WROOM) para el botón y GPIO2 para el LED integrado en placas compatibles. GPIO0 es un pin de arranque: verificá tu placa y soltá BOOT antes de reiniciar o encender. El proyecto queda guardado aunque todavía esté incompleto.</div>
-          ${warning}
-          <div class="action-line"><button class="primary" data-action="add-circuit">＋ Agregar botón y LED</button></div>
-        `}
+    <p class="eyebrow">Paso 1 de 3 · Circuito</p>
+    <h2>Armá tu circuito</h2>
+    <p class="muted">Agregá componentes, arrastralos al tablero y conectá su terminal SIG a un GPIO.</p>
+    ${renderCircuitEditor(project, {
+      available: runtimeStateAvailable,
+      buttonPressed: boardButtonPressed,
+      ledOn: boardLedOn,
+    }, selectedWirePeripheral)}
+    <div class="action-line">
+      <button data-action="go-automation" ${ready ? '' : 'disabled'}>Siguiente: crear regla →</button>
+    </div>
+    ${ready ? '' : '<p class="muted">Agregá un botón y un LED para continuar. Podés moverlos y cambiar sus conexiones cuando quieras.</p>'}`;
+}
+
+function runtimeStatusMarkup(): string {
+  const buttonState = runtimeStateAvailable ? (boardButtonPressed ? 'Presionado' : 'Suelto') : 'Sin lectura';
+  const ledState = runtimeStateAvailable ? (boardLedOn ? 'Encendido' : 'Apagado') : 'Sin lectura';
+  return `
+    <div class="runtime-monitor" aria-live="polite">
+      <div class="runtime-device" data-testid="runtime-button" data-pressed="${runtimeStateAvailable ? String(boardButtonPressed) : 'unknown'}">
+        <span class="runtime-button-icon ${runtimeStateAvailable && boardButtonPressed ? 'is-pressed' : ''}" aria-hidden="true"></span>
+        <span><strong>Botón</strong><small>${buttonState}</small></span>
       </div>
-      <div class="wire-card">
-        <h3>Guía rápida de cableado</h3>
-        <svg viewBox="0 0 420 190" role="img" aria-label="Diagrama de conexión de botón y LED">
-          <rect x="18" y="24" width="384" height="140" rx="18" fill="#e5eff0" />
-          <text x="42" y="52" fill="#183c57" font-size="16" font-weight="700">ESP32</text>
-          <rect x="45" y="66" width="95" height="75" rx="9" fill="#245873" />
-          <text x="65" y="98" fill="white" font-size="14">GPIO${buttonPin}</text>
-          <text x="65" y="124" fill="white" font-size="14">GPIO${ledPin}</text>
-          <path d="M140 91 H224 V72 H260" stroke="#0c8b83" stroke-width="4" fill="none" />
-          <path d="M140 118 H224 V136 H270" stroke="#e8795b" stroke-width="4" fill="none" />
-          <circle cx="285" cy="72" r="20" fill="#fff3d4" stroke="#d8ae47" stroke-width="4" />
-          <text x="314" y="77" fill="#183c57" font-size="13">Botón a GND</text>
-          <circle cx="286" cy="136" r="13" fill="#ffd34f" stroke="#d8ae47" stroke-width="3" />
-          <path d="M301 136 H320" stroke="#e8795b" stroke-width="4" />
-          <rect x="320" y="130" width="28" height="12" rx="3" fill="#b98254" />
-          <text x="354" y="141" fill="#183c57" font-size="13">resistencia</text>
-          <text x="183" y="177" fill="#647988" font-size="12">Compartir GND entre placa y componentes</text>
-        </svg>
-        <p class="muted">Usá una resistencia adecuada para proteger el LED. Nunca conectes el LED directamente a 3.3 V.</p>
+      <div class="runtime-device" data-testid="runtime-led" data-on="${runtimeStateAvailable ? String(boardLedOn) : 'unknown'}">
+        <span class="runtime-led-icon ${runtimeStateAvailable && boardLedOn ? 'is-on' : ''}" aria-hidden="true"></span>
+        <span><strong>LED</strong><small>${ledState}</small></span>
       </div>
     </div>`;
 }
@@ -386,11 +445,12 @@ function testMarkup(project: ProjectRecord): string {
   return `
     <p class="eyebrow">Paso 3 de 3 · Prueba</p>
     <h2>Probá el proyecto con tu ESP32</h2>
-    <p class="muted">Conectá una placa compatible por USB para probar el botón, controlar el LED y ejecutar la regla.</p>
+    <p class="muted">Conectá una placa compatible por USB para probar los componentes y ejecutar la regla. También podés ver su estado en el paso Circuito.</p>
     <div class="panel" style="padding:18px;margin-top:16px">
       <p class="status ${connected ? 'connected' : ''}">${escapeHtml(connectionText)}</p>
       <p id="board-info" class="muted">${escapeHtml(boardInfo)}</p>
       <p>Estado de sincronización: <strong>${escapeHtml(syncText)}</strong></p>
+      ${runtimeStatusMarkup()}
       <div class="action-line">
         <button data-action="connect-usb">Conectar por USB</button>
         <button class="secondary" data-action="ping" ${connected ? '' : 'disabled'}>Probar conexión</button>
@@ -404,12 +464,11 @@ function testMarkup(project: ProjectRecord): string {
       ${compatible && storageReady ? `
         <div class="action-line">
           <button class="secondary" data-action="read-button" ${buttonId && syncText === 'Sincronizada' ? '' : 'disabled'}>Leer botón</button>
-          <button class="secondary" data-action="toggle-test-led" ${ledId && syncText === 'Sincronizada' ? '' : 'disabled'}>Probar LED (${manualLedOn ? 'encendido' : 'apagado'})</button>
+          <button class="secondary" data-action="toggle-test-led" ${ledId && syncText === 'Sincronizada' ? '' : 'disabled'}>Probar LED (${boardLedOn ? 'encendido' : 'apagado'})</button>
           ${ready ? `<button data-action="send-config">Enviar proyecto</button>` : canPrepare ? `<button data-action="prepare-circuit">Preparar placa para pruebas</button>` : ''}
           <button class="primary" data-action="start-board" ${ready && syncText === 'Sincronizada' ? '' : 'disabled'}>Iniciar</button>
           <button class="secondary" data-action="pause-board">Pausar</button>
         </div>
-        <p>Entrada botón: <strong>${boardButtonPressed ? 'presionado' : 'suelto'}</strong></p>
       ` : ''}
       <div class="hint" style="margin-top:18px">
         <strong>Firmware AulaBot</strong>
@@ -509,14 +568,13 @@ function stopSensorPolling(): void {
 
 function refreshSensorPolling(): void {
   const project = currentProject();
-  const buttonId = project?.config.peripherals.find((item) => item.type === 'button')?.id;
   const shouldPoll = Boolean(
-    tab === 'test' &&
     connected &&
     compatible &&
     storageReady &&
     syncText === 'Sincronizada' &&
-    buttonId &&
+    project?.config.peripherals.some((item) => item.type === 'button') &&
+    project.config.peripherals.some((item) => item.type === 'led') &&
     !sensorPollingFailed,
   );
   if (!shouldPoll) {
@@ -525,20 +583,28 @@ function refreshSensorPolling(): void {
   }
   if (sensorPollingTimer) return;
   sensorPollingTimer = setInterval(async () => {
-    if (sensorPollingBusy || !transport || !buttonId) return;
+    if (sensorPollingBusy || !transport) return;
     sensorPollingBusy = true;
     try {
-      const response = await sendToDevice(transport, { cmd: 'read_sensor', id: buttonId }, 750);
-      if (response.ok !== true || typeof response.value !== 'boolean') {
-        throw new Error(`Lectura de botón rechazada (${String(response.error ?? 'respuesta_invalida')}).`);
+      const response = await sendToDevice(transport, { cmd: 'get_runtime_state' }, 750);
+      if (response.ok !== true || typeof response.buttonPressed !== 'boolean' || typeof response.ledOn !== 'boolean') {
+        throw new Error(`No se pudo leer el estado de los componentes (${String(response.error ?? 'respuesta_invalida')}).`);
       }
-      if (currentProject()?.config.peripherals.some((item) => item.id === buttonId) && boardButtonPressed !== response.value) {
-        boardButtonPressed = response.value;
-        render();
+      const project = currentProject();
+      if (project?.config.peripherals.some((item) => item.type === 'button') &&
+          project.config.peripherals.some((item) => item.type === 'led')) {
+        const changed = !runtimeStateAvailable ||
+          boardButtonPressed !== response.buttonPressed ||
+          boardLedOn !== response.ledOn;
+        boardButtonPressed = response.buttonPressed;
+        boardLedOn = response.ledOn;
+        runtimeStateAvailable = true;
+        if (changed && !draggingComponent) render();
       }
     } catch (error) {
       sensorPollingFailed = true;
-      boardInfo = `Se detuvo la lectura automática del botón: ${errorText(error)}.`;
+      runtimeStateAvailable = false;
+      boardInfo = `Se detuvo la lectura automática de los componentes: ${errorText(error)}.`;
       render();
     } finally {
       sensorPollingBusy = false;
@@ -566,12 +632,16 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       const project = store.create(name);
       currentProjectId = project.projectId;
       tab = 'circuit';
+      runtimeStateAvailable = false;
+      selectedWirePeripheral = undefined;
       feedback = '';
       if (connected) await checkSync();
       render();
     } else if (action === 'open-project') {
       currentProjectId = button.dataset.id;
       tab = 'circuit';
+      runtimeStateAvailable = false;
+      selectedWirePeripheral = undefined;
       feedback = '';
       if (connected) await checkSync();
       render();
@@ -603,23 +673,17 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'go-test') {
       tab = 'test';
       render();
-    } else if (action === 'add-circuit') {
-      const project = currentProject();
-      if (!project) return;
-      const buttonPin = Number(root!.querySelector<HTMLInputElement>('[data-field="new-button-pin"]')?.value);
-      const ledPin = Number(root!.querySelector<HTMLInputElement>('[data-field="new-led-pin"]')?.value);
-      updateProject(project, createCircuit(project.config, buttonPin, ledPin));
-      feedback = 'Circuito guardado. Ahora podés crear la regla.';
-      tab = 'circuit';
+    } else if (action === 'add-component') {
+      const type = button.dataset.componentType;
+      if (type !== 'button' && type !== 'led') throw new Error('Tipo de componente desconocido.');
+      addCircuitComponent(type);
+      feedbackKind = 'hint';
       render();
-    } else if (action === 'save-pins') {
-      const project = currentProject();
-      if (!project) return;
-      const buttonPin = Number(root!.querySelector<HTMLInputElement>('[data-field="button-pin"]')?.value);
-      const ledPin = Number(root!.querySelector<HTMLInputElement>('[data-field="led-pin"]')?.value);
-      const config = createCircuit(project.config, buttonPin, ledPin);
-      updateProject(project, config);
-      feedback = 'Pines guardados.';
+    } else if (action === 'remove-component') {
+      const type = button.dataset.componentType;
+      if (type !== 'button' && type !== 'led') throw new Error('Tipo de componente desconocido.');
+      removeCircuitComponent(type);
+
       render();
     } else if (action === 'add-automation') {
       const project = currentProject();
@@ -639,7 +703,12 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       const on = button.dataset.value === 'true';
       if (transport) {
         const ledId = currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id;
-        if (ledId) await sendToDevice(transport, { cmd: 'test_actuator', id: ledId, value: on });
+        if (ledId) {
+          await sendToDevice(transport, { cmd: 'test_actuator', id: ledId, value: on });
+          boardLedOn = on;
+          runtimeStateAvailable = true;
+          render();
+        }
       }
     } else if (action === 'connect-usb') {
       tab = currentProject() ? 'test' : tab;
@@ -726,11 +795,12 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       if (!transport) throw new Error('Conectá una placa primero.');
       const ledId = currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id;
       if (!ledId) throw new Error('Agregá un LED al proyecto.');
-      const nextLedState = !manualLedOn;
+      const nextLedState = !boardLedOn;
       const response = await sendToDevice(transport, { cmd: 'test_actuator', id: ledId, value: nextLedState });
       if (response.ok !== true) throw new Error(`No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`);
-      manualLedOn = nextLedState;
-      setFeedback(`Prueba manual del LED: ${manualLedOn ? 'encendido' : 'apagado'}.`, 'hint');
+      boardLedOn = nextLedState;
+      runtimeStateAvailable = true;
+      setFeedback(`Prueba manual del LED: ${boardLedOn ? 'encendido' : 'apagado'}.`, 'hint');
     }
   } catch (error) {
     setFeedback(errorText(error), 'error');
@@ -740,8 +810,155 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
 }
 
 root.addEventListener('click', (event) => {
-  const button = (event.target as HTMLElement).closest<HTMLButtonElement>('button[data-action]');
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const signalTerminal = target.closest<SVGElement>('[data-wire-from]');
+  if (signalTerminal) {
+    const type = signalTerminal.dataset.wireFrom;
+    if (type === 'button' || type === 'led') {
+      selectedWirePeripheral = type;
+      feedback = `Terminal SIG seleccionado. Elegí un GPIO para ${type === 'button' ? 'el botón' : 'el LED'}.`;
+      feedbackKind = 'hint';
+      render();
+    }
+    return;
+  }
+  const gpioPin = target.closest<SVGGElement>('[data-gpio]');
+  if (gpioPin) {
+    if (!selectedWirePeripheral) return;
+    try {
+      connectCircuitComponent(selectedWirePeripheral, Number(gpioPin.dataset.gpio));
+      render();
+    } catch (error) {
+      setFeedback(errorText(error), 'error');
+    }
+    return;
+  }
+  const button = target.closest<HTMLButtonElement>('button[data-action]');
   if (button) void handleAction(button);
+});
+
+root.addEventListener('keydown', (event) => {
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  const target = event.target;
+  if (!(target instanceof Element) || !target.matches('[data-gpio], [data-wire-from]')) return;
+  event.preventDefault();
+  target.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+});
+
+root.addEventListener('dragstart', (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const paletteItem = target.closest<HTMLElement>('[data-component-palette]');
+  if (!paletteItem || !event.dataTransfer) return;
+  event.dataTransfer.setData('text/plain', paletteItem.dataset.componentPalette ?? '');
+  event.dataTransfer.effectAllowed = 'copy';
+});
+
+root.addEventListener('dragover', (event) => {
+  const target = event.target;
+  if (target instanceof Element && target.closest('svg.circuit-canvas')) event.preventDefault();
+});
+
+root.addEventListener('drop', (event) => {
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const svg = target.closest<SVGSVGElement>('svg.circuit-canvas');
+  if (!svg || !event.dataTransfer) return;
+  event.preventDefault();
+  const type = event.dataTransfer.getData('text/plain');
+  if (type !== 'button' && type !== 'led') return;
+  try {
+    addCircuitComponent(type, pointInCircuitSvg(svg, event.clientX, event.clientY));
+    render();
+  } catch (error) {
+    setFeedback(errorText(error), 'error');
+  }
+});
+
+root.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0 || !event.isPrimary) return;
+  const target = event.target;
+  if (!(target instanceof Element)) return;
+  const paletteItem = target.closest<HTMLElement>('[data-component-palette]');
+  const paletteType = paletteItem?.dataset.componentPalette;
+  if ((paletteType === 'button' || paletteType === 'led') && paletteItem) {
+    draggingPaletteComponent = { type: paletteType, pointerId: event.pointerId };
+    paletteItem.setPointerCapture(event.pointerId);
+    event.preventDefault();
+    return;
+  }
+  if (target.closest('[data-wire-from]')) return;
+  const group = target.closest<SVGGElement>('[data-circuit-component]');
+  const svg = group?.ownerSVGElement;
+  const project = currentProject();
+  const type = group?.dataset.circuitComponent;
+  if (!group || !svg || !project || (type !== 'button' && type !== 'led')) return;
+  const match = /translate\(([-\d.]+)\s+([-\d.]+)\)/.exec(group.getAttribute('transform') ?? '');
+  if (!match) return;
+  const position = { x: Number(match[1]), y: Number(match[2]) };
+  const pointer = pointInCircuitSvg(svg, event.clientX, event.clientY);
+  draggingComponent = {
+    type,
+    projectId: project.projectId,
+    offset: { x: position.x - pointer.x, y: position.y - pointer.y },
+    position,
+    pointerId: event.pointerId,
+  };
+  svg.setPointerCapture(event.pointerId);
+  event.preventDefault();
+});
+
+root.addEventListener('pointermove', (event) => {
+  if (!draggingComponent || event.pointerId !== draggingComponent.pointerId) return;
+  const project = store.get(draggingComponent.projectId);
+  const svg = root!.querySelector<SVGSVGElement>('svg.circuit-canvas');
+  if (!project || !svg) return;
+  const pointer = pointInCircuitSvg(svg, event.clientX, event.clientY);
+  const position = clampCircuitPosition({
+    x: pointer.x + draggingComponent.offset.x,
+    y: pointer.y + draggingComponent.offset.y,
+  });
+  draggingComponent.position = position;
+  updateCircuitComponentPosition(svg, draggingComponent.type, position, project.config);
+});
+
+root.addEventListener('pointerup', (event) => {
+  if (draggingPaletteComponent && event.pointerId === draggingPaletteComponent.pointerId) {
+    const type = draggingPaletteComponent.type;
+    draggingPaletteComponent = undefined;
+    const svg = root!.querySelector<SVGSVGElement>('svg.circuit-canvas');
+    const bounds = svg?.getBoundingClientRect();
+    if (svg && bounds &&
+        event.clientX >= bounds.left && event.clientX <= bounds.right &&
+        event.clientY >= bounds.top && event.clientY <= bounds.bottom) {
+      try {
+        addCircuitComponent(type, pointInCircuitSvg(svg, event.clientX, event.clientY));
+        render();
+      } catch (error) {
+        setFeedback(errorText(error), 'error');
+      }
+    }
+    return;
+  }
+  if (!draggingComponent || event.pointerId !== draggingComponent.pointerId) return;
+  const drag = draggingComponent;
+  draggingComponent = undefined;
+  const project = store.get(drag.projectId);
+  if (project) {
+    store.save({
+      ...project,
+      editorLayout: { ...project.editorLayout, [drag.type]: drag.position },
+    });
+  }
+  render();
+});
+
+root.addEventListener('pointercancel', () => {
+  draggingPaletteComponent = undefined;
+  if (!draggingComponent) return;
+  draggingComponent = undefined;
+  render();
 });
 
 root.addEventListener('change', async (event) => {
@@ -768,6 +985,8 @@ root.addEventListener('change', async (event) => {
       const imported = store.importProject(await target.files[0].text());
       currentProjectId = imported.projectId;
       tab = 'circuit';
+      runtimeStateAvailable = false;
+      selectedWirePeripheral = undefined;
       target.value = '';
       if (connected) await checkSync();
       setFeedback(`Se importó “${imported.projectName}”.`, 'hint');

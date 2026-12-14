@@ -3,7 +3,7 @@
 Fuente de verdad para el esquema `config.json` y el protocolo por línea (Serial/WLAN).
 Los tipos TypeScript equivalentes viven en `packages/schema`.
 
-> **Estado:** implementado el subconjunto del MVP: `ping`, `get_status`, `set_config`, `get_config`, `get_config_hash`, `read_sensor`, `test_actuator`, `safe_mode` y `format_storage` explícito. La acción `toggle_led` y triggers booleanos son aditivos y conservan `schemaVersion: "1.0"`. El firmware actual admite un botón, un LED y una regla de botón-presionado → alternar LED; los demás periféricos y `stream_sensors` todavía no se ejecutan.
+> **Estado:** implementado el subconjunto del MVP: `ping`, `get_status`, `get_runtime_state`, `set_config`, `get_config`, `get_config_hash`, `read_sensor`, `test_actuator`, `safe_mode` y `format_storage` explícito. La acción `toggle_led`, triggers booleanos y la consulta de estado en vivo son aditivos y conservan `schemaVersion: "1.0"`. El firmware actual admite un botón, un LED y una regla de botón-presionado → alternar LED; los demás periféricos y `stream_sensors` todavía no se ejecutan.
 
 ## Transporte
 
@@ -18,7 +18,8 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | cmd | Parámetros | Respuesta |
 |---|---|---|
 | `ping` | – | `{"ok":true,"pong":true}` |
-| `get_status` | – | `{"ok":true,"fw":"0.0.1","schemaVersion":"1.0","configLoaded":bool,"storageReady":bool,"safeMode":bool,"uptimeMs":n}` |
+| `get_status` | – | `{"ok":true,"fw":"0.0.2","schemaVersion":"1.0","configLoaded":bool,"storageReady":bool,"safeMode":bool,"uptimeMs":n}` |
+| `get_runtime_state` | – | `{"ok":true,"buttonPressed":bool,"ledOn":bool}`; requiere una configuración cargada |
 | `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio. Responde `{"ok":true,"configHash":"<sha256>"}` o `{"ok":false,"error":"<código>","detail":"..."}` |
 | `get_config` | – | `{"ok":true,"config":{...}}` |
 | `get_config_hash` | – | `{"ok":true,"configLoaded":true,"configHash":"<sha256>"}`; si no hay configuración, `configLoaded:false` y `configHash:null`. No devuelve el contenido de la configuración. |
@@ -36,7 +37,7 @@ El envío de `set_config` no inicia la automatización. La PWA requiere una acci
 
 **Persistencia y ejecución:** el firmware monta LittleFS sin formatearlo automáticamente. Si no puede montarlo, informa `storageReady:false`; la PWA ofrece `format_storage` tras una confirmación explícita que advierte de la pérdida de datos inaccesibles. `set_config` valida el caso MVP, escribe `/config.tmp`, conserva temporalmente `/config.bak` y reemplaza `/config.json`; ante fallo, responde `storage_error` y no cambia el estado en memoria. Al arrancar, intenta recuperar un reemplazo interrumpido, valida la configuración y reanuda las automatizaciones habilitadas. La escritura no depende de que USB siga conectado.
 
-`set_config` deja el dispositivo pausado. `safe_mode` con `enabled:true` apaga el LED y pausa; `enabled:false` permite ejecutar la regla. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). Los errores de validación devuelven un código, no una confirmación con forma de éxito. `stream_sensors` y periféricos distintos de botón/LED responden `not_implemented`.
+`set_config` deja el dispositivo pausado. `safe_mode` con `enabled:true` apaga el LED y pausa; `enabled:false` permite ejecutar la regla. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). `get_runtime_state` informa la lectura estable del botón y el estado lógico del LED que controla el firmware; la PWA consulta este comando mientras está sincronizada y conectada. Los errores de validación devuelven un código, no una confirmación con forma de éxito. `stream_sensors` y periféricos distintos de botón/LED responden `not_implemented`.
 
 El flasher web escribe solamente bootloader, tabla de particiones, `boot_app0` e imagen de aplicación en sus direcciones ESP32 conocidas; `eraseAll:false` preserva LittleFS. La PWA verifica el hash SHA-256 de cada artefacto antes de escribir y solicita confirmación explícita. No actualiza `config.json` ni inicia la automatización tras flashear.
 
@@ -70,7 +71,7 @@ En `reading_changed`, `value` puede ser numérico o booleano; para botones se us
 - Operadores: `lt`, `lte`, `gt`, `gte`, `eq`, `neq`. Triggers: `reading_changed` (valor numérico o booleano) y `every_ms`.
 - Acciones: `set_led`, `toggle_led`, `set_servo`, `set_buzzer`, `delay` (no bloqueante en el firmware).
 - `toggle_led` es una acción aditiva para el MVP; recibe `targetId` y solo admite un periférico `led` con rol `actuator`. No incrementa la versión del esquema.
-- Para el botón de la actividad MVP, `activeLow:true`, `internalPullup:true` y `debounceMs:50` describen el cableado y la lectura esperados. GPIO0 es la sugerencia para el botón (BOOT en muchas placas ESP32 DevKit/WROOM) y GPIO2 para el LED integrado en placas compatibles; pueden cambiarse luego de validarlos. GPIO0 es un pin de arranque: mantenerlo bajo al reiniciar puede activar el modo de programación.
+- Para el botón de la actividad MVP, `activeLow:true`, `internalPullup:true` y `debounceMs:50` describen el cableado y la lectura esperados. El tablero sugiere GPIO26 para el botón y GPIO25 para el LED; pueden cambiarse conectando el terminal SIG a otro GPIO válido.
 
 ## Reglas de pines (ESP32 clásico)
 
