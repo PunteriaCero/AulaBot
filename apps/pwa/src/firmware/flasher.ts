@@ -102,7 +102,7 @@ async function sha256Bytes(bytes: Uint8Array): Promise<string> {
 }
 
 async function loadFirmwareManifest(): Promise<FirmwareManifest> {
-  const manifestResponse = await fetch('/firmware/manifest.json');
+  const manifestResponse = await fetch(`${import.meta.env.BASE_URL}firmware/manifest.json`);
   if (!manifestResponse.ok) throw new Error('No se encontró el firmware AulaBot empaquetado.');
   return parseFirmwareManifest(await manifestResponse.json() as unknown);
 }
@@ -110,7 +110,7 @@ async function loadFirmwareManifest(): Promise<FirmwareManifest> {
 async function loadFirmwareImages(images: FirmwareImage[]): Promise<string[]> {
   const files: string[] = [];
   for (const image of images) {
-    const response = await fetch(`/firmware/${encodeURIComponent(image.file)}`);
+    const response = await fetch(`${import.meta.env.BASE_URL}firmware/${encodeURIComponent(image.file)}`);
     if (!response.ok) throw new Error(`No se pudo cargar ${image.file}.`);
     const bytes = new Uint8Array(await response.arrayBuffer());
     if (bytes.byteLength !== image.size || await sha256Bytes(bytes) !== image.sha256) {
