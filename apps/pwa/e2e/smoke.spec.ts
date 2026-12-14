@@ -1,13 +1,19 @@
 import { expect, test, type Page } from '@playwright/test';
 
-async function connectTestBoard(page: Page): Promise<void> {
-  await page.evaluate(async () => {
+async function connectTestBoard(page: Page, failRuntimeReads = false): Promise<void> {
+  await page.evaluate(async (failRuntimeReads) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice();
     w.__aulabot.setButtonPressed = device.setButtonPressed;
-    const transport = new w.__aulabot.VirtualSerialTransport(device);
+    const transport = new w.__aulabot.VirtualSerialTransport((line: string) => {
+      const request = JSON.parse(line);
+      if (failRuntimeReads && request.cmd === 'get_runtime_state') {
+        return JSON.stringify({ ok: false, error: 'test_runtime_unavailable' });
+      }
+      return device(line);
+    });
     await w.__aulabot.useVirtual(transport);
-  });
+  }, failRuntimeReads);
 }
 
 async function connectOutdatedBoard(page: Page): Promise<void> {
@@ -213,13 +219,18 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
 
   await page.getByRole('button', { name: 'Iniciar automatizaciones' }).click();
   await expect(page.getByText('Automatizaciones iniciadas en la placa.')).toBeVisible();
+  await expect(page.getByTestId('led-state-switch')).toBeDisabled();
+  await expect(page.getByTestId('pause-led-control')).toBeVisible();
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'true');
   await expect(page.locator('[data-testid="component-led"]')).toHaveAttribute('data-on', 'true');
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(false));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'false');
-  await page.getByRole('button', { name: 'Pausar automatizaciones' }).click();
+  await page.getByTestId('pause-led-control').click();
   await expect(page.getByText('Automatizaciones pausadas en la placa.')).toBeVisible();
+  await expect(page.getByTestId('led-state-switch')).toBeEnabled();
+  await page.getByTestId('led-state-switch').click();
+  await expect(page.getByTestId('led-state-switch')).toHaveAttribute('aria-checked', 'true');
 });
 
 test('descarga a la biblioteca una configuración del ESP32 sin coincidencia local', async ({ page }) => {
@@ -252,6 +263,10 @@ test('permite sincronizar un circuito sin automatización y muestra los componen
   page.once('dialog', async (dialog) => dialog.accept('Prueba individual'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await addButtonAndLed(page);
+  await expect(page.locator('.esp-module-shield')).toBeVisible();
+  await expect(page.locator('.esp-usb-port')).toBeVisible();
+  await expect(page.locator('[data-testid="component-button"] .button-switch-base')).toBeVisible();
+  await expect(page.locator('[data-testid="component-led"] .led-lens')).toBeVisible();
   await expect(page.locator('[data-circuit-wire="button"]')).toHaveAttribute('data-pin', '26');
   await expect(page.locator('[data-circuit-wire="led"]')).toHaveAttribute('data-pin', '25');
   await page.locator('[data-wire-from="button"]').click();
@@ -263,14 +278,41 @@ test('permite sincronizar un circuito sin automatización y muestra los componen
   await page.locator('[data-gpio="27"]').click();
   await expect(page.getByText('GPIO27 ya está conectado a otro componente.')).toBeVisible();
   await expect(page.locator('[data-circuit-wire="led"]')).toHaveAttribute('data-pin', '25');
+  await expect(page.getByTestId('led-set-on')).toBeDisabled();
+  await expect(page.getByTestId('led-control-reason')).toContainText('Sincronizá el proyecto');
   page.once('dialog', async (dialog) => dialog.accept());
   await page.getByTestId('project-sync').click();
   await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
   await expect(page.getByTestId('automation-toggle')).toBeDisabled();
   await expect(page.getByRole('button', { name: 'Probar' })).toHaveCount(0);
+  const ledSwitch = page.getByTestId('led-state-switch');
+  await expect(ledSwitch).toBeEnabled();
+  await expect(ledSwitch).toHaveAttribute('aria-checked', 'false');
+  await ledSwitch.click();
+  await expect(ledSwitch).toHaveAttribute('aria-checked', 'true');
+  await ledSwitch.click();
+  await expect(ledSwitch).toHaveAttribute('aria-checked', 'false');
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'true');
   await expect(page.locator('[data-testid="component-led"]')).toHaveAttribute('data-on', 'false');
+});
+
+test('permite fijar el LED con acciones explícitas cuando no hay lectura en vivo', async ({ page }) => {
+  await page.goto('/');
+  await connectTestBoard(page, true);
+  page.once('dialog', async (dialog) => dialog.accept('LED sin lectura'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+  await expect(page.getByTestId('led-control-state')).toContainText('Estado desconocido');
+  await expect(page.getByTestId('led-set-on')).toBeEnabled();
+  await page.getByTestId('led-set-on').click();
+  await expect(page.getByText('Orden enviada para encender el LED; esperando confirmación de la placa.')).toBeVisible();
+  await expect(page.getByTestId('led-control-state')).toContainText('Estado desconocido');
+  await page.getByTestId('communication-history').click();
+  await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"test_actuator"');
 });
 
 test('recupera almacenamiento no disponible desde la pantalla Firmware', async ({ page }) => {

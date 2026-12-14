@@ -368,6 +368,7 @@ function connect(t: SerialTransport): Promise<void> {
         boardInfo = 'Conectá una placa ESP32 por USB.';
         syncText = 'No verificable';
         automationPaused = undefined;
+        runtimeStateAvailable = false;
         render();
         return;
       }
@@ -496,6 +497,7 @@ async function sendProjectConfig(): Promise<void> {
   if (response.ok !== true) throw new Error(`La placa rechazó el proyecto (${String(response.error ?? 'error_desconocido')}).`);
   await checkSync();
   if (syncText !== 'Sincronizada') throw new Error('La configuración se guardó, pero no se pudo verificar el hash.');
+  runtimeStateAvailable = false;
   await refreshAutomationPaused();
   setFeedback(`Proyecto enviado y verificado (${String(response.configHash)}). La automatización quedó pausada.`, 'hint');
 }
@@ -545,6 +547,62 @@ function libraryMarkup(projects: ProjectRecord[]): string {
     ${cards}`;
 }
 
+function currentRuntimeStateAvailable(): boolean {
+  return runtimeStateAvailable && connected && compatible && storageReady && syncText === 'Sincronizada';
+}
+
+function ledControlMarkup(project: ProjectRecord): string {
+  const led = project.config.peripherals.find((item) => item.type === 'led' && item.role === 'actuator');
+  if (!led) {
+    return `
+      <section class="output-control-panel" aria-labelledby="output-control-title" data-testid="led-control-panel">
+        <h3 id="output-control-title">Control de salidas</h3>
+        <p class="muted">Agregá un LED al circuito para controlar una salida compatible.</p>
+      </section>`;
+  }
+
+  const connectionReady = connected && compatible && storageReady && syncText === 'Sincronizada';
+  const canControl = connectionReady && automationPaused === true;
+  const stateAvailable = currentRuntimeStateAvailable();
+  const disabledReason = !connected
+    ? 'Conectá una placa ESP32 para habilitar el control.'
+    : !compatible
+      ? 'El firmware de la placa no es compatible.'
+      : !storageReady
+        ? 'Inicializá el almacenamiento de la placa.'
+        : syncText !== 'Sincronizada'
+          ? 'Sincronizá el proyecto con el ESP32.'
+          : automationPaused === false
+            ? 'Pausá las automatizaciones antes de controlar el LED.'
+            : automationPaused !== true
+              ? 'Esperá a que se confirme que las automatizaciones están pausadas.'
+              : '';
+  const controls = stateAvailable
+    ? `<button class="output-state-switch" type="button" role="switch" aria-label="LED" aria-checked="${boardLedOn}" data-action="set-led-state" data-value="${!boardLedOn}" data-testid="led-state-switch" ${canControl ? '' : 'disabled'}>
+        <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
+        <span>${boardLedOn ? 'Encendido' : 'Apagado'}</span>
+      </button>`
+    : `<div class="output-control-actions">
+        <button type="button" data-action="set-led-state" data-value="true" data-testid="led-set-on" ${canControl ? '' : 'disabled'}>Encender</button>
+        <button class="secondary" type="button" data-action="set-led-state" data-value="false" data-testid="led-set-off" ${canControl ? '' : 'disabled'}>Apagar</button>
+      </div>`;
+  const pauseAction = connectionReady && automationPaused === false
+    ? '<button class="secondary" type="button" data-action="pause-board" data-testid="pause-led-control">Pausar automatizaciones</button>'
+    : '';
+
+  return `
+    <section class="output-control-panel" aria-labelledby="output-control-title" data-testid="led-control-panel">
+      <h3 id="output-control-title">Control de salidas</h3>
+      <div class="output-control-device">
+        <strong>LED · ${escapeHtml(led.name)}</strong>
+        <p class="muted output-control-state" data-testid="led-control-state" aria-live="polite">${stateAvailable ? `Estado leído de la placa: ${boardLedOn ? 'encendido' : 'apagado'}.` : 'Estado desconocido; esperando una lectura de la placa.'}</p>
+        ${controls}
+        ${disabledReason ? `<p class="muted output-control-reason" data-testid="led-control-reason">${disabledReason}</p>` : ''}
+        ${pauseAction}
+      </div>
+    </section>`;
+}
+
 function circuitMarkup(project: ProjectRecord): string {
   const hasButton = project.config.peripherals.some((item) => item.type === 'button');
   const hasLed = project.config.peripherals.some((item) => item.type === 'led');
@@ -554,24 +612,26 @@ function circuitMarkup(project: ProjectRecord): string {
     <h2>Armá tu circuito</h2>
     <p class="muted">Agregá componentes, arrastralos al tablero y conectá su terminal SIG a un GPIO.</p>
     ${renderCircuitEditor(project, {
-      available: runtimeStateAvailable,
+      available: currentRuntimeStateAvailable(),
       buttonPressed: boardButtonPressed,
       ledOn: boardLedOn,
     }, selectedWirePeripheral)}
+    ${ledControlMarkup(project)}
     ${ready ? '' : '<p class="muted">Agregá un botón y un LED para ver la automatización sugerida. Podés moverlos y cambiar sus conexiones cuando quieras.</p>'}`;
 }
 
 function runtimeStatusMarkup(): string {
-  const buttonState = runtimeStateAvailable ? (boardButtonPressed ? 'Presionado' : 'Suelto') : 'Sin lectura';
-  const ledState = runtimeStateAvailable ? (boardLedOn ? 'Encendido' : 'Apagado') : 'Sin lectura';
+  const stateAvailable = currentRuntimeStateAvailable();
+  const buttonState = stateAvailable ? (boardButtonPressed ? 'Presionado' : 'Suelto') : 'Sin lectura';
+  const ledState = stateAvailable ? (boardLedOn ? 'Encendido' : 'Apagado') : 'Sin lectura';
   return `
     <div class="runtime-monitor" aria-live="polite">
-      <div class="runtime-device" data-testid="runtime-button" data-pressed="${runtimeStateAvailable ? String(boardButtonPressed) : 'unknown'}">
-        <span class="runtime-button-icon ${runtimeStateAvailable && boardButtonPressed ? 'is-pressed' : ''}" aria-hidden="true"></span>
+      <div class="runtime-device" data-testid="runtime-button" data-pressed="${stateAvailable ? String(boardButtonPressed) : 'unknown'}">
+        <span class="runtime-button-icon ${stateAvailable && boardButtonPressed ? 'is-pressed' : ''}" aria-hidden="true"></span>
         <span><strong>Botón</strong><small>${buttonState}</small></span>
       </div>
-      <div class="runtime-device" data-testid="runtime-led" data-on="${runtimeStateAvailable ? String(boardLedOn) : 'unknown'}">
-        <span class="runtime-led-icon ${runtimeStateAvailable && boardLedOn ? 'is-on' : ''}" aria-hidden="true"></span>
+      <div class="runtime-device" data-testid="runtime-led" data-on="${stateAvailable ? String(boardLedOn) : 'unknown'}">
+        <span class="runtime-led-icon ${stateAvailable && boardLedOn ? 'is-on' : ''}" aria-hidden="true"></span>
         <span><strong>LED</strong><small>${ledState}</small></span>
       </div>
     </div>`;
@@ -1074,6 +1134,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         boardInfo = 'Conectá una placa ESP32 por USB.';
         syncText = 'No verificable';
         automationPaused = undefined;
+        runtimeStateAvailable = false;
         activeDialog = undefined;
         render();
       } else {
@@ -1168,6 +1229,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       if (response.ok !== true) throw new Error(`No se pudo cambiar el estado (${String(response.error ?? 'error_desconocido')}).`);
       const paused = await refreshAutomationPaused();
       if (paused !== (action === 'pause-board')) throw new Error('La placa no confirmó el estado solicitado.');
+      runtimeStateAvailable = false;
       setFeedback(paused ? 'Automatizaciones pausadas en la placa.' : 'Automatizaciones iniciadas en la placa.', 'hint');
     } else if (action === 'read-button') {
       if (!transport) throw new Error('Conectá una placa primero.');
@@ -1188,6 +1250,21 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       boardLedOn = nextLedState;
       runtimeStateAvailable = true;
       setFeedback(`Prueba manual del LED: ${boardLedOn ? 'encendido' : 'apagado'}.`, 'hint');
+    } else if (action === 'set-led-state') {
+      const value = button.dataset.value;
+      if (value !== 'true' && value !== 'false') throw new Error('El estado solicitado para el LED no es válido.');
+      if (!transport || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
+      if (!storageReady) throw new Error('Inicializá el almacenamiento de la placa.');
+      if (syncText !== 'Sincronizada') throw new Error('Sincronizá el proyecto con el ESP32.');
+      if (automationPaused !== true) throw new Error('Pausá las automatizaciones antes de controlar el LED.');
+      const led = currentProject()?.config.peripherals.find((item) => item.type === 'led' && item.role === 'actuator');
+      if (!led) throw new Error('Agregá un LED al proyecto.');
+      const nextLedState = value === 'true';
+      const response = await sendToDevice(transport, { cmd: 'test_actuator', id: led.id, value: nextLedState });
+      if (response.ok !== true) throw new Error(`No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`);
+      runtimeStateAvailable = false;
+      sensorPollingFailed = false;
+      setFeedback(`Orden enviada para ${nextLedState ? 'encender' : 'apagar'} el LED; esperando confirmación de la placa.`, 'hint');
     }
   } catch (error) {
     setFeedback(errorText(error), 'error');

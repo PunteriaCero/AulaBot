@@ -138,11 +138,25 @@ p { line-height: 1.55; }
 .circuit-canvas-scroll { overflow: auto; border: 1px solid var(--line); border-radius: 16px; background: #f4f8f8; }
 .circuit-canvas { display: block; width: 100%; min-width: 860px; height: auto; touch-action: none; user-select: none; }
 .canvas-background { fill: #f4f8f8; }
-.esp-board { fill: #245873; stroke: #183c57; stroke-width: 3; }
+.esp-board { fill: #147c72; stroke: #0c5d56; stroke-width: 3; }
+.esp-mount-hole { fill: #d7e5df; stroke: #0c5d56; stroke-width: 3; }
+.esp-antenna { fill: none; stroke: #f4c95d; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.board-title { fill: white; font-size: 15px; font-weight: 700; letter-spacing: .4px; }
+.esp-module { fill: #183a43; stroke: #0b514d; stroke-width: 2; }
+.esp-module-antenna { fill: #234a50; stroke: #8db4ac; stroke-width: 1; }
+.esp-module-trace { fill: none; stroke: #e7bd60; stroke-width: 1; stroke-linejoin: round; }
+.esp-module-shield { fill: #c1ccca; stroke: #718b8b; stroke-width: 2; }
+.board-module-label { fill: #294c54; font-size: 12px; font-weight: 800; letter-spacing: .5px; }
+.board-module-subtitle { fill: #506d70; font-size: 9px; font-weight: 600; }
 .esp-chip { fill: #152e3b; stroke: #80a2b1; stroke-width: 2; }
-.board-title, .board-chip-label { fill: white; font-size: 19px; font-weight: 700; }
-.board-subtitle { fill: #c5dbe2; font-size: 12px; letter-spacing: 3px; }
-.board-chip-label { fill: #b6d0d9; font-size: 14px; }
+.board-chip-label { fill: white; font-size: 12px; font-weight: 700; }
+.board-chip-subtitle { fill: #b6d0d9; font-size: 9px; }
+.esp-board-control rect { fill: #1a514c; stroke: #9dc2b8; stroke-width: 1.5; }
+.esp-board-control circle { fill: #d9e2dd; stroke: #829e96; stroke-width: 2; }
+.esp-board-control text { fill: #e3f0e9; font: 700 8px 'DM Sans', 'Segoe UI', sans-serif; letter-spacing: .7px; }
+.esp-usb-port { fill: #183743; stroke: #092d39; stroke-width: 2; }
+.esp-usb-insert { fill: #c2ccca; stroke: #70878a; stroke-width: 1.5; }
+.esp-usb-detail { fill: none; stroke: #70878a; stroke-width: 1.5; stroke-linecap: round; }
 .gpio-pin { cursor: pointer; }
 .gpio-pin circle { fill: #d3a64a; stroke: #fff3d4; stroke-width: 2; transition: fill .12s, r .12s; }
 .gpio-pin text { fill: #647988; font: 11px 'DM Sans', 'Segoe UI', sans-serif; cursor: pointer; }
@@ -161,11 +175,24 @@ p { line-height: 1.55; }
 .circuit-component:active { cursor: grabbing; }
 .component-body { fill: white; stroke: #9eb4bd; stroke-width: 2; filter: drop-shadow(0 3px 4px rgba(24,60,87,.12)); }
 .component-title { fill: var(--ink); font: 700 13px 'DM Sans', 'Segoe UI', sans-serif; letter-spacing: 1px; }
-.component-state { fill: var(--muted); font: 700 9px 'DM Sans', 'Segoe UI', sans-serif; letter-spacing: .5px; }
-.button-cap { fill: #e8795b; stroke: #a64e39; stroke-width: 3; transition: cy .12s; }
+.component-state-background { fill: #edf3f4; }
+.component-state { fill: var(--muted); font: 700 8px 'DM Sans', 'Segoe UI', sans-serif; letter-spacing: .45px; }
+.button-switch-base { fill: #dce5e8; stroke: #849ba5; stroke-width: 2; }
+.button-switch-bezel { fill: #aab9bf; stroke: #718993; stroke-width: 1.5; }
+.button-cap-shadow { fill: #773c34; opacity: .35; }
+.button-cap { fill: #e8795b; stroke: #a64e39; stroke-width: 2.5; transition: cy .12s, fill .12s; }
+.button-cap-highlight { fill: none; stroke: #ffd2be; stroke-width: 2; stroke-linecap: round; pointer-events: none; }
 .button-pressed .button-cap { fill: #bf513d; }
-.led-bulb { fill: #dce5e8; stroke: #869da6; stroke-width: 3; transition: fill .15s, filter .15s; }
-.led-on .led-bulb { fill: #f4c95d; stroke: #e8795b; filter: drop-shadow(0 0 10px #f4c95d); }
+.button-pressed .component-state-background { fill: #fff0eb; }
+.led-glow { fill: #f4c95d; opacity: 0; transition: opacity .15s; }
+.led-lead { fill: none; stroke: #84969b; stroke-width: 3; stroke-linecap: round; }
+.led-lens { fill: #dce5e8; stroke: #718993; stroke-width: 2.5; stroke-linejoin: round; transition: fill .15s, filter .15s; }
+.led-reflection { fill: none; stroke: white; stroke-width: 2; stroke-linecap: round; opacity: .85; }
+.led-lens-base { fill: #aab9bf; stroke: #718993; stroke-width: 1; }
+.led-polarity { fill: var(--muted); font: 700 8px 'DM Sans', 'Segoe UI', sans-serif; }
+.led-on .led-glow { opacity: .7; filter: drop-shadow(0 0 7px #f4c95d); }
+.led-on .led-lens { fill: #f4c95d; stroke: #d89022; filter: drop-shadow(0 0 5px #f4c95d); }
+.led-on .component-state-background { fill: #fff4dc; }
 .component-terminal { fill: #e8795b; stroke: white; stroke-width: 2; cursor: crosshair; }
 .component-terminal:focus, .wire-selected .signal-terminal { stroke: #f4c95d; stroke-width: 5; }
 .ground-terminal { fill: #53606a; cursor: default; }
@@ -176,6 +203,17 @@ p { line-height: 1.55; }
 .legend-dot.led-dot { background: #dce5e8; border: 1px solid #869da6; }
 .legend-dot.led-dot.is-on { background: #f4c95d; box-shadow: 0 0 8px #f4c95d; }
 .circuit-safety { margin-top: 4px; }
+.output-control-panel { display: grid; gap: 12px; margin-top: 16px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }
+.output-control-panel h3, .output-control-device p { margin: 0; }
+.output-control-device { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
+.output-control-state, .output-control-reason { flex-basis: 100%; }
+.output-control-actions { display: flex; flex-wrap: wrap; gap: 9px; }
+.output-state-switch { display: inline-flex; align-items: center; gap: 10px; min-width: 140px; color: var(--ink); background: #edf3f4; }
+.output-state-switch:hover { background: #e2edef; }
+.switch-track { position: relative; width: 38px; height: 22px; border-radius: 12px; background: #9eb4bd; transition: background .15s ease; }
+.output-state-switch[aria-checked="true"] .switch-track { background: var(--teal); }
+.switch-thumb { position: absolute; top: 3px; left: 3px; width: 16px; height: 16px; border-radius: 50%; background: white; transition: transform .15s ease; }
+.output-state-switch[aria-checked="true"] .switch-thumb { transform: translateX(16px); }
 .runtime-monitor { display: flex; flex-wrap: wrap; gap: 10px; margin: 14px 0; }
 .runtime-device { display: flex; align-items: center; gap: 11px; min-width: 145px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 13px; background: #fbfdfd; }
 .runtime-device strong, .runtime-device small { display: block; }

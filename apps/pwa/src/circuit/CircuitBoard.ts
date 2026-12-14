@@ -77,15 +77,31 @@ function componentMarkup(
        data-pressed="${state.available && type === 'button' ? String(state.buttonPressed) : 'unknown'}"
        data-on="${state.available && type === 'led' ? String(state.ledOn) : 'unknown'}"
        transform="translate(${position.x} ${position.y})" tabindex="0" role="group" aria-label="${title}">
-      <rect class="component-body" x="-64" y="-38" width="128" height="76" rx="14" />
+      <rect class="component-body" x="-72" y="-44" width="144" height="88" rx="16" />
       ${type === 'button' ? `
-        <text class="component-title" x="0" y="-15" text-anchor="middle">BOTÓN</text>
-        <circle class="button-cap" cx="0" cy="${pressed ? 9 : 4}" r="13" />
-        <text class="component-state" x="0" y="29" text-anchor="middle">${state.available ? (pressed ? 'PRESIONADO' : 'SUELTO') : 'SIN LECTURA'}</text>
+        <text class="component-title" x="0" y="-27" text-anchor="middle">BOTÓN</text>
+        <g class="button-switch">
+          <rect class="button-switch-base" x="-26" y="-12" width="52" height="28" rx="6" />
+          <rect class="button-switch-bezel" x="-20" y="-8" width="40" height="20" rx="4" />
+          <circle class="button-cap-shadow" cx="0" cy="4" r="10" />
+          <circle class="button-cap" cx="0" cy="${pressed ? 3 : -2}" r="9" />
+          <path class="button-cap-highlight" d="M -4 -6 A 7 7 0 0 1 4 -6" />
+        </g>
+        <rect class="component-state-background" x="-43" y="22" width="86" height="16" rx="8" />
+        <text class="component-state" x="0" y="33" text-anchor="middle">${state.available ? (pressed ? 'PRESIONADO' : 'SUELTO') : 'SIN LECTURA'}</text>
       ` : `
-        <text class="component-title" x="0" y="-15" text-anchor="middle">LED</text>
-        <circle class="led-bulb" cx="0" cy="5" r="13" />
-        <text class="component-state" x="0" y="29" text-anchor="middle">${state.available ? (ledOn ? 'ENCENDIDO' : 'APAGADO') : 'SIN LECTURA'}</text>
+        <text class="component-title" x="0" y="-27" text-anchor="middle">LED</text>
+        <g class="led-indicator">
+          <circle class="led-glow" cx="0" cy="0" r="19" />
+          <path class="led-lead" d="M -14 2 H -48 M 14 2 H 48" />
+          <path class="led-lens" d="M -13 1 A 13 13 0 0 1 13 1 V 8 H -13 Z" />
+          <path class="led-reflection" d="M -7 -5 A 8 8 0 0 1 -2 -9" />
+          <path class="led-lens-base" d="M -13 8 H 13 V 12 H -13 Z" />
+          <text class="led-polarity" x="-34" y="17" text-anchor="middle">+</text>
+          <text class="led-polarity" x="34" y="17" text-anchor="middle">−</text>
+        </g>
+        <rect class="component-state-background" x="-43" y="22" width="86" height="16" rx="8" />
+        <text class="component-state" x="0" y="33" text-anchor="middle">${state.available ? (ledOn ? 'ENCENDIDO' : 'APAGADO') : 'SIN LECTURA'}</text>
       `}
       <circle class="component-terminal signal-terminal" data-wire-from="${type}" cx="${signal.x - position.x}" cy="0" r="8" tabindex="0" role="button"
               aria-label="Seleccionar terminal de señal del ${type === 'button' ? 'botón' : 'LED'} conectado a GPIO${pin}" />
@@ -162,11 +178,35 @@ export function renderCircuitEditor(
           ${componentWiresMarkup('button', positions.button, project.config)}
           ${componentWiresMarkup('led', positions.led, project.config)}
           <rect class="esp-board" x="380" y="56" width="240" height="420" rx="20" />
-          <rect class="esp-chip" x="428" y="196" width="144" height="104" rx="12" />
-          <text class="board-title" x="500" y="112" text-anchor="middle">ESP32</text>
-          <text class="board-subtitle" x="500" y="132" text-anchor="middle">GPIO</text>
-          <text class="board-chip-label" x="500" y="248" text-anchor="middle">AulaBot</text>
-          <text class="board-chip-label" x="500" y="268" text-anchor="middle">USB</text>
+          <circle class="esp-mount-hole" cx="397" cy="73" r="6" />
+          <circle class="esp-mount-hole" cx="603" cy="73" r="6" />
+          <circle class="esp-mount-hole" cx="397" cy="459" r="6" />
+          <circle class="esp-mount-hole" cx="603" cy="459" r="6" />
+          <g class="esp-antenna">
+            <path d="M 443 69 V 83 H 450 V 76 H 457 V 83 H 464 V 76 H 471 V 83 H 478 V 76 H 485 V 83 H 492 V 76 H 499 V 83 H 506 V 76 H 513 V 83 H 520 V 76 H 527 V 83 H 534 V 69" />
+            <path d="M 439 67 H 538" />
+          </g>
+          <text class="board-title" x="500" y="108" text-anchor="middle">AulaBot · ESP32</text>
+          <rect class="esp-module" x="414" y="118" width="172" height="116" rx="10" />
+          <rect class="esp-module-antenna" x="424" y="124" width="152" height="18" rx="3" />
+          <path class="esp-module-trace" d="M 433 128 V 137 H 440 V 130 H 447 V 137 H 454 V 130 H 461 V 137 H 468 V 130 H 475 V 137 H 482 V 130 H 489 V 137 H 496 V 130 H 503 V 137 H 510 V 130 H 517 V 137 H 524 V 130 H 531 V 137 H 538 V 130 H 545 V 137 H 552 V 130 H 559 V 137 H 567" />
+          <rect class="esp-module-shield" x="424" y="147" width="152" height="78" rx="6" />
+          <text class="board-module-label" x="500" y="181" text-anchor="middle">ESP-WROOM-32</text>
+          <text class="board-module-subtitle" x="500" y="199" text-anchor="middle">Wi-Fi · Bluetooth</text>
+          <rect class="esp-chip" x="438" y="254" width="124" height="48" rx="7" />
+          <text class="board-chip-label" x="500" y="275" text-anchor="middle">USB · UART</text>
+          <text class="board-chip-subtitle" x="500" y="290" text-anchor="middle">puente serie</text>
+          <g class="esp-board-control">
+            <rect x="420" y="326" width="70" height="34" rx="7" />
+            <circle cx="455" cy="340" r="7" />
+            <text x="455" y="373" text-anchor="middle">BOOT</text>
+            <rect x="510" y="326" width="70" height="34" rx="7" />
+            <circle cx="545" cy="340" r="7" />
+            <text x="545" y="373" text-anchor="middle">EN</text>
+          </g>
+          <rect class="esp-usb-port" x="466" y="430" width="68" height="32" rx="6" />
+          <rect class="esp-usb-insert" x="474" y="437" width="52" height="17" rx="3" />
+          <path class="esp-usb-detail" d="M 489 442 V 449 M 500 442 V 449 M 511 442 V 449" />
           ${gpioPins}
           <path class="ground-rail" d="M 360 482 H 640" />
           <circle class="ground-pin" cx="360" cy="482" r="8" />
