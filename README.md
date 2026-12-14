@@ -14,12 +14,12 @@ La PWA está pensada para que un alumno pueda pasar de una idea a un circuito qu
 
 ### Recorrido del MVP
 
-1. **Biblioteca local.** Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los proyectos conectados adoptan el perfil reportado por el ESP32; sin conexión usan el último perfil elegido en Firmware.
-2. **Circuito.** Agregar una o varias instancias de los componentes compatibles, moverlas y conectar cada terminal a GPIO. La validación aplica las restricciones del perfil de placa y reserva ADC1 para sensores analógicos.
+1. **Biblioteca local.** Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los proyectos conectados adoptan el perfil reportado por el ESP32; sin conexión usan el último perfil elegido localmente.
+2. **Circuito.** Elegir el modelo de placa para cada proyecto, ver su pinout, agregar una o varias instancias de los componentes compatibles, moverlas y conectar cada terminal a GPIO. La validación aplica las restricciones del perfil de placa y reserva ADC1 para sensores analógicos.
 3. **Estado y sincronización.** La barra del proyecto muestra conexión/sincronización. Al iniciar, las lecturas periódicas muestran distancia, temperatura/humedad y valores ADC crudos.
 4. **Automatización (opcional).** Se conserva la regla fija “al presionar el primer botón, alternar el primer LED”. No hay editor de reglas programables en esta fase.
 5. **Probar actuadores.** Con proyecto sincronizado y pausado se puede enviar un tono breve al zumbador o mover brevemente el servo; pausar detiene el streaming y reinicia salidas.
-6. **Preparar firmware.** La pantalla Firmware permite elegir el modelo exacto y revisar su pinout, guardar el perfil en el ESP32, actualizar explícitamente y comprobar o inicializar el almacenamiento con confirmación. Al sincronizar, el perfil del proyecto debe coincidir con el guardado en la placa y sus pines deben ser válidos. El flasheo preserva LittleFS cuando está disponible.
+6. **Preparar firmware.** La pantalla Firmware permite elegir el modelo exacto y revisar su pinout, guardar el perfil en el ESP32, actualizar explícitamente y comprobar o inicializar el almacenamiento con confirmación. La pantalla Circuito también permite elegir el perfil de cada proyecto; sin conexión, esa selección queda como predeterminada para nuevos proyectos. Al sincronizar, el perfil del proyecto debe coincidir con el guardado en la placa y sus pines deben ser válidos. El flasheo preserva LittleFS cuando está disponible.
 
 ```mermaid
 flowchart TD

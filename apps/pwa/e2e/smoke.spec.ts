@@ -134,6 +134,36 @@ test('crea proyectos conectados con el perfil reportado por el firmware', async 
   await expect(page.getByTestId('project-board-profile')).toHaveAttribute('data-board-profile', 'esp32-c3-devkitm-1-v1-mini-1');
 });
 
+test('permite elegir el perfil de placa de un proyecto sin conectar un ESP32', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto offline'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+
+  const selector = page.getByTestId('project-board-profile-select');
+  await expect(selector).toBeVisible();
+  await selector.selectOption('esp32-c3-devkitm-1-v1-mini-1');
+
+  await expect(selector).toHaveValue('esp32-c3-devkitm-1-v1-mini-1');
+  await expect(page.getByTestId('project-board-profile')).toHaveAttribute(
+    'data-board-profile',
+    'esp32-c3-devkitm-1-v1-mini-1',
+  );
+  await expect(page.locator('.circuit-canvas')).toHaveAttribute(
+    'data-board-profile',
+    'esp32-c3-devkitm-1-v1-mini-1',
+  );
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+
+  await page.getByRole('button', { name: /Biblioteca/ }).click();
+  page.once('dialog', async (dialog) => dialog.accept('Segundo proyecto offline'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await expect(page.getByTestId('project-board-profile')).toHaveAttribute(
+    'data-board-profile',
+    'esp32-c3-devkitm-1-v1-mini-1',
+  );
+});
+
 test('anima el robot de la pantalla principal y respeta movimiento reducido', async ({ page }) => {
   await page.goto('/');
   const robot = page.locator('.hero-art');

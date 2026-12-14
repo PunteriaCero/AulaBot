@@ -885,7 +885,15 @@ function circuitMarkup(project: ProjectRecord): string {
     <p class="eyebrow">Circuito</p>
     <h2>Armá tu circuito</h2>
     <p class="muted">Agregá uno o varios componentes, arrastralos al tablero y conectá sus terminales a GPIO compatibles. No hace falta combinar botón y LED.</p>
-    <p class="muted circuit-board-profile" data-testid="project-board-profile" data-board-profile="${project.boardProfileId}">Pinout del proyecto: ${escapeHtml(getBoardProfile(project.boardProfileId).name)}</p>
+    <div class="board-profile-setting circuit-board-profile" data-testid="project-board-profile" data-board-profile="${project.boardProfileId}">
+      <label for="project-board-profile-select">Modelo de ESP32</label>
+      <select id="project-board-profile-select" data-field="project-board-profile" data-testid="project-board-profile-select">
+        ${BOARD_PROFILES.map((profile) => `
+          <option value="${profile.id}" ${profile.id === project.boardProfileId ? 'selected' : ''}>${escapeHtml(profile.name)} (${escapeHtml(profile.module)})</option>
+        `).join('')}
+      </select>
+      <span class="muted">El circuito usa el pinout del modelo seleccionado. No hace falta conectar un ESP32.</span>
+    </div>
     ${renderCircuitEditor(project, {
       available: currentRuntimeStateAvailable(),
       buttonPressed: boardButtonPressed,
@@ -2271,7 +2279,20 @@ root.addEventListener('change', async (event) => {
   if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
   try {
     const project = currentProject();
-    if (target.dataset.field === 'firmware-board-profile') {
+    if (target.dataset.field === 'project-board-profile' && project) {
+      if (!isBoardProfileId(target.value)) throw new Error('El perfil de placa seleccionado no es válido.');
+      const validationIssue = configValidationMessage(project.config, target.value);
+      updateProject(project, project.config, project.editorLayout, target.value);
+      if (connected) await checkSync();
+      else saveBoardProfilePreference(target.value);
+      setFeedback(
+        validationIssue
+          ? `Modelo actualizado. Revisá los pines del circuito: ${validationIssue}`
+          : `Modelo del proyecto actualizado: ${getBoardProfile(target.value).name}.`,
+        validationIssue ? 'warning' : 'hint',
+      );
+      render();
+    } else if (target.dataset.field === 'firmware-board-profile') {
       if (!isBoardProfileId(target.value)) throw new Error('El perfil de placa seleccionado no es válido.');
       await selectFirmwareBoardProfile(target.value);
     } else if (target.dataset.field === 'device-name' && project) {
