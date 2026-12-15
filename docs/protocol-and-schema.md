@@ -21,9 +21,14 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | `get_status` | – | Incluye `fw`, `schemaVersion`, `chipFamily`, `boardProfileId`, `boardProfileStored`, `configLoaded`, `storageReady`, `safeMode` y `uptimeMs`. |
 | `set_board_profile` | `boardProfileId` | Valida que el perfil pertenezca a la familia compilada y lo persiste fuera de `/config.json`; responde `{"ok":true,"boardProfileId":"..."}` o un error explícito. |
 | `get_runtime_state` | – | Incluye `buttonPressed`, `ledOn` y `components`, un mapa de ID a valor actual: entradas físicas, lecturas de sensores, LED/zumbador booleanos y posición del servo en grados. Requiere una configuración cargada. |
-| `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio, pero mantiene las lecturas físicas disponibles. Responde `{"ok":true,"configHash":"<sha256>"}` o `{"ok":false,"error":"<código>","detail":"..."}` |
+| `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio, pero mantiene las lecturas físicas disponibles y conserva la configuración Wi-Fi de la placa. Responde con `configHash` y `projectConfigHash`. |
+| `set_wifi_config` | `ssid`, `password`, `openNetwork` | guarda la red propia del dispositivo dentro de `/config.json`, devuelve ambas huellas e inicia la conexión; una clave vacía conserva la ya guardada solo si el SSID no cambia. Para otra red protegida se requiere una clave; `openNetwork:true` admite redes abiertas. No devuelve la clave. |
+| `get_wifi_status` | – | informa `status` (`disabled`, `connecting`, `connected`, `disconnected` o `error`), `enabled`, `configuredSsid`, `hasPassword` y `openNetwork`; cuando está conectado incluye `ssid` e `ip`. Nunca devuelve la contraseña. |
+| `start_wifi_scan` | – | inicia una búsqueda no bloqueante y responde `{"ok":true,"status":"scanning"}`. Si ya hay una búsqueda activa, responde `busy`. |
+| `get_wifi_scan_status` | – | informa `status` (`idle`, `scanning`, `complete` o `error`), `total` y un código `error` si corresponde. |
+| `get_wifi_scan_results` | `offset`, `limit` (1–10) | devuelve `networks` con `ssid`, `rssi` y `secured`, además de `offset` y `total`. La PWA pagina hasta presentar todas las redes detectadas, ordenadas por señal. |
 | `get_config` | – | `{"ok":true,"config":{...}}` |
-| `get_config_hash` | – | `{"ok":true,"configLoaded":true,"configHash":"<sha256>"}`; si no hay configuración, `configLoaded:false` y `configHash:null`. No devuelve el contenido de la configuración. |
+| `get_config_hash` | – | incluye `configHash` (SHA-256 exacto de `/config.json`) y `projectConfigHash` (huella que normaliza `device.wifi`); si no hay configuración, ambas huellas son `null`. No devuelve el contenido de la configuración. |
 | `set_actuator_state` | `id`, `value` | LED: booleano; servo: ángulo entero 0–180°. Solo se acepta en pausa; mantiene el valor hasta otra orden o hasta la siguiente pausa. No modifica `config.json`. |
 | `test_actuator` | `id`, `value` | LED: booleano; servo: ángulo 0–180° por un segundo; zumbador: booleano, con tono breve al activar. Solo mientras el dispositivo está pausado. |
 | `read_sensor` | `id` | `{"ok":true,"id":"...","value":...}`. Botón: booleano; analógicos: lectura ADC cruda; HC-SR04: cm; DHT11: objeto `temperatureC`/`humidityPct`. |
@@ -31,13 +36,15 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | `safe_mode` | `enabled` | `true` pausa automatizaciones y apaga salidas, sin detener lecturas; `false` habilita las automatizaciones. |
 | `format_storage` | `confirm:true` | formatea LittleFS solo cuando no se pudo montar; rechaza si ya está disponible o hay una configuración cargada |
 
-Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required`, `line_too_large` y `busy` (control manual solicitado mientras el circuito está activo).
+Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required`, `line_too_large`, `wifi_password_required`, `wifi_scan_not_ready` y `busy` (control manual solicitado mientras el circuito está activo o ya hay una búsqueda Wi-Fi).
 
 Si recibe `busy` al ajustar un servo, la PWA pausa el circuito y reintenta esa posición una vez, manteniendo ambos comandos seriales juntos para evitar interferencias con otros movimientos.
 
-`get_config_hash` permite comparar el proyecto local con la configuración activa sin leerla desde el ESP32. El valor se calcula con SHA-256 sobre los bytes UTF-8 compactos de `/config.json`; `set_config` devuelve la misma huella tras una escritura correcta. Si no está cargada una configuración, el hash es `null`.
+`configHash` permite verificar la configuración persistida con SHA-256 sobre los bytes UTF-8 compactos de `/config.json`; `set_config` y `set_wifi_config` devuelven esa huella tras una escritura correcta. `projectConfigHash` normaliza `device.wifi` a los valores predeterminados antes de calcular la huella, de modo que cambiar la red del dispositivo no desincroniza ni reemplaza el proyecto local. La sincronización de un proyecto conserva la configuración Wi-Fi propia de la placa. Si no está cargada una configuración, ambas huellas son `null`.
 
-`get_config` devuelve la configuración persistida completa como `{"ok":true,"config":{...}}` y no modifica el dispositivo. La PWA lo consulta desde el detalle del dispositivo cuando existe una configuración cargada y también al descargarla explícitamente desde **Mis proyectos** cuando no coincide con ningún proyecto local. La descarga valida la configuración y crea un proyecto local nuevo sin sobrescribir otros. El detalle muestra todos los valores, incluidas las credenciales Wi-Fi; el historial de comunicación de la PWA redacta `device.wifi.password` en pantalla y exportaciones. Tras un error, el informe descargable reúne errores de la web y hasta los últimos 100 eventos de comunicación; omite los campos `config` y redacta credenciales detectables.
+`get_config` devuelve la configuración persistida completa como `{"ok":true,"config":{...}}` y no modifica el dispositivo. La PWA lo consulta desde el detalle del dispositivo cuando existe una configuración cargada y también al descargarla explícitamente desde **Mis proyectos** cuando no coincide con ningún proyecto local. La descarga valida la configuración y crea un proyecto local nuevo sin sobrescribir otros; normaliza `device.wifi` para que las credenciales permanezcan solo en el ESP32. El detalle del dispositivo oculta la contraseña. El historial de comunicación redacta tanto `device.wifi.password` como la clave del comando `set_wifi_config`; el informe descargable omite los campos `config` y redacta credenciales detectables.
+
+La configuración Wi-Fi del dispositivo se guarda en `device.wifi` y se aplica al instante. Si está habilitada, el firmware intenta conectarse al arrancar y reintenta después de una desconexión. La PWA muestra el estado, SSID e IP disponibles y consulta el estado cada 3 segundos mientras el popup permanece abierto. La búsqueda se inicia explícitamente, no bloquea el procesamiento serie ni el streaming y sus resultados se transfieren en páginas de hasta 10 redes. Para redes ocultas se puede escribir el SSID manualmente. El firmware compatible para esta función es `0.0.5`; la versión del esquema de configuración permanece en `1.0`.
 
 El envío de `set_config` no inicia la automatización. La PWA requiere una acción explícita para enviar y otra para iniciar (`safe_mode: false`). Las lecturas de sensores siguen disponibles mientras la automatización está pausada. Una vez iniciadas, las automatizaciones continúan en el ESP32 aunque se desconecte el USB. Al reiniciar, el firmware reanuda las automatizaciones habilitadas de la última configuración válida.
 
@@ -70,6 +77,8 @@ El firmware compila su familia de chip y expone el perfil activo mediante `get_s
   ]
 }
 ```
+
+`device.wifi` contiene la configuración propia del dispositivo: SSID de hasta 32 bytes UTF-8 y contraseña de 8–64 bytes UTF-8 para redes protegidas, o contraseña vacía para una red abierta. La PWA no conserva esas credenciales en proyectos ni exportaciones.
 
 En `reading_changed`, `value` puede ser numérico o booleano; para botones se usa booleano (`true` al presionar). El esquema TypeScript valida referencias, roles, conflictos y pines. El firmware ejecuta la regla fija de botón → LED descrita arriba y devuelve `not_implemented` para otras reglas; el periférico heredado `i2c_display` tampoco es ejecutable.
 

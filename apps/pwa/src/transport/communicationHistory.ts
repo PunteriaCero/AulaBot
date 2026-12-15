@@ -32,7 +32,13 @@ function redactWifiPasswords(value: unknown): unknown {
 
 export function redactCommunicationLine(line: string): string {
   try {
-    return JSON.stringify(redactWifiPasswords(JSON.parse(line)));
+    const parsed: unknown = JSON.parse(line);
+    const redacted = redactWifiPasswords(parsed);
+    if (isRecord(redacted) && redacted.cmd === 'set_wifi_config' &&
+        typeof redacted.password === 'string' && redacted.password) {
+      redacted.password = '[REDACTADA]';
+    }
+    return JSON.stringify(redacted);
   } catch {
     return line;
   }

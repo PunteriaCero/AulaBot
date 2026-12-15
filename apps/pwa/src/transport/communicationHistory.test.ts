@@ -39,6 +39,16 @@ describe('redactCommunicationLine', () => {
     expect(line).toContain('"password":"secret"');
   });
 
+  it('redacta la clave del comando dedicado de configuración Wi-Fi', () => {
+    const line = JSON.stringify({ cmd: 'set_wifi_config', ssid: 'aulabot', password: 'secret' });
+
+    expect(JSON.parse(redactCommunicationLine(line))).toEqual({
+      cmd: 'set_wifi_config',
+      ssid: 'aulabot',
+      password: '[REDACTADA]',
+    });
+  });
+
   it('preserva como texto los mensajes serie que no son JSON', () => {
     expect(redactCommunicationLine('boot: ready')).toBe('boot: ready');
   });

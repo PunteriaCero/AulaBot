@@ -34,6 +34,12 @@ struct PeripheralState {
     bool booleanReading = false;
 };
 
+struct WifiNetwork {
+    std::string ssid;
+    int rssi = 0;
+    bool secured = false;
+};
+
 struct DeviceState {
     std::string chipFamily = AULABOT_CHIP_FAMILY;
     std::string boardProfileId = AULABOT_DEFAULT_BOARD_PROFILE_ID;
@@ -61,6 +67,17 @@ struct DeviceState {
     bool sensorStreamEnabled = false;
     unsigned long sensorStreamPeriodMs = 1000;
     unsigned long nextSensorStreamMs = 0;
+    bool wifiEnabled = false;
+    std::string wifiSsid;
+    std::string wifiPassword;
+    std::string wifiStatus = "disabled";
+    std::string wifiCurrentSsid;
+    std::string wifiIp;
+    std::string wifiError;
+    std::string wifiScanStatus = "idle";
+    std::string wifiScanError;
+    bool wifiScanRequested = false;
+    std::vector<WifiNetwork> wifiNetworks;
 };
 
 using PersistConfig = bool (*)(const std::string& configJson);

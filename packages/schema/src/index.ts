@@ -118,11 +118,28 @@ export const automationSchema = z.object({
   cooldownMs: z.number().int().min(0).default(0),
 });
 
+const wifiSchema = z.object({
+  enabled: z.boolean(),
+  ssid: z.string().max(32),
+  password: z.string().max(64),
+}).superRefine((wifi, context) => {
+  if (wifi.enabled && !wifi.ssid.length) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['ssid'], message: 'El SSID es obligatorio con Wi-Fi habilitado.' });
+  }
+  if (new TextEncoder().encode(wifi.ssid).length > 32) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['ssid'], message: 'El SSID no puede superar 32 bytes UTF-8.' });
+  }
+  const passwordBytes = new TextEncoder().encode(wifi.password).length;
+  if (passwordBytes > 64 || (passwordBytes > 0 && passwordBytes < 8)) {
+    context.addIssue({ code: z.ZodIssueCode.custom, path: ['password'], message: 'La contraseña Wi-Fi debe tener entre 8 y 64 bytes UTF-8.' });
+  }
+});
+
 export const configSchema = z.object({
   schemaVersion: z.literal(SCHEMA_VERSION),
   device: z.object({
     name: z.string().min(1).max(32),
-    wifi: z.object({ enabled: z.boolean(), ssid: z.string(), password: z.string() }),
+    wifi: wifiSchema,
   }),
   peripherals: z.array(peripheralSchema).max(MAX_PERIPHERALS),
   automations: z.array(automationSchema).max(MAX_AUTOMATIONS),

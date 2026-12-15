@@ -56,7 +56,7 @@ import {
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
-const CURRENT_FIRMWARE_VERSION = '0.0.4';
+const CURRENT_FIRMWARE_VERSION = '0.0.5';
 const CURRENT_APP_VERSION = '0.0.1';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
 const store = new ProjectStore();
@@ -72,7 +72,7 @@ let activeScreen: 'landing' | 'project' | 'firmware' | 'teacher' = 'landing';
 let teacherPlanDraft: TeacherPlanDraft | undefined;
 let teacherPlanError = '';
 let teacherPlanLoaded = false;
-let activeDialog: 'device-info' | 'history' | undefined;
+let activeDialog: 'device-info' | 'history' | 'wifi' | undefined;
 let transport: SerialTransport | undefined;
 let connected = false;
 let detectedChipFamily: ChipFamily | undefined;
@@ -108,6 +108,34 @@ let deviceInfoLoading = false;
 let deviceInfoError = '';
 let deviceStatus: Record<string, unknown> | undefined;
 let deviceConfig: unknown;
+type WifiConnectionStatus = 'disabled' | 'connecting' | 'connected' | 'disconnected' | 'error';
+interface WifiStatus {
+  status: WifiConnectionStatus;
+  enabled: boolean;
+  configuredSsid: string;
+  hasPassword: boolean;
+  openNetwork: boolean;
+  ssid?: string;
+  ip?: string;
+  error?: string;
+}
+interface WifiScanNetwork {
+  ssid: string;
+  rssi: number;
+  secured: boolean;
+}
+let wifiStatus: WifiStatus | undefined;
+let wifiStatusError = '';
+let wifiSsid = '';
+let wifiPassword = '';
+let wifiOpenNetwork = false;
+let wifiNetworks: WifiScanNetwork[] = [];
+let wifiScanStatus: 'idle' | 'scanning' | 'complete' | 'error' = 'idle';
+let wifiScanError = '';
+let wifiScanResultsLoaded = false;
+let wifiSaving = false;
+let wifiPollingTimer: ReturnType<typeof setInterval> | undefined;
+let wifiPollingBusy = false;
 let communicationHistory: Array<{
   timestamp: string;
   direction: SerialTrafficDirection | 'firmware' | 'system';
@@ -149,6 +177,20 @@ const escapeHtml = (value: string) =>
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function projectEquivalentConfig(config: Config): Config {
+  return {
+    ...config,
+    device: {
+      ...config.device,
+      wifi: { enabled: false, ssid: '', password: '' },
+    },
+  };
+}
+
+function projectEquivalentHash(config: Config): Promise<string> {
+  return sha256Hex(JSON.stringify(projectEquivalentConfig(config)));
 }
 
 function isCircuitComponentType(value: unknown): value is CircuitComponentType {
@@ -572,7 +614,10 @@ function connect(t: SerialTransport): Promise<void> {
         runtimeStateAvailable = false;
         sensorValues = {};
         componentValues = {};
-        if (activeDialog === 'device-info') activeDialog = undefined;
+        if (activeDialog === 'device-info' || activeDialog === 'wifi') {
+          if (activeDialog === 'wifi') stopWifiPolling();
+          activeDialog = undefined;
+        }
         connectionText = 'Se desconectó el cable, revisá la conexión';
         boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
         syncText = 'No verificable';
@@ -680,7 +725,8 @@ async function checkSync(): Promise<void> {
     return;
   }
   const response = await sendToDevice(transport, { cmd: 'get_config_hash' });
-  if (response.ok !== true || response.configLoaded !== true || typeof response.configHash !== 'string') {
+  if (response.ok !== true || response.configLoaded !== true ||
+      typeof response.projectConfigHash !== 'string') {
     loadedConfigHash = undefined;
     loadedProjectIds.clear();
     syncText = !project
@@ -690,7 +736,7 @@ async function checkSync(): Promise<void> {
         : 'Pendiente de envío';
     return;
   }
-  loadedConfigHash = response.configHash;
+  loadedConfigHash = response.projectConfigHash;
   await refreshLoadedProjectMatches();
   if (!project) {
     syncText = 'No verificable';
@@ -708,7 +754,7 @@ async function checkSync(): Promise<void> {
     syncText = 'Configuración inválida';
     return;
   }
-  const localHash = await sha256Hex(JSON.stringify(project.config));
+  const localHash = await projectEquivalentHash(project.config);
   syncText = response.configHash === localHash ? 'Sincronizada' : 'Pendiente de envío';
 }
 
@@ -719,7 +765,7 @@ async function refreshLoadedProjectMatches(): Promise<void> {
     return;
   }
   const matches = await Promise.all(store.list().map(async (project) => {
-    const hash = await sha256Hex(JSON.stringify(project.config));
+    const hash = await projectEquivalentHash(project.config);
     return deviceBoardProfileStored &&
       project.boardProfileId === deviceBoardProfileId &&
       hash === expectedHash
@@ -750,12 +796,13 @@ async function downloadEspProject(): Promise<void> {
       throw new Error(`La configuración del ESP32 no es válida: ${validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ')}`);
     }
 
-    loadedConfigHash = await sha256Hex(JSON.stringify(validation.config));
+    const projectConfig = projectEquivalentConfig(validation.config);
+    loadedConfigHash = await projectEquivalentHash(projectConfig);
     await refreshLoadedProjectMatches();
     if (loadedProjectIds.size > 0) {
       feedback = 'La configuración ya coincide con un proyecto de la biblioteca; no se creó un duplicado.';
     } else {
-      const project = store.createFromConfig(validation.config, boardProfileId);
+      const project = store.createFromConfig(projectConfig, boardProfileId);
       await refreshLoadedProjectMatches();
       feedback = `Se descargó “${project.projectName}” desde el ESP32.`;
     }
@@ -1163,7 +1210,7 @@ function deviceInfoMarkup(): string {
   const configMarkup = status?.configLoaded === true
     ? deviceConfig === undefined
       ? '<p class="muted">No se pudo leer la configuración instalada.</p>'
-      : `<pre class="log config-json">${escapeHtml(JSON.stringify(deviceConfig, null, 2))}</pre>`
+      : `<pre class="log config-json">${escapeHtml(JSON.stringify(redactWifiPassword(deviceConfig), null, 2))}</pre>`
     : '<p class="muted">La placa no tiene una configuración instalada.</p>';
   return `
     <dialog class="app-dialog" aria-labelledby="device-info-title" data-testid="device-info-dialog">
@@ -1185,13 +1232,113 @@ function deviceInfoMarkup(): string {
           <div><dt>Tiempo encendido</dt><dd>${escapeHtml(formatUptime(status.uptimeMs))}</dd></div>
         </dl>
         <h3>Configuración instalada</h3>
-        <p class="warning">Se mostrarán todos los valores de la placa, incluidas las credenciales Wi-Fi.</p>
+        <p class="warning">La contraseña Wi-Fi se oculta en esta vista.</p>
         ${configMarkup}
       ` : ''}
       <div class="action-line">
         <button class="secondary" data-action="refresh-device-info" ${deviceInfoLoading ? 'disabled' : ''}>Actualizar información</button>
         <button data-action="close-dialog">Cerrar</button>
       </div>
+    </dialog>`;
+}
+
+function redactWifiPassword(config: unknown): unknown {
+  if (!isRecord(config) || !isRecord(config.device) || !isRecord(config.device.wifi)) return config;
+  const safeConfig = structuredClone(config);
+  const device = safeConfig.device as Record<string, unknown>;
+  const wifi = device.wifi as Record<string, unknown>;
+  if (typeof wifi.password === 'string' && wifi.password.length > 0) wifi.password = '[REDACTADA]';
+  return safeConfig;
+}
+
+function wifiStatusLabel(status: WifiConnectionStatus | undefined): string {
+  switch (status) {
+    case 'disabled': return 'No configurado';
+    case 'connecting': return 'Conectando';
+    case 'connected': return 'Conectado';
+    case 'disconnected': return 'Desconectado';
+    case 'error': return 'Error de conexión';
+    default: return 'Consultando estado';
+  }
+}
+
+function wifiErrorLabel(error: string | undefined): string {
+  switch (error) {
+    case 'no_ap': return 'No se encontró el punto de acceso guardado.';
+    case 'connection_failed': return 'El punto de acceso rechazó la conexión. Revisá la clave.';
+    case 'scan_failed': return 'No se pudo completar la búsqueda de redes.';
+    case 'scan_timeout': return 'La búsqueda de redes tardó demasiado. Volvé a intentarlo.';
+    case 'wifi_password_required': return 'Ingresá una clave para esta red protegida.';
+    default: return error ?? '';
+  }
+}
+
+function wifiDialogMarkup(): string {
+  const status = wifiStatus;
+  const currentNetwork = status?.ssid || status?.configuredSsid || 'Sin red configurada';
+  const networks = wifiNetworks.map((network, index) => {
+    const signal = network.rssi >= -55 ? 'Muy buena' : network.rssi >= -67 ? 'Buena' : network.rssi >= -75 ? 'Regular' : 'Débil';
+    const networkName = network.ssid || 'Red oculta';
+    return `<li>
+      <button class="wifi-network" type="button" data-action="select-wifi-network" data-index="${index}" ${network.ssid ? '' : 'disabled'}>
+        <span><strong>${escapeHtml(networkName)}</strong><small>${network.secured ? 'Protegida' : 'Abierta'}</small></span>
+        <span class="wifi-signal">${signal} · ${network.rssi} dBm</span>
+      </button>
+    </li>`;
+  }).join('');
+  const scanMessage = wifiScanStatus === 'scanning'
+    ? '<p class="muted" role="status">Buscando redes Wi-Fi…</p>'
+    : wifiScanStatus === 'error'
+      ? `<p class="error" role="alert">${escapeHtml(wifiErrorLabel(wifiScanError))}</p>`
+      : wifiScanStatus === 'complete' && wifiNetworks.length === 0
+        ? '<p class="muted">No se encontraron redes anunciadas. También podés escribir un SSID oculto.</p>'
+        : '';
+  const statusDetail = status?.status === 'error' && status.error
+    ? `<p class="error" role="alert">${escapeHtml(wifiErrorLabel(status.error))}</p>`
+    : '';
+  return `
+    <dialog class="app-dialog wifi-dialog" aria-labelledby="wifi-title" data-testid="wifi-dialog">
+      <div class="dialog-head">
+        <div><p class="eyebrow">Conexión Wi-Fi</p><h2 id="wifi-title">Configurar red</h2></div>
+        <button class="ghost" data-action="close-dialog" aria-label="Cerrar Wi-Fi">×</button>
+      </div>
+      <section class="wifi-current" aria-label="Estado actual de Wi-Fi">
+        <span class="status ${status?.status ?? 'connecting'}" data-testid="wifi-connection-status" role="status">${escapeHtml(wifiStatusLabel(status?.status))}</span>
+        <dl class="wifi-live-details">
+          <div><dt>Red</dt><dd>${escapeHtml(currentNetwork)}</dd></div>
+          <div><dt>Dirección IP</dt><dd>${escapeHtml(status?.ip ?? 'No disponible')}</dd></div>
+        </dl>
+        ${statusDetail}
+        ${wifiStatusError ? `<p class="error" role="alert">${escapeHtml(wifiStatusError)}</p>` : ''}
+      </section>
+      <section class="wifi-scan" aria-labelledby="wifi-scan-title">
+        <div class="wifi-scan-heading">
+          <div><h3 id="wifi-scan-title">Redes disponibles</h3><p class="muted">Elegí una red o escribí su SSID manualmente.</p></div>
+          <button class="secondary" type="button" data-action="scan-wifi" ${wifiScanStatus === 'scanning' ? 'disabled' : ''}>${wifiScanStatus === 'scanning' ? 'Buscando…' : 'Buscar redes'}</button>
+        </div>
+        ${scanMessage}
+        ${wifiNetworks.length ? `<ul class="wifi-network-list" data-testid="wifi-network-list">${networks}</ul>` : ''}
+      </section>
+      <form id="wifi-config-form" class="wifi-config-form">
+        <label>Nombre de red (SSID)
+          <input name="ssid" data-wifi-field="ssid" value="${escapeHtml(wifiSsid)}" maxlength="32" autocomplete="off" required />
+        </label>
+        <label>Contraseña
+          <input name="password" data-wifi-field="password" type="password" value="${escapeHtml(wifiPassword)}" maxlength="64" autocomplete="new-password" ${wifiOpenNetwork ? 'disabled' : ''} />
+        </label>
+        ${wifiStatus?.hasPassword && wifiSsid === wifiStatus.configuredSsid && !wifiOpenNetwork
+          ? '<p class="muted wifi-secret-hint">La clave guardada se conserva si dejás este campo vacío.</p>'
+          : ''}
+        <label class="wifi-open-toggle">
+          <input type="checkbox" data-wifi-field="open-network" ${wifiOpenNetwork ? 'checked' : ''} />
+          Red abierta (sin contraseña)
+        </label>
+        ${!storageReady ? '<p class="warning" role="status">Inicializá el almacenamiento del ESP32 para guardar la red.</p>' : ''}
+        <div class="action-line">
+          <button class="primary" type="submit" data-testid="wifi-save" ${wifiSaving || !storageReady || wifiScanStatus === 'scanning' ? 'disabled' : ''}>${wifiSaving ? 'Guardando…' : 'Guardar y conectar'}</button>
+          <button class="secondary" type="button" data-action="close-dialog">Cerrar</button>
+        </div>
+      </form>
     </dialog>`;
 }
 
@@ -1575,6 +1722,11 @@ function render(): void {
   const statusLabel = connectionStatusLabel();
   const connectLabel = connected ? 'Desconectar' : 'Conectar';
   const firmwareActionLabel = connectionStatus === 'outdated' ? 'Actualizar firmware' : 'Firmware y almacenamiento';
+  const wifiActionLabel = !connected
+    ? 'Conectá la placa por USB para configurar Wi-Fi'
+    : !compatible
+      ? 'Actualizá el firmware para configurar Wi-Fi'
+      : 'Configurar Wi-Fi';
   const screenActionMarkup = activeScreen === 'landing'
     ? `<nav class="topbar-navigation" aria-label="Navegación principal">
         <a href="#esp32-intro">ESP32</a>
@@ -1598,6 +1750,9 @@ function render(): void {
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
       </button>`
     : '';
+  const wifiActionMarkup = `<button class="secondary icon-button" data-action="show-wifi" data-testid="open-wifi" aria-label="${wifiActionLabel}" title="${wifiActionLabel}" ${connected && compatible ? '' : 'disabled'}>
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 8.8a15 15 0 0 1 19 0M5.7 12a10 10 0 0 1 12.6 0m-9.4 3.2a5 5 0 0 1 6.2 0M12 19h.01"/></svg>
+      </button>`;
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
@@ -1614,6 +1769,7 @@ function render(): void {
           ${connected ? `<button class="secondary icon-button" data-action="show-device-info" data-testid="device-info" aria-label="Información del dispositivo" title="Información del dispositivo">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
           </button>` : ''}
+          ${wifiActionMarkup}
           <button class="ghost icon-button" data-action="show-history" data-testid="communication-history" aria-label="Historial de comunicación" title="Historial de comunicación">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>
           </button>
@@ -1631,7 +1787,7 @@ function render(): void {
           : project
             ? workspaceMarkup(project)
             : libraryMarkup(projects)}
-      ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : ''}
+      ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : activeDialog === 'wifi' ? wifiDialogMarkup() : ''}
       <div class="feedback" aria-live="polite"></div>
       <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.</p>
     </main>`;
@@ -1651,6 +1807,7 @@ function refreshSensorPolling(): void {
     connected &&
     compatible &&
     storageReady &&
+    activeDialog !== 'wifi' &&
     syncText === 'Sincronizada' &&
     project?.config.peripherals.length &&
     !sensorPollingFailed,
@@ -1714,6 +1871,229 @@ function downloadDiagnosticBundle(): void {
   link.download = `aulabot-diagnostico-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
   link.click();
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
+}
+
+function stopWifiPolling(): void {
+  if (wifiPollingTimer) clearInterval(wifiPollingTimer);
+  wifiPollingTimer = undefined;
+  wifiPollingBusy = false;
+  wifiPassword = '';
+}
+
+function isWifiConnectionStatus(value: unknown): value is WifiConnectionStatus {
+  return value === 'disabled' || value === 'connecting' || value === 'connected' ||
+    value === 'disconnected' || value === 'error';
+}
+
+function isWifiScanStatus(value: unknown): value is typeof wifiScanStatus {
+  return value === 'idle' || value === 'scanning' || value === 'complete' || value === 'error';
+}
+
+async function readWifiStatus(target: SerialTransport): Promise<WifiStatus> {
+  const response = await sendToDevice(target, { cmd: 'get_wifi_status' });
+  if (response.ok !== true || !isWifiConnectionStatus(response.status) ||
+      typeof response.enabled !== 'boolean' || typeof response.configuredSsid !== 'string' ||
+      typeof response.hasPassword !== 'boolean' || typeof response.openNetwork !== 'boolean') {
+    throw new Error(`No se pudo leer el estado Wi-Fi (${String(response.error ?? 'respuesta_invalida')}).`);
+  }
+  const status: WifiStatus = {
+    status: response.status,
+    enabled: response.enabled,
+    configuredSsid: response.configuredSsid,
+    hasPassword: response.hasPassword,
+    openNetwork: response.openNetwork,
+    ...(typeof response.ssid === 'string' ? { ssid: response.ssid } : {}),
+    ...(typeof response.ip === 'string' ? { ip: response.ip } : {}),
+    ...(typeof response.error === 'string' ? { error: response.error } : {}),
+  };
+  wifiStatus = status;
+  return status;
+}
+
+async function readWifiScanResults(target: SerialTransport, total: number): Promise<void> {
+  const results: WifiScanNetwork[] = [];
+  for (let offset = 0; offset < total; offset += 10) {
+    const response = await sendToDevice(target, {
+      cmd: 'get_wifi_scan_results',
+      offset,
+      limit: 10,
+    });
+    if (response.ok !== true || !Array.isArray(response.networks)) {
+      throw new Error(`No se pudo leer la lista de redes Wi-Fi (${String(response.error ?? 'respuesta_invalida')}).`);
+    }
+    for (const value of response.networks) {
+      if (!isRecord(value) || typeof value.ssid !== 'string' ||
+          typeof value.rssi !== 'number' || !Number.isInteger(value.rssi) ||
+          typeof value.secured !== 'boolean') {
+        throw new Error('El firmware devolvió una red Wi-Fi con formato inválido.');
+      }
+      results.push({ ssid: value.ssid, rssi: value.rssi, secured: value.secured });
+    }
+    if (response.networks.length === 0 && offset < total) {
+      throw new Error('La lista de redes Wi-Fi llegó incompleta.');
+    }
+  }
+  wifiNetworks = results.sort((left, right) => right.rssi - left.rssi || left.ssid.localeCompare(right.ssid));
+  wifiScanResultsLoaded = true;
+}
+
+async function refreshWifiScanStatus(target: SerialTransport): Promise<void> {
+  const response = await sendToDevice(target, { cmd: 'get_wifi_scan_status' });
+  if (response.ok !== true || !isWifiScanStatus(response.status)) {
+    throw new Error(`No se pudo consultar la búsqueda de redes (${String(response.error ?? 'respuesta_invalida')}).`);
+  }
+  wifiScanStatus = response.status;
+  if (wifiScanStatus === 'error') {
+    wifiScanError = typeof response.error === 'string' ? response.error : 'scan_failed';
+  } else if (wifiScanStatus === 'complete' && !wifiScanResultsLoaded) {
+    if (typeof response.total !== 'number' || !Number.isInteger(response.total) || response.total < 0) {
+      throw new Error('El firmware devolvió una cantidad inválida de redes Wi-Fi.');
+    }
+    await readWifiScanResults(target, response.total);
+    wifiScanError = '';
+  }
+}
+
+async function pollWifiDialog(): Promise<void> {
+  if (!transport || !connected || !compatible || activeDialog !== 'wifi' || wifiPollingBusy) return;
+  wifiPollingBusy = true;
+  try {
+    await readWifiStatus(transport);
+    if (wifiScanStatus === 'scanning') await refreshWifiScanStatus(transport);
+    wifiStatusError = '';
+  } catch (error) {
+    wifiStatusError = errorText(error);
+    recordDiagnosticError(error, 'wifi-status', false);
+  } finally {
+    wifiPollingBusy = false;
+    if (activeDialog === 'wifi') render();
+  }
+}
+
+async function openWifiDialog(): Promise<void> {
+  if (!transport || !connected || !compatible) {
+    throw new Error('Conectá por USB una placa con el firmware AulaBot actualizado.');
+  }
+  stopWifiPolling();
+  activeDialog = 'wifi';
+  wifiStatus = undefined;
+  wifiStatusError = '';
+  wifiSsid = '';
+  wifiOpenNetwork = false;
+  wifiNetworks = [];
+  wifiScanStatus = 'idle';
+  wifiScanError = '';
+  wifiScanResultsLoaded = false;
+  render();
+  try {
+    const status = await readWifiStatus(transport);
+    wifiSsid = status.configuredSsid;
+    wifiOpenNetwork = status.openNetwork;
+    await refreshWifiScanStatus(transport);
+  } catch (error) {
+    wifiStatusError = errorText(error);
+    recordDiagnosticError(error, 'wifi-status', false);
+  } finally {
+    if (activeDialog === 'wifi') {
+      render();
+      wifiPollingTimer = setInterval(() => void pollWifiDialog(), 3000);
+    }
+  }
+}
+
+async function startWifiScan(): Promise<void> {
+  if (!transport || !connected || !compatible || activeDialog !== 'wifi') return;
+  wifiScanStatus = 'scanning';
+  wifiScanError = '';
+  wifiScanResultsLoaded = false;
+  wifiNetworks = [];
+  render();
+  try {
+    const response = await sendToDevice(transport, { cmd: 'start_wifi_scan' });
+    if (response.ok !== true) throw new Error(`No se pudo iniciar la búsqueda (${String(response.error ?? 'error_desconocido')}).`);
+    await refreshWifiScanStatus(transport);
+  } catch (error) {
+    wifiScanStatus = 'error';
+    wifiScanError = errorText(error);
+    recordDiagnosticError(error, 'wifi-scan', false);
+  } finally {
+    if (activeDialog === 'wifi') render();
+  }
+}
+
+async function saveWifiConfiguration(): Promise<void> {
+  if (!transport || !connected || !compatible) {
+    wifiStatusError = 'Conectá una placa con firmware actualizado antes de guardar.';
+    render();
+    return;
+  }
+  const ssid = wifiSsid.trim();
+  if (!ssid || new TextEncoder().encode(ssid).length > 32) {
+    wifiStatusError = 'El SSID debe tener entre 1 y 32 bytes UTF-8.';
+    render();
+    return;
+  }
+  const passwordBytes = new TextEncoder().encode(wifiPassword).length;
+  if (!wifiOpenNetwork && passwordBytes > 0 && passwordBytes < 8) {
+    wifiStatusError = 'La contraseña debe tener entre 8 y 64 bytes UTF-8.';
+    render();
+    return;
+  }
+  if (passwordBytes > 64) {
+    wifiStatusError = 'La contraseña no puede superar 64 bytes UTF-8.';
+    render();
+    return;
+  }
+  if (!wifiOpenNetwork && !wifiPassword &&
+      (!wifiStatus?.hasPassword || ssid !== wifiStatus.configuredSsid)) {
+    wifiStatusError = 'Ingresá la contraseña de esta red protegida.';
+    render();
+    return;
+  }
+
+  wifiSaving = true;
+  wifiStatusError = '';
+  render();
+  try {
+    const response = await sendToDevice(transport, {
+      cmd: 'set_wifi_config',
+      ssid,
+      password: wifiOpenNetwork ? '' : wifiPassword,
+      openNetwork: wifiOpenNetwork,
+    });
+    if (response.ok !== true) {
+      throw new Error(wifiErrorLabel(String(response.error ?? 'No se pudo guardar la configuración Wi-Fi.')));
+    }
+    wifiSsid = ssid;
+    wifiPassword = '';
+    wifiStatus = {
+      status: 'connecting',
+      enabled: true,
+      configuredSsid: ssid,
+      hasPassword: !wifiOpenNetwork,
+      openNetwork: wifiOpenNetwork,
+    };
+    try {
+      await checkSync();
+    } catch (error) {
+      wifiStatusError = `La red se guardó, pero no se pudo verificar la configuración: ${errorText(error)}`;
+      recordDiagnosticError(error, 'wifi-config-sync', false);
+    }
+    try {
+      await readWifiStatus(transport);
+    } catch (error) {
+      if (!wifiStatusError) {
+        wifiStatusError = `La red se guardó, pero no se pudo actualizar el estado: ${errorText(error)}`;
+      }
+      recordDiagnosticError(error, 'wifi-status', false);
+    }
+  } catch (error) {
+    wifiStatusError = errorText(error);
+    recordDiagnosticError(error, 'wifi-config', false);
+  } finally {
+    wifiSaving = false;
+    if (activeDialog === 'wifi') render();
+  }
 }
 
 async function openDeviceInfo(): Promise<void> {
@@ -1947,12 +2327,26 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       render();
     } else if (action === 'show-device-info' || action === 'refresh-device-info') {
       await openDeviceInfo();
+    } else if (action === 'show-wifi') {
+      await openWifiDialog();
+    } else if (action === 'scan-wifi') {
+      await startWifiScan();
+    } else if (action === 'select-wifi-network') {
+      const index = Number(button.dataset.index);
+      const network = wifiNetworks[index];
+      if (!Number.isInteger(index) || !network?.ssid) throw new Error('La red seleccionada no es válida.');
+      wifiSsid = network.ssid;
+      wifiPassword = '';
+      wifiOpenNetwork = !network.secured;
+      wifiStatusError = '';
+      render();
     } else if (action === 'show-history') {
       activeDialog = 'history';
       render();
     } else if (action === 'download-diagnostics') {
       downloadDiagnosticBundle();
     } else if (action === 'close-dialog') {
+      if (activeDialog === 'wifi') stopWifiPolling();
       activeDialog = undefined;
       render();
     } else if (action === 'clear-history') {
@@ -2008,6 +2402,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
         runtimeStateAvailable = false;
         sensorValues = {};
         componentValues = {};
+        stopWifiPolling();
         activeDialog = undefined;
         render();
       } else {
@@ -2178,6 +2573,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
 root.addEventListener('cancel', (event) => {
   if (!(event.target instanceof HTMLDialogElement)) return;
   event.preventDefault();
+  if (activeDialog === 'wifi') stopWifiPolling();
   activeDialog = undefined;
   render();
 }, true);
@@ -2185,6 +2581,9 @@ root.addEventListener('cancel', (event) => {
 root.addEventListener('submit', (event) => {
   if (event.target instanceof HTMLFormElement && event.target.id === 'teacher-plan-form') {
     event.preventDefault();
+  } else if (event.target instanceof HTMLFormElement && event.target.id === 'wifi-config-form') {
+    event.preventDefault();
+    void saveWifiConfiguration();
   }
 });
 
@@ -2225,6 +2624,19 @@ async function setServoAngle(id: string, angle: number): Promise<void> {
 
 root.addEventListener('input', (event) => {
   const target = event.target;
+  if (target instanceof HTMLInputElement && target.dataset.wifiField === 'ssid') {
+    wifiSsid = target.value;
+    return;
+  }
+  if (target instanceof HTMLInputElement && target.dataset.wifiField === 'password') {
+    wifiPassword = target.value;
+    return;
+  }
+  if (target instanceof HTMLInputElement && target.dataset.wifiField === 'open-network') {
+    wifiOpenNetwork = target.checked;
+    if (wifiOpenNetwork) wifiPassword = '';
+    return;
+  }
   if (target instanceof HTMLInputElement && target.matches('[data-servo-angle]')) {
     const id = target.dataset.servoAngle;
     const angle = Number(target.value);
@@ -2429,6 +2841,12 @@ root.addEventListener('pointercancel', () => {
 root.addEventListener('change', async (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+  if (target instanceof HTMLInputElement && target.dataset.wifiField === 'open-network') {
+    wifiOpenNetwork = target.checked;
+    if (wifiOpenNetwork) wifiPassword = '';
+    render();
+    return;
+  }
   try {
     const project = currentProject();
     if (target.dataset.field === 'project-board-profile' && project) {

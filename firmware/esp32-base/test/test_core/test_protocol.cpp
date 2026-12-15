@@ -69,6 +69,116 @@ void test_get_status() {
     TEST_ASSERT_EQUAL_UINT32(1234, r["uptimeMs"].as<uint32_t>());
 }
 
+void test_wifi_status_never_returns_credentials() {
+    DeviceState st;
+    st.wifiEnabled = true;
+    st.wifiSsid = "Aula";
+    st.wifiPassword = "secret123";
+    st.wifiStatus = "connected";
+    st.wifiCurrentSsid = "Aula";
+    st.wifiIp = "192.168.1.20";
+
+    const auto response = parse(handleCommand("{\"cmd\":\"get_wifi_status\"}", st, 0));
+    TEST_ASSERT_TRUE(response["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("connected", response["status"] | "");
+    TEST_ASSERT_EQUAL_STRING("Aula", response["ssid"] | "");
+    TEST_ASSERT_EQUAL_STRING("192.168.1.20", response["ip"] | "");
+    TEST_ASSERT_TRUE(response["hasPassword"].as<bool>());
+    TEST_ASSERT_FALSE(response["password"].is<const char*>());
+}
+
+void test_wifi_config_persists_and_preserves_saved_password() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+    st.storageReady = true;
+    persistSucceeded = true;
+    persistedConfig.clear();
+
+    const auto saved = parse(handleCommand(
+        "{\"cmd\":\"set_wifi_config\",\"ssid\":\"Aula\",\"password\":\"secret123\",\"openNetwork\":false}",
+        st,
+        0,
+        persistConfig
+    ));
+    TEST_ASSERT_TRUE_MESSAGE(saved["ok"].as<bool>(), saved["error"] | "unknown error");
+    TEST_ASSERT_EQUAL_STRING("secret123", st.wifiPassword.c_str());
+    TEST_ASSERT_FALSE(saved["password"].is<const char*>());
+    auto config = parse(persistedConfig);
+    TEST_ASSERT_EQUAL_STRING("Aula", config["device"]["wifi"]["ssid"] | "");
+    TEST_ASSERT_EQUAL_STRING("secret123", config["device"]["wifi"]["password"] | "");
+
+    const auto updated = parse(handleCommand(
+        "{\"cmd\":\"set_wifi_config\",\"ssid\":\"Aula\",\"password\":\"\",\"openNetwork\":false}",
+        st,
+        0,
+        persistConfig
+    ));
+    TEST_ASSERT_TRUE(updated["ok"].as<bool>());
+    config = parse(persistedConfig);
+    TEST_ASSERT_EQUAL_STRING("secret123", config["device"]["wifi"]["password"] | "");
+
+    const std::string command = std::string("{\"cmd\":\"set_config\",\"config\":") + validConfig + "}";
+    const auto synced = parse(handleCommand(command, st, 0, persistConfig));
+    TEST_ASSERT_TRUE(synced["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("secret123", st.wifiPassword.c_str());
+    config = parse(persistedConfig);
+    TEST_ASSERT_EQUAL_STRING("secret123", config["device"]["wifi"]["password"] | "");
+}
+
+void test_wifi_scan_results_are_paginated() {
+    DeviceState st;
+    st.wifiScanStatus = "complete";
+    for (int index = 0; index < 12; ++index) {
+        WifiNetwork network;
+        network.ssid = "Red " + std::to_string(index);
+        network.rssi = -30 - index;
+        network.secured = true;
+        st.wifiNetworks.push_back(network);
+    }
+
+    const auto firstPage = parse(handleCommand(
+        "{\"cmd\":\"get_wifi_scan_results\",\"offset\":0,\"limit\":10}", st, 0
+    ));
+    TEST_ASSERT_TRUE(firstPage["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_UINT(10, firstPage["networks"].size());
+    TEST_ASSERT_EQUAL_UINT(12, firstPage["total"].as<unsigned int>());
+
+    const auto lastPage = parse(handleCommand(
+        "{\"cmd\":\"get_wifi_scan_results\",\"offset\":10,\"limit\":10}", st, 0
+    ));
+    TEST_ASSERT_TRUE(lastPage["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_UINT(2, lastPage["networks"].size());
+    TEST_ASSERT_EQUAL_STRING("Red 10", lastPage["networks"][0]["ssid"] | "");
+}
+
+void test_wifi_config_requires_password_or_explicit_open_network() {
+    DeviceState st;
+    st.storageReady = true;
+    persistSucceeded = true;
+
+    const auto protectedWithoutPassword = parse(handleCommand(
+        "{\"cmd\":\"set_wifi_config\",\"ssid\":\"Aula\",\"password\":\"\",\"openNetwork\":false}",
+        st,
+        0,
+        persistConfig
+    ));
+    TEST_ASSERT_FALSE(protectedWithoutPassword["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("wifi_password_required", protectedWithoutPassword["error"] | "");
+    TEST_ASSERT_FALSE(st.configLoaded);
+
+    const auto openNetwork = parse(handleCommand(
+        "{\"cmd\":\"set_wifi_config\",\"ssid\":\"Aula abierta\",\"password\":\"\",\"openNetwork\":true}",
+        st,
+        0,
+        persistConfig
+    ));
+    TEST_ASSERT_TRUE(openNetwork["ok"].as<bool>());
+    TEST_ASSERT_TRUE(st.wifiEnabled);
+    TEST_ASSERT_TRUE(st.wifiPassword.empty());
+    TEST_ASSERT_EQUAL_STRING("Aula abierta", st.wifiSsid.c_str());
+}
+
 void test_board_profile_is_family_checked_and_persisted() {
     DeviceState st;
     st.chipFamily = "ESP32-C3";
@@ -446,6 +556,10 @@ int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_ping);
     RUN_TEST(test_get_status);
+    RUN_TEST(test_wifi_status_never_returns_credentials);
+    RUN_TEST(test_wifi_config_persists_and_preserves_saved_password);
+    RUN_TEST(test_wifi_scan_results_are_paginated);
+    RUN_TEST(test_wifi_config_requires_password_or_explicit_open_network);
     RUN_TEST(test_board_profile_is_family_checked_and_persisted);
     RUN_TEST(test_get_runtime_state_reports_debounced_button_and_led);
     RUN_TEST(test_get_runtime_state_requires_configuration);

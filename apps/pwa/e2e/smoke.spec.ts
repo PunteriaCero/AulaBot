@@ -131,6 +131,53 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"ping"');
 });
 
+test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  const wifiButton = page.getByTestId('open-wifi');
+  await expect(wifiButton).toBeVisible();
+  await expect(wifiButton).toBeDisabled();
+  await expect(wifiButton).toHaveAttribute('title', 'Conectá la placa por USB para configurar Wi-Fi');
+
+  await connectTestBoard(page);
+  await expect(wifiButton).toBeEnabled();
+  await wifiButton.click();
+  const dialog = page.getByTestId('wifi-dialog');
+  await expect(dialog).toBeVisible();
+  await expect(page.getByTestId('wifi-connection-status')).toHaveText('No configurado');
+
+  await dialog.getByRole('button', { name: 'Buscar redes' }).click();
+  const networkList = page.getByTestId('wifi-network-list');
+  await expect(networkList.getByRole('button')).toHaveCount(3);
+  await networkList.getByRole('button', { name: /Red laboratorio/ }).click();
+  await expect(dialog.getByLabel('Nombre de red (SSID)')).toHaveValue('Red laboratorio');
+  await expect(dialog.getByLabel('Red abierta (sin contraseña)')).not.toBeChecked();
+  await dialog.getByRole('textbox', { name: 'Contraseña' }).fill('wifi-secret-123');
+  await dialog.getByTestId('wifi-save').click();
+  await expect(page.getByTestId('wifi-connection-status')).toHaveText('Conectado');
+
+  await dialog.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await page.getByTestId('device-info').click();
+  const deviceInfo = page.getByTestId('device-info-dialog');
+  await expect(deviceInfo).toContainText('[REDACTADA]');
+  await expect(deviceInfo).not.toContainText('wifi-secret-123');
+  await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
+  await page.getByTestId('communication-history').click();
+  const history = page.getByTestId('history-dialog');
+  await expect(history).toContainText('[REDACTADA]');
+  await expect(history).not.toContainText('wifi-secret-123');
+});
+
+test('deshabilita la configuración Wi-Fi si el firmware está desactualizado', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectOutdatedBoard(page);
+
+  const wifiButton = page.getByTestId('open-wifi');
+  await expect(wifiButton).toBeDisabled();
+  await expect(wifiButton).toHaveAttribute('title', 'Actualizá el firmware para configurar Wi-Fi');
+});
+
 test('elige el perfil del dispositivo en Firmware y requiere alinear proyectos existentes', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -338,7 +385,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
   await expect(deviceInfo).toContainText('Firmware');
-  await expect(deviceInfo).toContainText('0.0.4');
+  await expect(deviceInfo).toContainText('0.0.5');
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
@@ -620,7 +667,7 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
-          fw: '0.0.4',
+          fw: '0.0.5',
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -656,7 +703,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   const response = await request.get('/firmware/manifest.json');
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
-  expect(manifest.firmwareVersion).toBe('0.0.4');
+  expect(manifest.firmwareVersion).toBe('0.0.5');
   expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
   expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);

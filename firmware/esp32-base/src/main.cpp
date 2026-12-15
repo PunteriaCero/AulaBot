@@ -1,6 +1,8 @@
 #include <Arduino.h>
 #include <LittleFS.h>
+#include <WiFi.h>
 #include "Protocol.h"
+#include <algorithm>
 
 #ifndef AULABOT_DEFAULT_BOARD_PROFILE_ID
 #define AULABOT_DEFAULT_BOARD_PROFILE_ID "esp32-devkitc-v4"
@@ -17,6 +19,11 @@ static constexpr unsigned long ULTRASONIC_TIMEOUT_US = 30000;
 static constexpr unsigned long DHT_PULSE_TIMEOUT_US = 120;
 static constexpr int SERVO_MIN_PULSE_US = 1000;
 static constexpr int SERVO_MAX_PULSE_US = 2000;
+static constexpr unsigned long WIFI_RETRY_INTERVAL_MS = 10000;
+static constexpr unsigned long WIFI_SCAN_TIMEOUT_MS = 20000;
+static bool wifiConnectionStarted = false;
+static unsigned long nextWifiReconnectMs = 0;
+static unsigned long wifiScanStartedAtMs = 0;
 
 static bool persistBoardProfile(const std::string& boardProfileId) {
     if (!fsReady || boardProfileId.size() > MAX_BOARD_PROFILE_BYTES) return false;
@@ -263,6 +270,128 @@ static void sampleSensors() {
     }
 }
 
+static void beginWifiConnection() {
+    state.wifiCurrentSsid.clear();
+    state.wifiIp.clear();
+    state.wifiError.clear();
+    if (!state.wifiEnabled || state.wifiSsid.empty()) {
+        wifiConnectionStarted = false;
+        state.wifiStatus = "disabled";
+        if (state.wifiScanStatus != "scanning") WiFi.mode(WIFI_OFF);
+        return;
+    }
+
+    WiFi.mode(WIFI_STA);
+    WiFi.setAutoReconnect(true);
+    if (state.wifiPassword.empty()) WiFi.begin(state.wifiSsid.c_str());
+    else WiFi.begin(state.wifiSsid.c_str(), state.wifiPassword.c_str());
+    wifiConnectionStarted = true;
+    state.wifiStatus = "connecting";
+    state.wifiError.clear();
+    nextWifiReconnectMs = millis() + WIFI_RETRY_INTERVAL_MS;
+}
+
+static void updateWifiRuntime(unsigned long nowMs) {
+    if (!state.wifiEnabled || state.wifiSsid.empty()) {
+        state.wifiStatus = "disabled";
+        state.wifiCurrentSsid.clear();
+        state.wifiIp.clear();
+        state.wifiError.clear();
+        if (state.wifiScanStatus != "scanning" && WiFi.getMode() != WIFI_OFF) WiFi.mode(WIFI_OFF);
+        return;
+    }
+
+    const wl_status_t status = WiFi.status();
+    if (status == WL_CONNECTED) {
+        state.wifiStatus = "connected";
+        state.wifiCurrentSsid = WiFi.SSID().c_str();
+        state.wifiIp = WiFi.localIP().toString().c_str();
+        state.wifiError.clear();
+        nextWifiReconnectMs = nowMs + WIFI_RETRY_INTERVAL_MS;
+        return;
+    }
+
+    state.wifiCurrentSsid.clear();
+    state.wifiIp.clear();
+    if (status == WL_NO_SSID_AVAIL) {
+        state.wifiStatus = "error";
+        state.wifiError = "no_ap";
+    } else if (status == WL_CONNECT_FAILED) {
+        state.wifiStatus = "error";
+        state.wifiError = "connection_failed";
+    } else {
+        state.wifiStatus = wifiConnectionStarted ? "connecting" : "disconnected";
+        state.wifiError.clear();
+    }
+
+    if (state.wifiScanStatus == "scanning") return;
+    if (!wifiConnectionStarted) {
+        beginWifiConnection();
+    } else if (static_cast<long>(nowMs - nextWifiReconnectMs) >= 0) {
+        WiFi.reconnect();
+        state.wifiStatus = "connecting";
+        state.wifiError.clear();
+        nextWifiReconnectMs = nowMs + WIFI_RETRY_INTERVAL_MS;
+    }
+}
+
+static void finishWifiScan(int networkCount) {
+    state.wifiNetworks.clear();
+    state.wifiNetworks.reserve(static_cast<size_t>(networkCount));
+    for (int index = 0; index < networkCount; ++index) {
+        const String ssid = WiFi.SSID(index);
+        WifiNetwork network;
+        network.ssid.assign(ssid.c_str(), ssid.length());
+        network.rssi = WiFi.RSSI(index);
+        network.secured = WiFi.encryptionType(index) != WIFI_AUTH_OPEN;
+        state.wifiNetworks.push_back(network);
+    }
+    std::sort(state.wifiNetworks.begin(), state.wifiNetworks.end(),
+        [](const WifiNetwork& left, const WifiNetwork& right) {
+            if (left.rssi != right.rssi) return left.rssi > right.rssi;
+            return left.ssid < right.ssid;
+        });
+    state.wifiScanStatus = "complete";
+    state.wifiScanError.clear();
+    WiFi.scanDelete();
+    if (!state.wifiEnabled) WiFi.mode(WIFI_OFF);
+}
+
+static void updateWifiScan() {
+    if (state.wifiScanRequested) {
+        state.wifiScanRequested = false;
+        WiFi.mode(WIFI_STA);
+        wifiScanStartedAtMs = millis();
+        const int result = WiFi.scanNetworks(true);
+        if (result == WIFI_SCAN_FAILED) {
+            state.wifiScanStatus = "error";
+            state.wifiScanError = "scan_failed";
+            if (!state.wifiEnabled) WiFi.mode(WIFI_OFF);
+        } else if (result >= 0) {
+            finishWifiScan(result);
+        }
+    }
+
+    if (state.wifiScanStatus != "scanning") return;
+    if (static_cast<unsigned long>(millis() - wifiScanStartedAtMs) >= WIFI_SCAN_TIMEOUT_MS) {
+        state.wifiScanStatus = "error";
+        state.wifiScanError = "scan_timeout";
+        WiFi.scanDelete();
+        if (!state.wifiEnabled) WiFi.mode(WIFI_OFF);
+        return;
+    }
+    const int result = WiFi.scanComplete();
+    if (result == WIFI_SCAN_RUNNING) return;
+    if (result == WIFI_SCAN_FAILED) {
+        state.wifiScanStatus = "error";
+        state.wifiScanError = "scan_failed";
+        WiFi.scanDelete();
+        if (!state.wifiEnabled) WiFi.mode(WIFI_OFF);
+        return;
+    }
+    finishWifiScan(result);
+}
+
 void setup() {
     Serial.begin(115200);
     fsReady = LittleFS.begin(false);
@@ -295,6 +424,7 @@ void setup() {
     configurePins();
     state.sensorStreamEnabled = state.configLoaded;
     state.nextSensorStreamMs = millis();
+    beginWifiConnection();
     writeOutputs();
     Serial.println("{\"event\":\"boot\"}");
 }
@@ -309,15 +439,22 @@ void loop() {
                 rx.trim();
                 if (rx.length()) {
                     const bool configCommand = rx.indexOf("\"set_config\"") >= 0;
+                    const bool wifiConfigCommand = rx.indexOf("\"set_wifi_config\"") >= 0;
                     const std::string previousConfig = state.configJson;
+                    const bool previousWifiEnabled = state.wifiEnabled;
+                    const std::string previousWifiSsid = state.wifiSsid;
+                    const std::string previousWifiPassword = state.wifiPassword;
                     const std::vector<PeripheralState> previousPeripherals = state.peripherals;
                     std::string reply = handleCommand(
                         rx.c_str(), state, millis(), persistConfig, formatStorage, persistBoardProfile
                     );
-                    if (configCommand || state.configJson != previousConfig) {
+                    const bool wifiChanged = previousWifiEnabled != state.wifiEnabled ||
+                        previousWifiSsid != state.wifiSsid || previousWifiPassword != state.wifiPassword;
+                    if (configCommand || (state.configJson != previousConfig && !wifiConfigCommand)) {
                         resetPins(previousPeripherals);
                         configurePins();
                     }
+                    if (wifiChanged) beginWifiConnection();
                     writeOutputs();
                     Serial.println(reply.c_str());
                 }
@@ -334,6 +471,8 @@ void loop() {
     }
 
     const unsigned long nowMs = millis();
+    updateWifiRuntime(nowMs);
+    updateWifiScan();
     if (state.configLoaded) {
         for (PeripheralState& peripheral : state.peripherals) {
             if (peripheral.type != "button") continue;

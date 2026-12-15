@@ -2,6 +2,7 @@
 
 #include "Hash.h"
 #include <ArduinoJson.h>
+#include <algorithm>
 #include <cmath>
 #include <set>
 
@@ -82,6 +83,17 @@ bool isSensorType(const std::string& type) {
     return type == "button" || type == "ultrasonic" || isDhtType(type) || isAnalogType(type);
 }
 
+std::string projectConfigHash(const std::string& configJson) {
+    JsonDocument config;
+    if (deserializeJson(config, configJson)) return "";
+    JsonObject wifi = config["device"]["wifi"].as<JsonObject>();
+    if (wifi.isNull()) return "";
+    wifi["enabled"] = false;
+    wifi["ssid"] = "";
+    wifi["password"] = "";
+    return sha256Hex(serialize(config));
+}
+
 bool isActuatorType(const std::string& type) {
     return type == "led" || type == "servo" || isBuzzerType(type);
 }
@@ -119,9 +131,17 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
     }
     const JsonObjectConst device = config["device"].as<JsonObjectConst>();
     const JsonObjectConst wifi = device["wifi"].as<JsonObjectConst>();
+    const std::string wifiSsid = wifi["ssid"] | "";
+    const std::string wifiPassword = wifi["password"] | "";
     if (!device["name"].is<const char*>() || std::string(device["name"].as<const char*>()).empty() ||
         std::string(device["name"].as<const char*>()).size() > 32 ||
         !wifi["enabled"].is<bool>() || !wifi["ssid"].is<const char*>() || !wifi["password"].is<const char*>()) {
+        errorCode = "invalid_config";
+        return false;
+    }
+    if (wifiSsid.size() > 32 || wifiPassword.size() > 64 ||
+        (!wifiPassword.empty() && wifiPassword.size() < 8) ||
+        (wifi["enabled"].as<bool>() && wifiSsid.empty())) {
         errorCode = "invalid_config";
         return false;
     }
@@ -144,6 +164,17 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
     next.chipFamily = candidate.chipFamily;
     next.boardProfileId = candidate.boardProfileId;
     next.boardProfileStored = candidate.boardProfileStored;
+    next.wifiEnabled = wifi["enabled"].as<bool>();
+    next.wifiSsid = wifiSsid;
+    next.wifiPassword = wifiPassword;
+    next.wifiStatus = candidate.wifiStatus;
+    next.wifiCurrentSsid = candidate.wifiCurrentSsid;
+    next.wifiIp = candidate.wifiIp;
+    next.wifiError = candidate.wifiError;
+    next.wifiScanStatus = candidate.wifiScanStatus;
+    next.wifiScanError = candidate.wifiScanError;
+    next.wifiScanRequested = candidate.wifiScanRequested;
+    next.wifiNetworks = candidate.wifiNetworks;
     unsigned int pwmUsers = 0;
 
     for (JsonVariantConst item : peripherals) {
@@ -478,8 +509,13 @@ std::string handleCommand(
     } else if (std::string(cmd) == "get_config_hash") {
         res["ok"] = true;
         res["configLoaded"] = state.configLoaded;
-        if (state.configLoaded) res["configHash"] = state.configHash;
-        else res["configHash"] = nullptr;
+        if (state.configLoaded) {
+            res["configHash"] = state.configHash;
+            res["projectConfigHash"] = projectConfigHash(state.configJson);
+        } else {
+            res["configHash"] = nullptr;
+            res["projectConfigHash"] = nullptr;
+        }
     } else if (std::string(cmd) == "get_runtime_state") {
         if (!state.configLoaded) return error("invalid_config");
         res["ok"] = true;
@@ -505,13 +541,19 @@ std::string handleCommand(
         }
     } else if (std::string(cmd) == "set_config") {
         if (!req["config"].is<JsonObjectConst>()) return error("invalid_config");
+        if (!req["config"]["device"]["wifi"].is<JsonObjectConst>()) return error("invalid_config");
+        JsonDocument config;
+        config.set(req["config"]);
+        config["device"]["wifi"]["enabled"] = state.wifiEnabled;
+        config["device"]["wifi"]["ssid"] = state.wifiSsid;
+        config["device"]["wifi"]["password"] = state.wifiPassword;
         DeviceState candidate = state;
         std::string errorCode;
-        if (!buildConfiguration(req["config"].as<JsonVariantConst>(), candidate, errorCode)) {
+        if (!buildConfiguration(config.as<JsonVariantConst>(), candidate, errorCode)) {
             return error(errorCode.c_str());
         }
         JsonDocument compactConfig;
-        compactConfig.set(req["config"]);
+        compactConfig.set(config);
         candidate.configJson = serialize(compactConfig);
         if (candidate.configJson.size() > kMaxConfigBytes) return error("invalid_config");
         candidate.configHash = sha256Hex(candidate.configJson);
@@ -524,6 +566,95 @@ std::string handleCommand(
         state = candidate;
         res["ok"] = true;
         res["configHash"] = state.configHash;
+        res["projectConfigHash"] = projectConfigHash(state.configJson);
+    } else if (std::string(cmd) == "set_wifi_config") {
+        if (!state.storageReady) return error("storage_error");
+        if (!req["ssid"].is<const char*>() || !req["password"].is<const char*>() ||
+            !req["openNetwork"].is<bool>()) return error("invalid_config");
+        const std::string ssid = req["ssid"].as<const char*>();
+        std::string password = req["password"].as<const char*>();
+        const bool openNetwork = req["openNetwork"].as<bool>();
+        if (ssid.empty() || ssid.size() > 32 || password.size() > 64) return error("invalid_config");
+        if (openNetwork) {
+            if (!password.empty()) return error("invalid_config");
+        } else if (password.empty()) {
+            if (ssid != state.wifiSsid || state.wifiPassword.empty()) return error("wifi_password_required");
+            password = state.wifiPassword;
+        } else if (password.size() < 8) {
+            return error("invalid_config");
+        }
+
+        JsonDocument config;
+        if (state.configLoaded) {
+            if (deserializeJson(config, state.configJson)) return error("invalid_config");
+        } else {
+            config["schemaVersion"] = "1.0";
+            config["device"]["name"] = "AulaBot";
+            config["peripherals"].to<JsonArray>();
+            config["automations"].to<JsonArray>();
+        }
+        config["device"]["wifi"]["enabled"] = true;
+        config["device"]["wifi"]["ssid"] = ssid;
+        config["device"]["wifi"]["password"] = password;
+        const std::string updatedConfig = serialize(config);
+        if (updatedConfig.size() > kMaxConfigBytes) return error("invalid_config");
+        if (!persistConfig) return error("not_implemented");
+        if (!persistConfig(updatedConfig)) return error("storage_error");
+
+        state.configLoaded = true;
+        state.configJson = updatedConfig;
+        state.configHash = sha256Hex(updatedConfig);
+        state.wifiEnabled = true;
+        state.wifiSsid = ssid;
+        state.wifiPassword = password;
+        state.wifiStatus = "connecting";
+        state.wifiCurrentSsid.clear();
+        state.wifiIp.clear();
+        state.wifiError.clear();
+        res["ok"] = true;
+        res["configHash"] = state.configHash;
+        res["projectConfigHash"] = projectConfigHash(state.configJson);
+    } else if (std::string(cmd) == "get_wifi_status") {
+        res["ok"] = true;
+        res["status"] = state.wifiStatus;
+        res["enabled"] = state.wifiEnabled;
+        res["configuredSsid"] = state.wifiSsid;
+        res["hasPassword"] = !state.wifiPassword.empty();
+        res["openNetwork"] = state.wifiEnabled && state.wifiPassword.empty();
+        if (!state.wifiCurrentSsid.empty()) res["ssid"] = state.wifiCurrentSsid;
+        if (!state.wifiIp.empty()) res["ip"] = state.wifiIp;
+        if (!state.wifiError.empty()) res["error"] = state.wifiError;
+    } else if (std::string(cmd) == "start_wifi_scan") {
+        if (state.wifiScanStatus == "scanning") return error("busy");
+        state.wifiScanStatus = "scanning";
+        state.wifiScanRequested = true;
+        state.wifiScanError.clear();
+        state.wifiNetworks.clear();
+        res["ok"] = true;
+        res["status"] = state.wifiScanStatus;
+    } else if (std::string(cmd) == "get_wifi_scan_status") {
+        res["ok"] = true;
+        res["status"] = state.wifiScanStatus;
+        res["total"] = state.wifiNetworks.size();
+        if (!state.wifiScanError.empty()) res["error"] = state.wifiScanError;
+    } else if (std::string(cmd) == "get_wifi_scan_results") {
+        if (state.wifiScanStatus != "complete") return error("wifi_scan_not_ready");
+        if (!req["offset"].is<unsigned int>() || !req["limit"].is<unsigned int>()) return error("invalid_config");
+        const unsigned int offset = req["offset"].as<unsigned int>();
+        const unsigned int limit = req["limit"].as<unsigned int>();
+        if (limit == 0 || limit > 10 || offset > state.wifiNetworks.size()) return error("invalid_config");
+        res["ok"] = true;
+        res["offset"] = offset;
+        res["total"] = state.wifiNetworks.size();
+        JsonArray networks = res["networks"].to<JsonArray>();
+        const size_t end = std::min(state.wifiNetworks.size(), static_cast<size_t>(offset + limit));
+        for (size_t index = offset; index < end; ++index) {
+            const WifiNetwork& network = state.wifiNetworks[index];
+            JsonObject item = networks.add<JsonObject>();
+            item["ssid"] = network.ssid;
+            item["rssi"] = network.rssi;
+            item["secured"] = network.secured;
+        }
     } else if (std::string(cmd) == "format_storage") {
         if (!req["confirm"].is<bool>() || !req["confirm"].as<bool>()) return error("invalid_config");
         if (state.configLoaded || state.storageReady) return error("format_not_required");

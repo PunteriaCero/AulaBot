@@ -282,6 +282,28 @@ p { line-height: 1.55; }
 .device-details dt { color: var(--muted); font-size: .82rem; }
 .device-details dd { margin: 4px 0 0; font-weight: 700; }
 .config-json { max-height: 300px; }
+.wifi-dialog { width: min(680px, calc(100vw - 32px)); }
+.wifi-current { padding: 14px; border-radius: 14px; background: #f4f8f8; }
+.wifi-live-details { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 12px 0 0; }
+.wifi-live-details div { min-width: 0; }
+.wifi-live-details dt { color: var(--muted); font-size: .82rem; }
+.wifi-live-details dd { overflow-wrap: anywhere; margin: 4px 0 0; font-weight: 700; }
+.wifi-scan { margin: 20px 0; }
+.wifi-scan-heading { display: flex; align-items: center; justify-content: space-between; gap: 14px; }
+.wifi-scan-heading p { margin: 5px 0 0; font-size: .86rem; }
+.wifi-network-list { display: grid; max-height: 230px; gap: 7px; overflow: auto; margin: 12px 0 0; padding: 0; list-style: none; }
+.wifi-network { display: flex; width: 100%; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; color: var(--ink); background: #f4f8f8; text-align: left; }
+.wifi-network:hover { background: #e2edef; }
+.wifi-network:disabled { opacity: .7; }
+.wifi-network > span:first-child { display: grid; min-width: 0; gap: 3px; }
+.wifi-network strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.wifi-network small, .wifi-signal { color: var(--muted); font-size: .78rem; font-weight: 600; }
+.wifi-signal { flex: 0 0 auto; text-align: right; }
+.wifi-config-form { display: grid; gap: 14px; }
+.wifi-open-toggle { display: flex; align-items: center; gap: 9px; }
+.wifi-open-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--teal); }
+.wifi-secret-hint { margin: -8px 0 0; font-size: .84rem; }
+.wifi-config-form .action-line { margin-top: 2px; }
 .diagnostic-download { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: -12px 0 24px; padding: 14px 18px; border: 1px solid #e8c46b; border-radius: 14px; background: #fff9e7; color: #604a18; }
 .diagnostic-download p { margin: 0; }
 .history-dialog { width: min(900px, calc(100vw - 32px)); }
@@ -337,6 +359,8 @@ p { line-height: 1.55; }
   .grid-two { grid-template-columns: 1fr; }
   .teacher-example-grid { grid-template-columns: 1fr; }
   .teacher-sequence-heading { align-items: stretch; flex-direction: column; }
+  .wifi-scan-heading { align-items: stretch; flex-direction: column; }
+  .wifi-scan-heading button { align-self: flex-start; }
   .rule-card { grid-template-columns: 1fr; }
   .rule-arrow { transform: rotate(90deg); text-align: center; }
   .firmware-profile-setting { grid-template-columns: 1fr; }

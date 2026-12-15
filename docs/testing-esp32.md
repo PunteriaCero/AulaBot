@@ -16,7 +16,7 @@ De menor a mayor fidelidad. Para iterar rápido, empezar por el nivel 1 y subir 
 ## Notas
 
 - **Web Serial no se automatiza**: el diálogo `requestPort()` es nativo. La PWA no incluye simulador de usuario; para automatizar los flujos, los tests inyectan `VirtualSerialTransport` (`window.__aulabot`) como infraestructura interna.
-- **Flasher web**: `pnpm fw:bundle` compila el firmware y copia bootloader, tabla de particiones, `boot_app0` e imagen de aplicación a los recursos públicos de la PWA. El build los incluye en el precache offline; el flasher usa `eraseAll:false` y no escribe en LittleFS.
+- **Flasher web**: `pnpm fw:bundle` compila el firmware y copia bootloader, tabla de particiones, `boot_app0` e imagen de aplicación a los recursos públicos de la PWA. El build los incluye en el precache offline; el flasher usa `eraseAll:false` y no escribe en LittleFS. En C3/C6 la tabla amplía la partición de aplicación sin mover LittleFS, NVS ni coredump.
 - **Wokwi**: crear token en <https://wokwi.com/dashboard/ci>, exportar `WOKWI_CLI_TOKEN`, agregar `%USERPROFILE%\.wokwi\bin` al PATH, compilar (`pnpm fw:build`) y correr `pnpm sim:test`.
 - **Hardware real**: ESP32 clásico (DevKit WROOM). En Windows aparece como `COMx` con driver CP210x/CH340; hoy no hay ninguna placa conectada. Para S3/C3 agregar un `[env:...]` en `platformio.ini`.
 - **Seguridad eléctrica**: los tests HIL solo usan `ping`/`get_status` y, más adelante, `test_actuator` sobre pines declarados; nunca escanean pines.

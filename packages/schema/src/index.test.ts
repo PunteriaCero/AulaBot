@@ -73,6 +73,28 @@ describe('validateConfig', () => {
     expect(validateConfig(base).ok).toBe(true);
   });
 
+  it('valida SSID y credenciales Wi-Fi sin impedir redes abiertas', () => {
+    const openNetwork = structuredClone(base);
+    openNetwork.device.wifi = { enabled: true, ssid: 'Aula abierta', password: '' };
+    expect(validateConfig(openNetwork).ok).toBe(true);
+
+    const invalid = structuredClone(base);
+    invalid.device.wifi = { enabled: true, ssid: '', password: 'short' };
+    expect(validateConfig(invalid).ok).toBe(false);
+
+    const invalidLength = structuredClone(base);
+    invalidLength.device.wifi = { enabled: true, ssid: 's'.repeat(33), password: 'password8' };
+    expect(validateConfig(invalidLength).ok).toBe(false);
+
+    const invalidUtf8Length = structuredClone(base);
+    invalidUtf8Length.device.wifi = { enabled: true, ssid: 'é'.repeat(17), password: 'é'.repeat(33) };
+    expect(validateConfig(invalidUtf8Length).ok).toBe(false);
+
+    const validUtf8Password = structuredClone(base);
+    validUtf8Password.device.wifi = { enabled: true, ssid: 'é'.repeat(16), password: 'é'.repeat(4) };
+    expect(validateConfig(validUtf8Password).ok).toBe(true);
+  });
+
   it('rechaza pines prohibidos y pines repetidos', () => {
     const bad = structuredClone(base);
     bad.peripherals[0].pins.signal = 8;

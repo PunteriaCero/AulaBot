@@ -8,6 +8,16 @@ import {
 } from '@aulabot/schema';
 import { sha256Hex } from '../projects/hash';
 
+function projectEquivalentConfig(config: Config): Config {
+  return {
+    ...config,
+    device: {
+      ...config.device,
+      wifi: { enabled: false, ssid: '', password: '' },
+    },
+  };
+}
+
 export interface VirtualDeviceHandler {
   (line: string): Promise<string | string[]>;
   setButtonPressed(pressed: boolean): void;
@@ -17,6 +27,14 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   let activeBoardProfileId = boardProfileId;
   let config: Config | undefined;
   let configHash: string | undefined;
+  let wifiConfig: Config['device']['wifi'] = { enabled: false, ssid: '', password: '' };
+  let wifiStatus: 'disabled' | 'connecting' | 'connected' | 'disconnected' | 'error' = 'disabled';
+  let wifiScanStatus: 'idle' | 'scanning' | 'complete' | 'error' = 'idle';
+  const wifiNetworks = [
+    { ssid: 'Aula abierta', rssi: -70, secured: false },
+    { ssid: 'Red Aula', rssi: -52, secured: true },
+    { ssid: 'Red laboratorio', rssi: -41, secured: true },
+  ].sort((left, right) => right.rssi - left.rssi);
   let storageReady = true;
   let boardProfileStored = true;
   let safeMode = true;
@@ -66,7 +84,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
       case 'get_status':
         return JSON.stringify({
           ok: true,
-          fw: '0.0.4',
+          fw: '0.0.5',
           schemaVersion: '1.0',
           chipFamily: getBoardProfile(activeBoardProfileId).family,
           boardProfileId: activeBoardProfileId,
@@ -81,10 +99,45 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           ? JSON.stringify({ ok: true, config })
           : JSON.stringify({ ok: false, error: 'invalid_config' });
       case 'get_config_hash':
-        return JSON.stringify({ ok: true, configLoaded: Boolean(config), configHash: configHash ?? null });
+        return JSON.stringify({
+          ok: true,
+          configLoaded: Boolean(config),
+          configHash: configHash ?? null,
+          projectConfigHash: config ? await sha256Hex(JSON.stringify(projectEquivalentConfig(config))) : null,
+        });
       case 'get_runtime_state':
         if (!config) return JSON.stringify({ ok: false, error: 'invalid_config' });
         return JSON.stringify({ ok: true, buttonPressed, ledOn, components: componentValues() });
+      case 'get_wifi_status':
+        return JSON.stringify({
+          ok: true,
+          status: wifiStatus,
+          enabled: wifiConfig.enabled,
+          configuredSsid: wifiConfig.ssid,
+          hasPassword: Boolean(wifiConfig.password),
+          openNetwork: wifiConfig.enabled && !wifiConfig.password,
+          ...(wifiStatus === 'connected' ? { ssid: wifiConfig.ssid, ip: '192.168.1.100' } : {}),
+        });
+      case 'start_wifi_scan':
+        if (wifiScanStatus === 'scanning') return JSON.stringify({ ok: false, error: 'busy' });
+        wifiScanStatus = 'complete';
+        return JSON.stringify({ ok: true, status: 'scanning' });
+      case 'get_wifi_scan_status':
+        return JSON.stringify({ ok: true, status: wifiScanStatus, total: wifiNetworks.length });
+      case 'get_wifi_scan_results': {
+        if (wifiScanStatus !== 'complete') return JSON.stringify({ ok: false, error: 'wifi_scan_not_ready' });
+        if (typeof request.offset !== 'number' || !Number.isInteger(request.offset) || request.offset < 0 ||
+            typeof request.limit !== 'number' || !Number.isInteger(request.limit) ||
+            request.limit < 1 || request.limit > 10 || request.offset > wifiNetworks.length) {
+          return JSON.stringify({ ok: false, error: 'invalid_config' });
+        }
+        return JSON.stringify({
+          ok: true,
+          offset: request.offset,
+          total: wifiNetworks.length,
+          networks: wifiNetworks.slice(request.offset, request.offset + request.limit),
+        });
+      }
       case 'format_storage':
         if (request.confirm !== true) return JSON.stringify({ ok: false, error: 'invalid_config' });
         if (storageReady || config) return JSON.stringify({ ok: false, error: 'format_not_required' });
@@ -107,7 +160,10 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         if (!storageReady) return JSON.stringify({ ok: false, error: 'storage_error' });
         const validation = validateConfig(request.config, activeBoardProfileId);
         if (!validation.ok) return JSON.stringify({ ok: false, error: 'invalid_config' });
-        config = validation.config;
+        config = {
+          ...validation.config,
+          device: { ...validation.config.device, wifi: { ...wifiConfig } },
+        };
         const serialized = JSON.stringify(config);
         configHash = await sha256Hex(serialized);
         safeMode = true;
@@ -119,6 +175,47 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           .filter((item) => item.type === 'servo')
           .map((item) => [item.id, 90]));
         return JSON.stringify({ ok: true, configHash });
+      }
+      case 'set_wifi_config': {
+        if (!storageReady) return JSON.stringify({ ok: false, error: 'storage_error' });
+        if (typeof request.ssid !== 'string' || typeof request.password !== 'string' ||
+            typeof request.openNetwork !== 'boolean') {
+          return JSON.stringify({ ok: false, error: 'invalid_config' });
+        }
+        const ssid = request.ssid;
+        let password = request.password;
+        const ssidBytes = new TextEncoder().encode(ssid).length;
+        const passwordBytes = new TextEncoder().encode(password).length;
+        if (!ssid || ssidBytes > 32 || passwordBytes > 64) {
+          return JSON.stringify({ ok: false, error: 'invalid_config' });
+        }
+        if (request.openNetwork) {
+          if (password) return JSON.stringify({ ok: false, error: 'invalid_config' });
+          password = '';
+        } else if (!password) {
+          if (ssid !== wifiConfig.ssid || !wifiConfig.password) {
+            return JSON.stringify({ ok: false, error: 'wifi_password_required' });
+          }
+          password = wifiConfig.password;
+        } else if (passwordBytes < 8) {
+          return JSON.stringify({ ok: false, error: 'invalid_config' });
+        }
+        wifiConfig = { enabled: true, ssid, password };
+        const baseConfig: Config = config ?? {
+          schemaVersion: '1.0',
+          device: { name: 'AulaBot', wifi: { enabled: false, ssid: '', password: '' } },
+          peripherals: [],
+          automations: [],
+        };
+        config = { ...baseConfig, device: { ...baseConfig.device, wifi: { ...wifiConfig } } };
+        const serialized = JSON.stringify(config);
+        configHash = await sha256Hex(serialized);
+        wifiStatus = 'connected';
+        return JSON.stringify({
+          ok: true,
+          configHash,
+          projectConfigHash: await sha256Hex(JSON.stringify(projectEquivalentConfig(config))),
+        });
       }
       case 'safe_mode':
         if (typeof request.enabled !== 'boolean') return JSON.stringify({ ok: false, error: 'invalid_config' });

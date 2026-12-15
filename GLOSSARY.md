@@ -26,6 +26,15 @@ Modelo y revisión concretos de una placa de desarrollo ESP32. Define el orden f
 **Perfil activo del dispositivo**:
 Perfil de placa que identifica el modelo físico de un ESP32 en uso. Puede diferir del perfil objetivo de un proyecto y se compara antes de sincronizarlo.
 
+**Conexión serie**:
+Enlace entre la PWA y la placa ESP32 para enviar comandos y recibir respuestas.
+
+**Conexión Wi-Fi**:
+Enlace inalámbrico que establece el ESP32 con una red local mediante un punto de acceso.
+
+**Red disponible Wi-Fi**:
+Red inalámbrica anunciada que el ESP32 puede detectar y que puede seleccionarse para configurar la conexión.
+
 **Entrada ADC1**:
 Pin analógico que el perfil de placa declara disponible para lectura en el conversor ADC1. Los potenciómetros y fotoresistencias solo se conectan a pines de esta lista.
 

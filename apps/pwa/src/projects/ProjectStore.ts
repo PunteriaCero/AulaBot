@@ -61,9 +61,16 @@ function parseProject(value: unknown): ProjectRecord {
   ) {
     throw new Error('proyecto_invalido');
   }
+  const projectConfig: Config = {
+    ...parsedConfig.data,
+    device: {
+      ...parsedConfig.data.device,
+      wifi: { enabled: false, ssid: '', password: '' },
+    },
+  };
   return {
     ...project,
-    config: parsedConfig.data,
+    config: projectConfig,
     boardProfileId,
     editorLayout: parseEditorLayout(project.editorLayout),
   } as ProjectRecord;

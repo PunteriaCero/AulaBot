@@ -38,6 +38,24 @@ describe('ProjectStore', () => {
     expect(store.list()).toHaveLength(1);
   });
 
+  it('keeps Wi-Fi credentials out of imported and persisted projects', () => {
+    const store = new ProjectStore(new MemoryStorage());
+    const original = store.create('Proyecto');
+    const imported = store.importProject(JSON.stringify({
+      ...original,
+      config: {
+        ...original.config,
+        device: {
+          ...original.config.device,
+          wifi: { enabled: true, ssid: 'Aula', password: 'secret123' },
+        },
+      },
+    }));
+
+    expect(imported.config.device.wifi).toEqual({ enabled: false, ssid: '', password: '' });
+    expect(JSON.stringify(store.list())).not.toContain('secret123');
+  });
+
   it('persists component positions and rejects positions outside the editor canvas', () => {
     const store = new ProjectStore(new MemoryStorage());
     const project = store.create('Tablero');
