@@ -129,9 +129,13 @@ function sendToDevice(
   command: Record<string, unknown>,
   timeoutMs = 2000,
 ): Promise<Record<string, unknown>> {
-  const operation = commandQueue.then(() => sendCommand(target, command, timeoutMs));
-  commandQueue = operation.then(() => undefined, () => undefined);
-  return operation;
+  return enqueueDeviceOperation(() => sendCommand(target, command, timeoutMs));
+}
+
+function enqueueDeviceOperation<T>(operation: () => Promise<T>): Promise<T> {
+  const queuedOperation = commandQueue.then(operation);
+  commandQueue = queuedOperation.then(() => undefined, () => undefined);
+  return queuedOperation;
 }
 
 const escapeHtml = (value: string) =>
@@ -2187,17 +2191,33 @@ root.addEventListener('submit', (event) => {
 async function setServoAngle(id: string, angle: number): Promise<void> {
   const project = currentProject();
   const servo = project?.config.peripherals.find((item) => item.id === id && item.type === 'servo');
-  if (!servo || !transport || !canManuallyControlComponents()) {
+  const target = transport;
+  if (!servo || !target || !canManuallyControlComponents()) {
     setFeedback('El servo solo se puede controlar con el proyecto sincronizado y pausado.', 'error');
     return;
   }
   try {
-    const response = await sendToDevice(transport, { cmd: 'set_actuator_state', id, value: angle });
+    const command = { cmd: 'set_actuator_state', id, value: angle };
+    const { response, recoveredFromBusy } = await enqueueDeviceOperation(async () => {
+      let result = await sendCommand(target, command);
+      let recoveredFromBusy = false;
+      if (result.ok !== true && result.error === 'busy') {
+        const pauseResponse = await sendCommand(target, { cmd: 'safe_mode', enabled: true });
+        if (pauseResponse.ok !== true) {
+          throw new Error(`No se pudo pausar el circuito para recuperar el servo (${String(pauseResponse.error ?? 'respuesta_invalida')}).`);
+        }
+        recoveredFromBusy = true;
+        result = await sendCommand(target, command);
+      }
+      return { response: result, recoveredFromBusy };
+    });
+    if (recoveredFromBusy) automationPaused = true;
     if (response.ok !== true) {
       throw new Error(`No se pudo mover el servo (${String(response.error ?? 'respuesta_invalida')}).`);
     }
     componentValues = { ...componentValues, [id]: angle };
     runtimeStateAvailable = true;
+    if (recoveredFromBusy) setFeedback('El circuito se pausó para recuperar el control del servo.', 'hint');
   } catch (error) {
     setFeedback(errorText(error), 'error');
   }

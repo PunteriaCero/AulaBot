@@ -31,7 +31,9 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | `safe_mode` | `enabled` | `true` pausa automatizaciones y apaga salidas, sin detener lecturas; `false` habilita las automatizaciones. |
 | `format_storage` | `confirm:true` | formatea LittleFS solo cuando no se pudo montar; rechaza si ya está disponible o hay una configuración cargada |
 
-Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required` y `line_too_large`.
+Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required`, `line_too_large` y `busy` (control manual solicitado mientras el circuito está activo).
+
+Si recibe `busy` al ajustar un servo, la PWA pausa el circuito y reintenta esa posición una vez, manteniendo ambos comandos seriales juntos para evitar interferencias con otros movimientos.
 
 `get_config_hash` permite comparar el proyecto local con la configuración activa sin leerla desde el ESP32. El valor se calcula con SHA-256 sobre los bytes UTF-8 compactos de `/config.json`; `set_config` devuelve la misma huella tras una escritura correcta. Si no está cargada una configuración, el hash es `null`.
 

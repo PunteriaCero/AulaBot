@@ -6,12 +6,21 @@ async function connectTestBoard(
   failRuntimeReads = false,
   boardProfileId?: string,
   failServoWrites = false,
+  makeServoBusyOnce = false,
+  returnServoBusyOnce = false,
 ): Promise<void> {
-  await page.evaluate(async ({ failRuntimeReads, boardProfileId, failServoWrites }) => {
+  await page.evaluate(async ({
+    failRuntimeReads,
+    boardProfileId,
+    failServoWrites,
+    makeServoBusyOnce,
+    returnServoBusyOnce,
+  }) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice(boardProfileId);
+    let servoBusyReturned = false;
     w.__aulabot.setButtonPressed = device.setButtonPressed;
-    const transport = new w.__aulabot.VirtualSerialTransport((line: string) => {
+    const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
       if (failRuntimeReads && request.cmd === 'get_runtime_state') {
         return JSON.stringify({ ok: false, error: 'test_runtime_unavailable' });
@@ -19,10 +28,21 @@ async function connectTestBoard(
       if (failServoWrites && request.cmd === 'set_actuator_state' && request.id === 'servo') {
         return JSON.stringify({ ok: false, error: 'busy' });
       }
+      if (makeServoBusyOnce && !servoBusyReturned &&
+          request.cmd === 'set_actuator_state' && request.id === 'servo') {
+        servoBusyReturned = true;
+        await device(JSON.stringify({ cmd: 'safe_mode', enabled: false }));
+        return JSON.stringify({ ok: false, error: 'busy' });
+      }
+      if (returnServoBusyOnce && !servoBusyReturned &&
+          request.cmd === 'set_actuator_state' && request.id === 'servo') {
+        servoBusyReturned = true;
+        return JSON.stringify({ ok: false, error: 'busy' });
+      }
       return device(line);
     });
     await w.__aulabot.useVirtual(transport);
-  }, { failRuntimeReads, boardProfileId, failServoWrites });
+  }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce });
 }
 
 async function connectOutdatedBoard(page: Page): Promise<void> {
@@ -512,6 +532,61 @@ test('descarga diagnósticos tras un error e incluye comunicación reciente', as
     entry.message.includes('"cmd":"set_actuator_state"'))).toBe(true);
   expect(diagnostics.communicationHistory.some((entry: { message: string }) =>
     entry.message.includes('"error":"busy"'))).toBe(true);
+});
+
+test('recupera el control del servo cuando el firmware responde busy', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, undefined, false, true);
+  page.once('dialog', async (dialog) => dialog.accept('Servo recuperable'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ Servo SG90', exact: true }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  await page.getByTestId('servo-angle-servo').evaluate((element: HTMLInputElement) => {
+    for (const value of ['135', '150']) {
+      element.value = value;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await expect(page.getByText('El circuito se pausó para recuperar el control del servo.')).toBeVisible();
+  await page.getByTestId('communication-history').click();
+  const history = page.getByTestId('history-dialog');
+  await expect(history).toContainText('"error":"busy"');
+  await expect(history).toContainText('"cmd":"safe_mode","enabled":true');
+  await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":135');
+  await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":150');
+  await expect(history).toContainText('"ok":true');
+});
+
+test('la cola serie sigue operativa después de una respuesta busy aislada', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, undefined, false, false, true);
+  page.once('dialog', async (dialog) => dialog.accept('Servo con busy aislado'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ Servo SG90', exact: true }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const slider = page.getByTestId('servo-angle-servo');
+  await slider.evaluate((element: HTMLInputElement) => {
+    element.value = '135';
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(page.getByText('El circuito se pausó para recuperar el control del servo.')).toBeVisible();
+  await slider.evaluate((element: HTMLInputElement) => {
+    element.value = '150';
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+
+  await page.getByTestId('communication-history').click();
+  const history = page.getByTestId('history-dialog');
+  await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":150');
+  await expect(history).toContainText('"ok":true');
 });
 
 test('permite fijar el LED con acciones explícitas cuando no hay lectura en vivo', async ({ page }) => {
