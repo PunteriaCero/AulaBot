@@ -1,11 +1,13 @@
 import { expect, test, type Page } from '@playwright/test';
+import { readFile } from 'node:fs/promises';
 
 async function connectTestBoard(
   page: Page,
   failRuntimeReads = false,
   boardProfileId?: string,
+  failServoWrites = false,
 ): Promise<void> {
-  await page.evaluate(async ({ failRuntimeReads, boardProfileId }) => {
+  await page.evaluate(async ({ failRuntimeReads, boardProfileId, failServoWrites }) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice(boardProfileId);
     w.__aulabot.setButtonPressed = device.setButtonPressed;
@@ -14,10 +16,13 @@ async function connectTestBoard(
       if (failRuntimeReads && request.cmd === 'get_runtime_state') {
         return JSON.stringify({ ok: false, error: 'test_runtime_unavailable' });
       }
+      if (failServoWrites && request.cmd === 'set_actuator_state' && request.id === 'servo') {
+        return JSON.stringify({ ok: false, error: 'busy' });
+      }
       return device(line);
     });
     await w.__aulabot.useVirtual(transport);
-  }, { failRuntimeReads, boardProfileId });
+  }, { failRuntimeReads, boardProfileId, failServoWrites });
 }
 
 async function connectOutdatedBoard(page: Page): Promise<void> {
@@ -473,6 +478,40 @@ test('lee sensores y permite controlar actuadores en pausa', async ({ page }) =>
   await expect(page.locator('[data-testid="component-ultrasonic"] .component-state')).toContainText('24.5 cm');
   await page.getByTestId('automation-toggle').click();
   await expect(page.getByTestId('automation-toggle')).toContainText('Iniciar circuito');
+});
+
+test('descarga diagnósticos tras un error e incluye comunicación reciente', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, undefined, true);
+  page.once('dialog', async (dialog) => dialog.accept('Servo con error'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ Servo SG90', exact: true }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const servoSlider = page.getByTestId('servo-angle-servo');
+  await servoSlider.evaluate((element: HTMLInputElement) => {
+    element.value = '135';
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  await expect(page.getByText('No se pudo mover el servo (busy).')).toBeVisible();
+  await expect(page.getByTestId('download-diagnostics')).toBeVisible();
+
+  const downloadPromise = page.waitForEvent('download');
+  await page.getByTestId('download-diagnostics').click();
+  const download = await downloadPromise;
+  const downloadPath = await download.path();
+  expect(downloadPath).not.toBeNull();
+  const diagnostics = JSON.parse(await readFile(downloadPath!, 'utf8'));
+
+  expect(diagnostics.format).toBe('aulabot-diagnostic-bundle');
+  expect(diagnostics.browserLogs.some((entry: { message: string }) => entry.message.includes('busy'))).toBe(true);
+  expect(diagnostics.communicationHistory.some((entry: { message: string }) =>
+    entry.message.includes('"cmd":"set_actuator_state"'))).toBe(true);
+  expect(diagnostics.communicationHistory.some((entry: { message: string }) =>
+    entry.message.includes('"error":"busy"'))).toBe(true);
 });
 
 test('permite fijar el LED con acciones explícitas cuando no hay lectura en vivo', async ({ page }) => {

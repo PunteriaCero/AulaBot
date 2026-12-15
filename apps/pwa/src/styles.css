@@ -282,6 +282,8 @@ p { line-height: 1.55; }
 .device-details dt { color: var(--muted); font-size: .82rem; }
 .device-details dd { margin: 4px 0 0; font-weight: 700; }
 .config-json { max-height: 300px; }
+.diagnostic-download { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 12px; margin: -12px 0 24px; padding: 14px 18px; border: 1px solid #e8c46b; border-radius: 14px; background: #fff9e7; color: #604a18; }
+.diagnostic-download p { margin: 0; }
 .history-dialog { width: min(900px, calc(100vw - 32px)); }
 .communication-history-log { max-height: min(55vh, 560px); }
 .firmware-screen { max-width: 860px; margin: 24px auto; }

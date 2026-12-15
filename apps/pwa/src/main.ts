@@ -35,6 +35,13 @@ import {
   newestCommunicationHistoryFirst,
   redactCommunicationLine,
 } from './transport/communicationHistory';
+import {
+  appendDiagnosticLogEntry,
+  createDiagnosticBundle,
+  formatDiagnosticValue,
+  type DiagnosticLogEntry,
+  type DiagnosticSeverity,
+} from './diagnostics/diagnosticBundle';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
 import { PortSelectionCancelledError, WebSerialTransport } from './transport/WebSerialTransport';
@@ -50,6 +57,7 @@ const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
 const CURRENT_FIRMWARE_VERSION = '0.0.4';
+const CURRENT_APP_VERSION = '0.0.1';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
 const store = new ProjectStore();
 const teacherPlanStore = new TeacherPlanStore();
@@ -105,6 +113,7 @@ let communicationHistory: Array<{
   direction: SerialTrafficDirection | 'firmware' | 'system';
   message: string;
 }> = [];
+const diagnosticLog: DiagnosticLogEntry[] = [];
 let selectedWirePeripheral: SelectedCircuitWire | undefined;
 let draggingPaletteComponent: { type: CircuitComponentType; pointerId: number } | undefined;
 let draggingComponent: {
@@ -150,6 +159,40 @@ function recordCommunication(direction: SerialTrafficDirection | 'firmware' | 's
   appendCommunicationHistoryEntry(communicationHistory, { timestamp: new Date().toISOString(), direction, message });
   const history = document.querySelector<HTMLElement>('#communication-history-log');
   if (history) history.textContent = communicationHistoryMarkup();
+}
+
+function recordDiagnosticLog(
+  severity: DiagnosticSeverity,
+  source: string,
+  message: string,
+  refresh = true,
+): void {
+  appendDiagnosticLogEntry(diagnosticLog, {
+    timestamp: new Date().toISOString(),
+    severity,
+    source,
+    message,
+  });
+  if (refresh) refreshDiagnosticDownloadArea();
+}
+
+function recordDiagnosticError(error: unknown, source: string, refresh = true): void {
+  recordDiagnosticLog('error', source, formatDiagnosticValue(error), refresh);
+}
+
+function diagnosticDownloadMarkup(): string {
+  const errorCount = diagnosticLog.filter((entry) => entry.severity === 'error').length;
+  if (!errorCount) return '';
+
+  return `<section class="diagnostic-download" data-testid="diagnostic-download" role="alert">
+    <p>Se registraron ${errorCount} errores. Descargá el informe con los últimos 100 eventos de comunicación; las credenciales se redactan.</p>
+    <button class="secondary" type="button" data-action="download-diagnostics" data-testid="download-diagnostics" aria-label="Descargar informe de diagnóstico">Descargar informe</button>
+  </section>`;
+}
+
+function refreshDiagnosticDownloadArea(): void {
+  const area = root!.querySelector<HTMLElement>('#diagnostic-download-area');
+  if (area) area.innerHTML = diagnosticDownloadMarkup();
 }
 
 function handleDeviceEvent(event: Record<string, unknown>): void {
@@ -234,6 +277,7 @@ async function persistBoardProfileOnDevice(profileId: BoardProfileId, target: Se
 }
 
 function setFeedback(message: string, kind: 'hint' | 'error' | 'warning' = 'hint') {
+  if (kind === 'error') recordDiagnosticLog('error', 'application', message, false);
   feedback = message;
   feedbackKind = kind;
   render();
@@ -241,6 +285,43 @@ function setFeedback(message: string, kind: 'hint' | 'error' | 'warning' = 'hint
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+interface DiagnosticsWindow extends Window {
+  __aulabotDiagnosticCapture?: (
+    severity: DiagnosticSeverity,
+    source: string,
+    values: readonly unknown[],
+  ) => void;
+  __aulabotDiagnosticHooksInstalled?: boolean;
+}
+
+function installDiagnosticCapture(): void {
+  const diagnosticsWindow = window as DiagnosticsWindow;
+  diagnosticsWindow.__aulabotDiagnosticCapture = (severity, source, values) => {
+    recordDiagnosticLog(severity, source, values.map(formatDiagnosticValue).join(' '));
+  };
+  if (diagnosticsWindow.__aulabotDiagnosticHooksInstalled) return;
+
+  window.addEventListener('error', (event) => {
+    const detail = event.error ?? `${event.message}${event.filename ? ` (${event.filename}:${event.lineno}:${event.colno})` : ''}`;
+    diagnosticsWindow.__aulabotDiagnosticCapture?.('error', 'window.error', [detail]);
+  });
+  window.addEventListener('unhandledrejection', (event) => {
+    diagnosticsWindow.__aulabotDiagnosticCapture?.('error', 'unhandledrejection', [event.reason]);
+  });
+
+  const originalError = console.error.bind(console);
+  console.error = (...values: Parameters<Console['error']>) => {
+    diagnosticsWindow.__aulabotDiagnosticCapture?.('error', 'console.error', values);
+    originalError(...values);
+  };
+  const originalWarn = console.warn.bind(console);
+  console.warn = (...values: Parameters<Console['warn']>) => {
+    diagnosticsWindow.__aulabotDiagnosticCapture?.('warning', 'console.warn', values);
+    originalWarn(...values);
+  };
+  diagnosticsWindow.__aulabotDiagnosticHooksInstalled = true;
 }
 
 function makeProjectName(): string {
@@ -528,6 +609,7 @@ function connect(t: SerialTransport): Promise<void> {
             try {
               await persistBoardProfileOnDevice(profileToUse, t);
             } catch (error) {
+              recordDiagnosticError(error, 'profile-persistence', false);
               profilePersistenceError = errorText(error);
             }
           }
@@ -565,6 +647,7 @@ function connect(t: SerialTransport): Promise<void> {
         render();
         return;
       }
+      recordDiagnosticError(error, 'connection', false);
       connectionStatus = 'error';
       loadedConfigHash = undefined;
       loadedProjectIds.clear();
@@ -1339,6 +1422,7 @@ function loadTeacherPlan(): void {
     teacherPlanError = '';
   } catch (error) {
     teacherPlanDraft = undefined;
+    recordDiagnosticError(error, 'teacher-plan-load');
     teacherPlanError = errorText(error);
   }
 }
@@ -1477,7 +1561,8 @@ function render(): void {
   try {
     projects = store.list();
   } catch (error) {
-    root!.innerHTML = `<main class="shell"><h1>AulaBot</h1><div class="error">No se pudo leer la biblioteca local: ${escapeHtml(errorText(error))}</div></main>`;
+    recordDiagnosticError(error, 'project-library', false);
+    root!.innerHTML = `<main class="shell"><h1>AulaBot</h1><div class="error">No se pudo leer la biblioteca local: ${escapeHtml(errorText(error))}</div><div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div></main>`;
     return;
   }
 
@@ -1532,6 +1617,7 @@ function render(): void {
         </div>`}
         </div>
       </header>
+      <div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div>
       ${activeScreen === 'firmware'
         ? firmwareMarkup()
         : activeScreen === 'landing'
@@ -1591,6 +1677,7 @@ function refreshSensorPolling(): void {
     } catch (error) {
       sensorPollingFailed = true;
       runtimeStateAvailable = false;
+      recordDiagnosticError(error, 'sensor-polling', false);
       boardInfo = `Se detuvo la lectura automática de los componentes: ${errorText(error)}.`;
       render();
     } finally {
@@ -1607,6 +1694,22 @@ function downloadProject(project: ProjectRecord): void {
   link.download = `${project.projectName.replace(/[^\p{L}\p{N}-]+/gu, '-').toLowerCase() || 'aulabot-project'}.json`;
   link.click();
   URL.revokeObjectURL(url);
+}
+
+function downloadDiagnosticBundle(): void {
+  const page = `${window.location.origin}${window.location.pathname}`;
+  const bundle = createDiagnosticBundle(diagnosticLog, communicationHistory, {
+    appVersion: CURRENT_APP_VERSION,
+    page,
+    userAgent: navigator.userAgent,
+  });
+  const blob = new Blob([bundle], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = `aulabot-diagnostico-${new Date().toISOString().replace(/[:.]/g, '-')}.json`;
+  link.click();
+  window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
 async function openDeviceInfo(): Promise<void> {
@@ -1631,6 +1734,7 @@ async function openDeviceInfo(): Promise<void> {
       deviceConfig = response.config;
     }
   } catch (error) {
+    recordDiagnosticError(error, 'device-info', false);
     deviceInfoError = errorText(error);
   } finally {
     deviceInfoLoading = false;
@@ -1698,6 +1802,7 @@ function saveTeacherPlanDraft(draft: TeacherPlanDraft): void {
     teacherPlanStore.save(draft);
     teacherPlanError = '';
   } catch (error) {
+    recordDiagnosticError(error, 'teacher-plan-save');
     teacherPlanError = `No se pudo guardar el borrador local: ${errorText(error)}`;
   }
 
@@ -1841,6 +1946,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'show-history') {
       activeDialog = 'history';
       render();
+    } else if (action === 'download-diagnostics') {
+      downloadDiagnosticBundle();
     } else if (action === 'close-dialog') {
       activeDialog = undefined;
       render();
@@ -1907,6 +2014,7 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       try {
         await sendToDevice(transport, { cmd: 'ping' });
       } catch (error) {
+        recordDiagnosticError(error, 'ping');
         const message = errorText(error);
         recordCommunication(
           'system',
@@ -2116,6 +2224,7 @@ root.addEventListener('input', (event) => {
   try {
     saveTeacherPlanDraft(collectTeacherPlanForm());
   } catch (error) {
+    recordDiagnosticError(error, 'teacher-plan-input');
     teacherPlanError = errorText(error);
     const status = root!.querySelector<HTMLElement>('#teacher-plan-save-status');
     if (status) {
@@ -2352,6 +2461,8 @@ window.addEventListener('offline', () => {
   boardInfo = 'Sin internet. Tus proyectos siguen disponibles localmente.';
   render();
 });
+
+installDiagnosticCapture();
 
 (window as unknown as { __aulabot: unknown }).__aulabot = {
   useVirtual: (t: VirtualSerialTransport) => connect(t),
