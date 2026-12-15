@@ -50,5 +50,17 @@ Acción directa sobre un actuador mientras las automatizaciones están pausadas.
 **Streaming de sensores**:
 Lecturas periódicas que el firmware emite como eventos JSON tanto con las automatizaciones activas como pausadas. Incluye distancia HC-SR04 en cm, DHT11 en °C/%RH y valores ADC crudos.
 
+**Automatización del circuito**:
+Regla que observa la lectura de un componente y, cuando se cumple su condición de disparo junto con sus condiciones adicionales, ejecuta una secuencia ordenada de acciones sobre actuadores.
+
+**Terminal de señal**:
+Conector de un componente destinado a una lectura o control mediante GPIO. Su asignación determina el cable editable que se conecta al ESP32.
+
+**Terminal de alimentación**:
+Conector VCC o GND de un componente. Representa la alimentación eléctrica compartida y no es una conexión editable del circuito.
+
+**RTTTL**:
+Notación textual para describir una melodía mediante notas, pausas, octavas y tempo. Se usa para melodías monofónicas reproducibles por un zumbador pasivo.
+
 **Fuente externa compartida**:
 Alimentación de 5 V/2 A usada por las cargas que no deben alimentarse desde los GPIO. Todas las masas deben unirse; la capacidad se dimensiona por la suma de corrientes máximas de los componentes.

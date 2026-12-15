@@ -119,6 +119,73 @@ describe('VirtualDevice Wi-Fi support', () => {
     });
   });
 
+  describe('VirtualDevice automation execution', () => {
+    it('runs matching rules with AND conditions, ordered delay actions, and DHT melodies', async () => {
+      const device = createVirtualDevice();
+      const config = {
+        schemaVersion: '1.0',
+        device: { name: 'Proyecto', wifi: { enabled: false, ssid: '', password: '' } },
+        peripherals: [
+          { id: 'button', name: 'Botón', type: 'button', role: 'sensor', pins: { signal: 26 }, config: {} },
+          { id: 'dht', name: 'DHT11', type: 'dht11', role: 'sensor', pins: { signal: 33 }, config: {} },
+          { id: 'led', name: 'LED', type: 'led', role: 'actuator', pins: { signal: 25 }, config: {} },
+          { id: 'servo', name: 'Servo', type: 'servo', role: 'actuator', pins: { signal: 27 }, config: {} },
+          { id: 'buzzer', name: 'Zumbador', type: 'buzzer', role: 'actuator', pins: { signal: 14 }, config: {} },
+          { id: 'passive', name: 'Pasivo', type: 'passive_buzzer', role: 'actuator', pins: { signal: 13 }, config: {} },
+        ],
+        automations: [
+          {
+            id: 'button_rule',
+            name: 'Botón y humedad',
+            enabled: true,
+            authoringMode: 'form',
+            trigger: { kind: 'reading_changed', sourceId: 'button', op: 'eq', value: true },
+            conditions: [
+              { kind: 'state_eq', sourceId: 'button', value: true },
+              { kind: 'reading_compare', sourceId: 'dht', sourceField: 'humidityPct', op: 'gte', value: 40 },
+            ],
+            actions: [
+              { type: 'set_led', targetId: 'led', state: true },
+              { type: 'delay', durationMs: 20 },
+              { type: 'set_servo', targetId: 'servo', angle: 45 },
+              { type: 'set_buzzer', targetId: 'buzzer', state: true, durationMs: 50 },
+            ],
+            cooldownMs: 0,
+          },
+          {
+            id: 'temperature_rule',
+            name: 'Temperatura alta',
+            enabled: true,
+            authoringMode: 'form',
+            trigger: { kind: 'reading_changed', sourceId: 'dht', sourceField: 'temperatureC', op: 'gt', value: 25 },
+            conditions: [],
+            actions: [{ type: 'play_melody', targetId: 'passive', rtttl: 'Escala:d=4,o=5,b=120:c,p,g' }],
+            cooldownMs: 0,
+          },
+        ],
+      };
+
+      expect((await sendVirtualCommand(device, { cmd: 'set_config', config })).ok).toBe(true);
+      const started = await device(JSON.stringify({ cmd: 'safe_mode', enabled: false }));
+      expect(Array.isArray(started)).toBe(true);
+      device.setButtonPressed(true);
+
+      const immediateState = await sendVirtualCommand(device, { cmd: 'get_runtime_state' });
+      expect(immediateState.components).toMatchObject({ led: true, servo: 90 });
+      await new Promise((resolve) => setTimeout(resolve, 35));
+      const orderedState = await sendVirtualCommand(device, { cmd: 'get_runtime_state' });
+      expect(orderedState.components).toMatchObject({ led: true, servo: 45, buzzer: true });
+
+      device.setSensorValue('dht', { temperatureC: 30, humidityPct: 45 });
+      const melodyState = await sendVirtualCommand(device, { cmd: 'get_runtime_state' });
+      expect(melodyState.components).toMatchObject({ passive: true });
+
+      await new Promise((resolve) => setTimeout(resolve, 60));
+      const expiredBuzzerState = await sendVirtualCommand(device, { cmd: 'get_runtime_state' });
+      expect(expiredBuzzerState.components).toMatchObject({ buzzer: false });
+    });
+  });
+
   it('returns every scanned network through bounded result pages ordered by signal', async () => {
     const device = createVirtualDevice();
     await sendVirtualCommand(device, { cmd: 'start_wifi_scan' });

@@ -2,7 +2,9 @@ import {
   DEFAULT_BOARD_PROFILE_ID,
   getBoardProfile,
   isBoardProfileId,
+  parseRtttlMelody,
   validateConfig,
+  type Automation,
   type BoardProfileId,
   type Config,
 } from '@aulabot/schema';
@@ -21,6 +23,7 @@ function projectEquivalentConfig(config: Config): Config {
 export interface VirtualDeviceHandler {
   (line: string): Promise<string | string[]>;
   setButtonPressed(pressed: boolean): void;
+  setSensorValue(id: string, value: unknown): void;
 }
 
 export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): VirtualDeviceHandler {
@@ -40,6 +43,9 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   let safeMode = true;
   let ledOn = false;
   let buttonPressed = false;
+  const sensorOverrides = new Map<string, unknown>();
+  const lastAutomationRun = new Map<string, number>();
+  const buzzerTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let actuatorValues: Record<string, boolean> = {};
   let servoAngles: Record<string, number> = {};
   const sensorValues = (): Record<string, unknown> => Object.fromEntries((config?.peripherals ?? [])
@@ -48,6 +54,8 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
       item.id,
       item.type === 'button'
         ? buttonPressed
+        : sensorOverrides.has(item.id)
+          ? sensorOverrides.get(item.id)
         : item.type === 'ultrasonic'
           ? 24.5
           : item.type === 'dht' || item.type === 'dht11'
@@ -69,6 +77,93 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
     event: 'sensors',
     values: sensorValues(),
   });
+  const getSensorReading = (sourceId: string, sourceField?: string): unknown => {
+    const reading = sensorValues()[sourceId];
+    return sourceField && typeof reading === 'object' && reading !== null
+      ? (reading as Record<string, unknown>)[sourceField]
+      : reading;
+  };
+  const compareReading = (
+    actual: unknown,
+    op: 'lt' | 'lte' | 'gt' | 'gte' | 'eq' | 'neq',
+    expected: number | boolean,
+  ): boolean => {
+    if (typeof expected === 'boolean') return op === 'eq' ? actual === expected : op === 'neq' && actual !== expected;
+    if (typeof actual !== 'number') return false;
+    if (op === 'lt') return actual < expected;
+    if (op === 'lte') return actual <= expected;
+    if (op === 'gt') return actual > expected;
+    if (op === 'gte') return actual >= expected;
+    if (op === 'eq') return actual === expected;
+    return actual !== expected;
+  };
+  const conditionsMatch = (automation: Automation): boolean => automation.conditions.every((condition) => {
+    if (condition.kind === 'state_eq') {
+      return getSensorReading(condition.sourceId) === condition.value;
+    }
+    return compareReading(
+      getSensorReading(condition.sourceId, condition.sourceField),
+      condition.op,
+      condition.value,
+    );
+  });
+  const cancelBuzzerTimer = (id: string): void => {
+    const timer = buzzerTimers.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    buzzerTimers.delete(id);
+  };
+  const updateLedState = (id: string, value: boolean): void => {
+    actuatorValues[id] = value;
+    if (config?.peripherals.find((item) => item.type === 'led')?.id === id) ledOn = value;
+  };
+  const setBuzzerOutput = (id: string, durationMs?: number): void => {
+    cancelBuzzerTimer(id);
+    actuatorValues[id] = true;
+    if (durationMs === undefined) return;
+    buzzerTimers.set(id, setTimeout(() => {
+      actuatorValues[id] = false;
+      buzzerTimers.delete(id);
+    }, durationMs));
+  };
+  const runActions = async (automation: Automation): Promise<void> => {
+    for (const action of automation.actions) {
+      if (safeMode) return;
+      if (action.type === 'delay') {
+        await new Promise<void>((resolve) => setTimeout(resolve, action.durationMs));
+      } else if (action.type === 'set_led') {
+        updateLedState(action.targetId, action.state);
+      } else if (action.type === 'toggle_led') {
+        updateLedState(action.targetId, !actuatorValues[action.targetId]);
+      } else if (action.type === 'set_servo') {
+        servoAngles[action.targetId] = action.angle;
+      } else if (action.type === 'set_buzzer') {
+        if (action.state) setBuzzerOutput(action.targetId, action.durationMs);
+        else {
+          cancelBuzzerTimer(action.targetId);
+          actuatorValues[action.targetId] = false;
+        }
+      } else if (action.type === 'play_melody') {
+        const durationMs = parseRtttlMelody(action.rtttl).reduce((total, note) => total + note.durationMs, 0);
+        setBuzzerOutput(action.targetId, durationMs);
+      }
+    }
+  };
+  const runMatchingAutomations = (sourceId: string): void => {
+    if (safeMode || !config) return;
+    const now = Date.now();
+    for (const automation of config.automations) {
+      if (!automation.enabled || automation.trigger.sourceId !== sourceId ||
+          !compareReading(
+            getSensorReading(automation.trigger.sourceId, automation.trigger.sourceField),
+            automation.trigger.op,
+            automation.trigger.value,
+          ) || !conditionsMatch(automation)) continue;
+      const lastRun = lastAutomationRun.get(automation.id);
+      if (lastRun !== undefined && now - lastRun < automation.cooldownMs) continue;
+      lastAutomationRun.set(automation.id, now);
+      void runActions(automation);
+    }
+  };
 
   const handle = async (line: string): Promise<string | string[]> => {
     let request: Record<string, unknown>;
@@ -174,6 +269,9 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         servoAngles = Object.fromEntries(config.peripherals
           .filter((item) => item.type === 'servo')
           .map((item) => [item.id, 90]));
+        sensorOverrides.clear();
+        lastAutomationRun.clear();
+        for (const id of buzzerTimers.keys()) cancelBuzzerTimer(id);
         return JSON.stringify({ ok: true, configHash });
       }
       case 'set_wifi_config': {
@@ -224,6 +322,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           ledOn = false;
           actuatorValues = Object.fromEntries(Object.keys(actuatorValues).map((id) => [id, false]));
           servoAngles = Object.fromEntries(Object.keys(servoAngles).map((id) => [id, 90]));
+          for (const id of buzzerTimers.keys()) cancelBuzzerTimer(id);
         }
         return safeMode
           ? JSON.stringify({ ok: true })
@@ -290,16 +389,17 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   handle.setButtonPressed = (pressed: boolean) => {
     const wasPressed = buttonPressed;
     buttonPressed = pressed;
-    if (
-      pressed &&
-      !wasPressed &&
-      !safeMode &&
-      config?.automations[0]?.enabled
-    ) {
-      ledOn = !ledOn;
-      const firstLed = config.peripherals.find((item) => item.type === 'led');
-      if (firstLed) actuatorValues[firstLed.id] = ledOn;
+    if (pressed !== wasPressed) {
+      const button = config?.peripherals.find((item) => item.type === 'button');
+      if (button) runMatchingAutomations(button.id);
     }
+  };
+  handle.setSensorValue = (id: string, value: unknown) => {
+    const sensor = config?.peripherals.find((item) => item.id === id && item.role === 'sensor');
+    if (!sensor || sensor.type === 'button') return;
+    const previousValue = getSensorReading(id);
+    sensorOverrides.set(id, value);
+    if (JSON.stringify(previousValue) !== JSON.stringify(value)) runMatchingAutomations(id);
   };
   return handle;
 }

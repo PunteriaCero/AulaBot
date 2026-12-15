@@ -438,6 +438,42 @@ static const char* expandedConfig = R"({
   "automations":[]
 })";
 
+static const char* automationConfig = R"({
+  "schemaVersion":"1.0",
+  "device":{"name":"Automatizaciones","wifi":{"enabled":false,"ssid":"","password":""}},
+  "peripherals":[
+    {"id":"boton","name":"Boton","type":"button","role":"sensor","pins":{"signal":26},"config":{}},
+    {"id":"pot","name":"Pot","type":"potentiometer","role":"sensor","pins":{"signal":32},"config":{}},
+    {"id":"clima","name":"Clima","type":"dht","role":"sensor","pins":{"signal":4},"config":{}},
+    {"id":"luz","name":"LED","type":"led","role":"actuator","pins":{"signal":25},"config":{}},
+    {"id":"servo","name":"Servo","type":"servo","role":"actuator","pins":{"signal":27},"config":{}},
+    {"id":"tono","name":"Tono","type":"passive_buzzer","role":"actuator","pins":{"signal":18},"config":{}}
+  ],
+  "automations":[
+    {"id":"regla_a","name":"Condicion y secuencia","enabled":true,"authoringMode":"form",
+     "trigger":{"kind":"reading_changed","sourceId":"pot","op":"gt","value":100},
+     "conditions":[{"kind":"reading_compare","sourceId":"clima","sourceField":"humidityPct","op":"gte","value":50}],
+     "actions":[{"type":"set_led","targetId":"luz","state":true},{"type":"delay","durationMs":100},{"type":"set_servo","targetId":"servo","angle":30}]},
+    {"id":"regla_b","name":"Alternar por boton","enabled":true,"authoringMode":"blocks",
+     "trigger":{"kind":"reading_changed","sourceId":"boton","op":"eq","value":true},
+     "conditions":[],"actions":[{"type":"toggle_led","targetId":"luz"}]}
+  ]
+})";
+
+static const char* melodyConfig = R"({
+  "schemaVersion":"1.0",
+  "device":{"name":"Melodia","wifi":{"enabled":false,"ssid":"","password":""}},
+  "peripherals":[
+    {"id":"pot","name":"Pot","type":"potentiometer","role":"sensor","pins":{"signal":32},"config":{}},
+    {"id":"tono","name":"Tono","type":"passive_buzzer","role":"actuator","pins":{"signal":18},"config":{}}
+  ],
+  "automations":[
+    {"id":"melodia","name":"Reproducir","enabled":true,"authoringMode":"code",
+     "trigger":{"kind":"reading_changed","sourceId":"pot","op":"gt","value":100},
+     "conditions":[],"actions":[{"type":"play_melody","targetId":"tono","rtttl":"escala:d=4,o=5,b=120:c,e,g"}]}
+  ]
+})";
+
 void test_expanded_components_load_without_button_or_led() {
     DeviceState st;
     std::string errorCode;
@@ -448,6 +484,152 @@ void test_expanded_components_load_without_button_or_led() {
     TEST_ASSERT_EQUAL_STRING("eco", st.peripherals[0].id.c_str());
     TEST_ASSERT_EQUAL(18, st.peripherals[0].trigPin);
     TEST_ASSERT_EQUAL(19, st.peripherals[0].echoPin);
+}
+
+void test_multiple_automation_rules_conditions_edges_and_nonblocking_sequences() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(automationConfig, st, errorCode));
+    TEST_ASSERT_EQUAL(2, st.automationRules.size());
+    TEST_ASSERT_FALSE(st.sensorStreamEnabled);
+
+    st.peripherals[0].hasReading = true;
+    st.peripherals[0].booleanReading = false;
+    st.peripherals[1].hasReading = true;
+    st.peripherals[1].reading = 200;
+    st.peripherals[2].hasReading = true;
+    st.peripherals[2].humidityPct = 40;
+    st.safeMode = false;
+
+    updateAutomationRuntime(st, 0);
+    TEST_ASSERT_FALSE(st.peripherals[3].actuatorOn);
+    TEST_ASSERT_FALSE(st.automationRules[0].running);
+
+    st.peripherals[0].booleanReading = true;
+    st.peripherals[2].humidityPct = 60;
+    updateAutomationRuntime(st, 10);
+    TEST_ASSERT_FALSE(st.peripherals[3].actuatorOn);
+    TEST_ASSERT_TRUE(st.automationRules[0].running);
+    TEST_ASSERT_TRUE(st.automationRules[0].waiting);
+    TEST_ASSERT_EQUAL(90, st.peripherals[4].servoAngle);
+
+    updateAutomationRuntime(st, 50);
+    TEST_ASSERT_EQUAL(90, st.peripherals[4].servoAngle);
+    updateAutomationRuntime(st, 110);
+    TEST_ASSERT_EQUAL(30, st.peripherals[4].servoAngle);
+    TEST_ASSERT_FALSE(st.automationRules[0].running);
+
+    updateAutomationRuntime(st, 111);
+    TEST_ASSERT_FALSE(st.peripherals[3].actuatorOn);
+    st.peripherals[0].booleanReading = false;
+    updateAutomationRuntime(st, 120);
+    st.peripherals[0].booleanReading = true;
+    updateAutomationRuntime(st, 121);
+    TEST_ASSERT_TRUE(st.peripherals[3].actuatorOn);
+
+    st.peripherals[2].humidityPct = 40;
+    updateAutomationRuntime(st, 130);
+    st.peripherals[2].humidityPct = 60;
+    updateAutomationRuntime(st, 131);
+    TEST_ASSERT_TRUE(st.automationRules[0].running);
+    TEST_ASSERT_EQUAL_UINT32(231, st.automationRules[0].waitUntilMs);
+}
+
+void test_rtttl_bounds_and_compact_melody_runtime() {
+    unsigned int noteCount = 0;
+    unsigned long durationMs = 0;
+    TEST_ASSERT_TRUE(validateRtttlMelody("escala:d = 4,o=5,b=120:c,e,g", noteCount, durationMs));
+    TEST_ASSERT_EQUAL_UINT(3, noteCount);
+    TEST_ASSERT_EQUAL_UINT32(1500, durationMs);
+
+    std::string tooManyNotes = "x:d=4,o=5,b=120:";
+    for (int index = 0; index < 65; ++index) {
+        if (index) tooManyNotes += ',';
+        tooManyNotes += 'c';
+    }
+    TEST_ASSERT_FALSE(validateRtttlMelody(tooManyNotes, noteCount, durationMs));
+    TEST_ASSERT_FALSE(validateRtttlMelody("x:d=1,o=5,b=1:c", noteCount, durationMs));
+    TEST_ASSERT_FALSE(validateRtttlMelody(std::string(513, 'x'), noteCount, durationMs));
+    std::string unicodeTitle;
+    for (int index = 0; index < 250; ++index) unicodeTitle += "é";
+    TEST_ASSERT_TRUE(validateRtttlMelody(unicodeTitle + ":d=4,o=5,b=120:c", noteCount, durationMs));
+
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(melodyConfig, st, errorCode));
+    st.safeMode = false;
+    st.peripherals[0].hasReading = true;
+    st.peripherals[0].reading = 200;
+    updateAutomationRuntime(st, 0);
+    TEST_ASSERT_EQUAL_STRING("escala:d=4,o=5,b=120:c,e,g", st.peripherals[1].melodyRtttl.c_str());
+    TEST_ASSERT_EQUAL_UINT(523, st.peripherals[1].buzzerFrequencyHz);
+    TEST_ASSERT_TRUE(st.automationRules[0].waiting);
+    updateAutomationRuntime(st, 500);
+    TEST_ASSERT_EQUAL_UINT(659, st.peripherals[1].buzzerFrequencyHz);
+}
+
+void test_active_buzzer_beep_is_bounded_and_validated() {
+    std::string activeConfig = automationConfig;
+    const size_t passiveType = activeConfig.find("\"type\":\"passive_buzzer\"");
+    activeConfig.replace(passiveType, std::string("\"type\":\"passive_buzzer\"").size(),
+                         "\"type\":\"buzzer\"");
+    const std::string toggleAction = "\"actions\":[{\"type\":\"toggle_led\",\"targetId\":\"luz\"}]";
+    const size_t toggle = activeConfig.find(toggleAction);
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, toggle);
+    activeConfig.replace(toggle, toggleAction.size(),
+        "\"actions\":[{\"type\":\"set_buzzer\",\"targetId\":\"tono\",\"state\":true,\"durationMs\":50}]");
+
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(activeConfig, st, errorCode));
+    st.safeMode = false;
+    st.peripherals[0].hasReading = true;
+    st.peripherals[0].booleanReading = true;
+    updateAutomationRuntime(st, 100);
+    TEST_ASSERT_TRUE(st.peripherals[5].actuatorOn);
+    TEST_ASSERT_EQUAL_UINT32(150, st.peripherals[5].buzzerUntilMs);
+    updateAutomationRuntime(st, 149);
+    TEST_ASSERT_TRUE(st.peripherals[5].actuatorOn);
+    updateAutomationRuntime(st, 150);
+    TEST_ASSERT_FALSE(st.peripherals[5].actuatorOn);
+
+    std::string tooLongBeep = activeConfig;
+    const size_t duration = tooLongBeep.find("\"durationMs\":50");
+    tooLongBeep.replace(duration, std::string("\"durationMs\":50").size(),
+                        "\"durationMs\":5001");
+    TEST_ASSERT_FALSE(loadConfiguration(tooLongBeep, st, errorCode));
+    TEST_ASSERT_EQUAL_STRING("invalid_config", errorCode.c_str());
+}
+
+void test_automation_validation_rejects_unsafe_targets_and_oversized_config() {
+    std::string invalidTarget = automationConfig;
+    const size_t ledTarget = invalidTarget.find("\"targetId\":\"luz\"");
+    TEST_ASSERT_NOT_EQUAL(std::string::npos, ledTarget);
+    invalidTarget.replace(ledTarget, std::string("\"targetId\":\"luz\"").size(),
+                          "\"targetId\":\"pot\"");
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_FALSE(loadConfiguration(invalidTarget, st, errorCode));
+    TEST_ASSERT_EQUAL_STRING("invalid_config", errorCode.c_str());
+
+    std::string invalidCooldown = automationConfig;
+    const size_t authoringMode = invalidCooldown.find("\"authoringMode\":\"form\"");
+    invalidCooldown.insert(authoringMode + std::string("\"authoringMode\":\"form\"").size(),
+                           ",\"cooldownMs\":4294967296");
+    TEST_ASSERT_FALSE(loadConfiguration(invalidCooldown, st, errorCode));
+    TEST_ASSERT_EQUAL_STRING("invalid_config", errorCode.c_str());
+
+    std::string oversized = validConfig;
+    oversized.insert(oversized.size() - 1, ",\"padding\":\"" + std::string(16200, 'x') + "\"");
+    TEST_ASSERT_TRUE(oversized.size() < 17024);
+    TEST_ASSERT_FALSE(loadConfiguration(oversized, st, errorCode));
+    TEST_ASSERT_EQUAL_STRING("invalid_config", errorCode.c_str());
+
+    const std::string command = std::string("{\"cmd\":\"set_config\",\"config\":") + oversized + "}";
+    const JsonDocument response = parse(handleCommand(command, st, 0, persistConfig));
+    TEST_ASSERT_FALSE(response["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("invalid_config", response["error"] | "");
+    TEST_ASSERT_FALSE(st.configLoaded);
 }
 
 void test_analog_input_requires_adc1_for_selected_profile() {
@@ -577,6 +759,10 @@ int main(int, char**) {
     RUN_TEST(test_storage_format_requires_explicit_confirmation);
     RUN_TEST(test_strapping_pin_is_allowed_for_explicit_user_choice);
     RUN_TEST(test_expanded_components_load_without_button_or_led);
+    RUN_TEST(test_multiple_automation_rules_conditions_edges_and_nonblocking_sequences);
+    RUN_TEST(test_rtttl_bounds_and_compact_melody_runtime);
+    RUN_TEST(test_active_buzzer_beep_is_bounded_and_validated);
+    RUN_TEST(test_automation_validation_rejects_unsafe_targets_and_oversized_config);
     RUN_TEST(test_analog_input_requires_adc1_for_selected_profile);
     RUN_TEST(test_sensor_stream_and_typed_sensor_readings);
     RUN_TEST(test_actuator_tests_are_typed_and_bounded);

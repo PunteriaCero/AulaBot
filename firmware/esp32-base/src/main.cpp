@@ -213,7 +213,14 @@ static void writeOutputs() {
             writeServo(peripheral);
         } else if (peripheral.type == "buzzer" || peripheral.type == "passive_buzzer") {
             if (peripheral.pwmChannel >= 0) {
-                ledcWrite(peripheral.signalPin, peripheral.actuatorOn ? 32767 : 0);
+                if (peripheral.type == "passive_buzzer") {
+                    ledcWriteTone(
+                        peripheral.signalPin,
+                        peripheral.actuatorOn ? peripheral.buzzerFrequencyHz : 0
+                    );
+                } else {
+                    ledcWrite(peripheral.signalPin, peripheral.actuatorOn ? 32767 : 0);
+                }
             }
         }
     }
@@ -424,6 +431,7 @@ void setup() {
     configurePins();
     state.sensorStreamEnabled = state.configLoaded;
     state.nextSensorStreamMs = millis();
+    state.nextSensorSampleMs = millis();
     beginWifiConnection();
     writeOutputs();
     Serial.println("{\"event\":\"boot\"}");
@@ -477,17 +485,22 @@ void loop() {
         for (PeripheralState& peripheral : state.peripherals) {
             if (peripheral.type != "button") continue;
             const bool pressed = digitalRead(peripheral.signalPin) == (peripheral.activeLow ? LOW : HIGH);
-            const bool wasLedOn = state.ledOn;
             updatePeripheralButtonState(state, peripheral, pressed, nowMs);
-            if (wasLedOn != state.ledOn) writeOutputs();
         }
         expireActuatorTests(state, nowMs);
-        writeOutputs();
+        const unsigned long samplePeriodMs = state.sensorStreamEnabled
+            ? state.sensorStreamPeriodMs
+            : 1000;
+        if (static_cast<long>(nowMs - state.nextSensorSampleMs) >= 0) {
+            sampleSensors();
+            state.nextSensorSampleMs = nowMs + samplePeriodMs;
+        }
+        updateAutomationRuntime(state, nowMs);
         if (state.sensorStreamEnabled &&
             static_cast<long>(nowMs - state.nextSensorStreamMs) >= 0) {
-            sampleSensors();
             Serial.println(sensorEventJson(state).c_str());
             state.nextSensorStreamMs = nowMs + state.sensorStreamPeriodMs;
         }
+        writeOutputs();
     }
 }

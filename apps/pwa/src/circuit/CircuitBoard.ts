@@ -119,7 +119,7 @@ function signalTerminal(position: CircuitPosition): CircuitPosition {
 }
 
 function groundTerminal(position: CircuitPosition): CircuitPosition {
-  return { x: position.x < 500 ? position.x - 64 : position.x + 64, y: position.y };
+  return { x: position.x < 500 ? position.x - 74 : position.x + 74, y: position.y + 9 };
 }
 
 function signalPath(pin: number, position: CircuitPosition, profile: BoardProfile): string | undefined {
@@ -194,6 +194,26 @@ function sensorValueText(peripheral: Peripheral, state: RuntimeDisplayState): st
   return 'SIN LECTURA';
 }
 
+interface ComponentLead {
+  role: string;
+  label: string;
+  color: string;
+}
+
+function signalLead(type: CircuitComponentType, pinName: string): ComponentLead {
+  if (type === 'led') return { role: 'anode', label: 'ANODE', color: '#e53935' };
+  if (type === 'buzzer' || type === 'passive_buzzer') {
+    return { role: 'signal', label: 'SIG', color: '#e53935' };
+  }
+  if (type === 'servo') return { role: 'signal', label: 'SIG', color: '#f57c00' };
+  if (type === 'ultrasonic') {
+    return pinName === 'trig'
+      ? { role: 'trig', label: 'TRIG', color: '#f4c95d' }
+      : { role: 'echo', label: 'ECHO', color: '#43a047' };
+  }
+  return { role: 'signal', label: pinName === 'signal' ? 'SIG' : pinName.toUpperCase(), color: '#f4c95d' };
+}
+
 function componentMarkup(
   peripheral: Peripheral,
   position: CircuitPosition,
@@ -210,13 +230,14 @@ function componentMarkup(
   const terminalX = position.x < 500 ? 74 : -74;
   const signalTerminals = pinEntries.map(([pinName, pin], index) => {
     const y = pinEntries.length === 1 ? 0 : (index - (pinEntries.length - 1) / 2) * 22;
-    const label = pinName === 'signal' ? 'SIG' : pinName.toUpperCase();
+    const lead = signalLead(type, pinName);
     const selected = selectedWire?.peripheralId === peripheral.id && selectedWire.pinName === pinName;
     return `
       <circle class="component-terminal signal-terminal ${selected ? 'wire-selected' : ''}"
+        data-component-lead="true" data-lead-kind="signal" data-lead-role="${lead.role}" data-lead-color="${lead.color}" style="fill:${lead.color}"
         data-wire-from="${peripheral.id}" data-wire-pin="${pinName}" cx="${terminalX}" cy="${y}" r="8" tabindex="0" role="button"
-        aria-label="Seleccionar ${label} de ${escapeMarkup(peripheral.name)}, conectado a GPIO${pin}" />
-      <text class="terminal-label" x="${terminalX}" y="${y - 13}" text-anchor="middle">${label} · GPIO${pin}</text>`;
+        aria-label="Seleccionar ${lead.label} de ${escapeMarkup(peripheral.name)}, conectado a GPIO${pin}" />
+      <text class="terminal-label" x="${terminalX}" y="${y - 13}" text-anchor="middle">${lead.label} · GPIO${pin}</text>`;
   }).join('');
   const stateText = type === 'button' || type === 'ultrasonic' || type === 'dht' || type === 'dht11' ||
       type === 'potentiometer' || type === 'photoresistor'
@@ -229,6 +250,15 @@ function componentMarkup(
   const vcc = type === 'servo'
     ? 'VCC · 4,8V REG.'
     : type === 'ultrasonic' ? 'VCC · 5V EXT.' : 'VCC · 3V3';
+  const powerX = -terminalX;
+  const powerTerminals = [
+    { role: 'vcc', shortLabel: 'VCC', color: '#e53935', y: -9 },
+    { role: 'ground', shortLabel: 'GND', color: type === 'servo' ? '#795548' : '#000000', y: 9 },
+  ].map((lead) => `
+    <circle class="component-terminal power-terminal fixed-terminal"
+      data-component-lead="true" data-lead-kind="power" data-lead-role="${lead.role}" data-lead-color="${lead.color}" style="fill:${lead.color}"
+      cx="${powerX}" cy="${lead.y}" r="7" pointer-events="none" aria-hidden="true" />
+    <text class="terminal-label" x="${powerX}" y="${lead.y - 11}" text-anchor="middle">${lead.shortLabel}</text>`).join('');
   const title = `${componentTitle(type)} · ${peripheral.name}`;
   return `
     <g class="circuit-component ${selectedWire?.peripheralId === peripheral.id ? 'wire-selected' : ''} ${pressed ? 'button-pressed' : ''} ${ledOn ? 'led-on' : ''}"
@@ -254,7 +284,8 @@ function componentMarkup(
       <rect class="component-state-background" x="-62" y="18" width="124" height="16" rx="8" />
       <text class="component-state" x="0" y="30" text-anchor="middle">${stateText}</text>
       <text class="component-accessory" x="0" y="47" text-anchor="middle">${requiredAccessories(type)}</text>
-      <text class="component-power-label" x="-6" y="68" text-anchor="middle">${vcc} · GND COMÚN</text>
+      <text class="component-power-label" x="0" y="68" text-anchor="middle">${vcc}</text>
+      ${powerTerminals}
       ${signalTerminals}
     </g>`;
 }

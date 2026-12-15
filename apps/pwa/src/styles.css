@@ -271,6 +271,23 @@ p { line-height: 1.55; }
 .rule-part { min-height: 100px; padding: 16px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }
 .rule-part strong { display: block; margin-top: 9px; color: var(--ink); }
 .rule-arrow { color: var(--teal); font-size: 26px; }
+.automation-rule-list { grid-template-columns: 1fr; }
+.automation-rule { gap: 14px; }
+.automation-rule > .component-widget-heading { align-items: end; flex-wrap: wrap; }
+.automation-rule > .component-widget-heading label { flex: 1 1 220px; }
+.automation-trigger { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; }
+.automation-trigger > .eyebrow { grid-column: 1 / -1; }
+.automation-conditions, .automation-actions { display: grid; gap: 10px; }
+.automation-condition, .automation-action { display: grid; gap: 12px; min-height: 0; }
+.automation-condition .component-widget-heading, .automation-action .component-widget-heading { align-items: center; }
+.automation-rule select, .automation-rule textarea, .automation-rule input:not([type="checkbox"]) { width: 100%; min-width: 0; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: white; color: var(--ink); font: inherit; }
+.automation-rule textarea { resize: vertical; }
+.automation-rule input[type="checkbox"] { width: auto; margin: 0 7px 0 0; accent-color: var(--teal); }
+.automation-rule label > span { display: flex; align-items: center; }
+.automation-action .component-widget-actions { align-items: center; }
+.automation-action .component-remove { padding: 7px 10px; }
+.automation-rule [aria-invalid="true"] { border-color: #b94b38; }
+.automation-rule small.error { color: #9c3d2c; }
 .feedback { margin-top: 16px; }
 .log { max-height: 150px; overflow: auto; padding: 12px; border-radius: 10px; background: #152e3b; color: #d1e5e6; font: .78rem/1.5 ui-monospace, monospace; white-space: pre-wrap; }
 .app-dialog { width: min(760px, calc(100vw - 32px)); max-height: calc(100dvh - 32px); overflow: auto; padding: clamp(18px, 3vw, 28px); border: 1px solid var(--line); border-radius: 18px; background: var(--paper); color: var(--ink); box-shadow: 0 24px 80px rgba(24,60,87,.24); }

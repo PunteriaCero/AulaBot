@@ -124,6 +124,157 @@ bool readString(JsonVariantConst value, std::string& result) {
     return !result.empty();
 }
 
+bool hasMember(const JsonObjectConst& object, const char* key) {
+    for (JsonPairConst pair : object) {
+        if (std::string(pair.key().c_str()) == key) return true;
+    }
+    return false;
+}
+
+bool isNumeric(JsonVariantConst value) {
+    return value.is<double>() || value.is<int>() || value.is<unsigned int>() ||
+           value.is<long>() || value.is<unsigned long>();
+}
+
+bool validComparison(const std::string& op) {
+    return op == "lt" || op == "lte" || op == "gt" || op == "gte" ||
+           op == "eq" || op == "neq";
+}
+
+const PeripheralState* findConfiguredPeripheral(const DeviceState& state, const std::string& id) {
+    for (const PeripheralState& peripheral : state.peripherals) {
+        if (peripheral.id == id) return &peripheral;
+    }
+    return nullptr;
+}
+
+bool readPredicate(
+    const JsonVariantConst& value,
+    const DeviceState& config,
+    bool allowStateEquals,
+    AutomationPredicate& predicate
+) {
+    if (!value.is<JsonObjectConst>()) return false;
+    std::string sourceId;
+    if (!readString(value["sourceId"], sourceId)) return false;
+    const PeripheralState* source = findConfiguredPeripheral(config, sourceId);
+    if (!source || !isSensorType(source->type)) return false;
+    predicate.sourceId = sourceId;
+
+    const std::string kind = value["kind"] | "";
+    if (kind == "state_eq" && allowStateEquals) {
+        if (!value["value"].is<bool>() && !isNumeric(value["value"])) return false;
+        predicate.kind = AutomationPredicate::Kind::StateEquals;
+        predicate.valueIsBoolean = value["value"].is<bool>();
+        if (predicate.valueIsBoolean) {
+            if (source->type != "button") return false;
+            predicate.booleanValue = value["value"].as<bool>();
+        } else {
+            predicate.numberValue = value["value"].as<double>();
+            if (!std::isfinite(predicate.numberValue)) return false;
+        }
+        predicate.op = "eq";
+        return true;
+    }
+
+    if (kind != "reading_compare" && !(kind == "reading_changed" && !allowStateEquals)) {
+        return false;
+    }
+    std::string op = value["op"] | "";
+    if (!validComparison(op) || (!value["value"].is<bool>() && !isNumeric(value["value"]))) return false;
+    predicate.kind = AutomationPredicate::Kind::ReadingCompare;
+    predicate.op = op;
+    predicate.valueIsBoolean = value["value"].is<bool>();
+    if (predicate.valueIsBoolean) {
+        if (source->type != "button" || (op != "eq" && op != "neq")) return false;
+        predicate.booleanValue = value["value"].as<bool>();
+    } else {
+        predicate.numberValue = value["value"].as<double>();
+        if (!std::isfinite(predicate.numberValue)) return false;
+    }
+
+    const JsonObjectConst predicateObject = value.as<JsonObjectConst>();
+    const bool hasField = hasMember(predicateObject, "sourceField");
+    if (hasField && !value["sourceField"].is<const char*>()) return false;
+    const std::string field = hasField ? value["sourceField"].as<const char*>() : "";
+    const bool dht = isDhtType(source->type);
+    if (dht) {
+        if (field != "temperatureC" && field != "humidityPct") return false;
+        predicate.sourceField = field;
+    } else if (hasField) {
+        return false;
+    }
+    return true;
+}
+
+bool parseAutomationAction(
+    const JsonVariantConst& value,
+    const DeviceState& config,
+    AutomationAction& action
+) {
+    if (!value.is<JsonObjectConst>()) return false;
+    const std::string type = value["type"] | "";
+    if (type == "delay") {
+        if (!value["durationMs"].is<unsigned long>() ||
+            value["durationMs"].as<unsigned long>() > 60000) return false;
+        action.type = AutomationAction::Type::Delay;
+        action.durationMs = value["durationMs"].as<unsigned long>();
+        return true;
+    }
+
+    std::string targetId;
+    if (!readString(value["targetId"], targetId)) return false;
+    const PeripheralState* target = findConfiguredPeripheral(config, targetId);
+    if (!target || target->type == "i2c_display") return false;
+    action.targetId = targetId;
+
+    if (type == "set_led" || type == "toggle_led") {
+        if (target->type != "led") return false;
+        if (type == "set_led") {
+            if (!value["state"].is<bool>()) return false;
+            action.type = AutomationAction::Type::SetLed;
+            action.state = value["state"].as<bool>();
+        } else {
+            action.type = AutomationAction::Type::ToggleLed;
+        }
+        return true;
+    }
+    if (type == "set_servo") {
+        if (target->type != "servo" || !isNumeric(value["angle"])) return false;
+        const double angle = value["angle"].as<double>();
+        if (!std::isfinite(angle) || angle < 0 || angle > 180) return false;
+        action.type = AutomationAction::Type::SetServo;
+        action.angle = static_cast<int>(std::floor(angle + 0.5));
+        return true;
+    }
+    if (type == "set_buzzer") {
+        if (!isBuzzerType(target->type) || !value["state"].is<bool>()) return false;
+        action.type = AutomationAction::Type::SetBuzzer;
+        action.state = value["state"].as<bool>();
+        const JsonObjectConst actionObject = value.as<JsonObjectConst>();
+        if (hasMember(actionObject, "durationMs")) {
+            if (!value["durationMs"].is<unsigned long>()) return false;
+            const unsigned long duration = value["durationMs"].as<unsigned long>();
+            if (duration < 50 || duration > 5000) return false;
+            action.durationMs = duration;
+        } else if (action.state) {
+            action.durationMs = 1000;
+        }
+        return true;
+    }
+    if (type == "play_melody") {
+        if (target->type != "passive_buzzer" || !value["rtttl"].is<const char*>()) return false;
+        action.rtttl = value["rtttl"].as<const char*>();
+        unsigned int noteCount = 0;
+        unsigned long durationMs = 0;
+        if (!validateRtttlMelody(action.rtttl, noteCount, durationMs)) return false;
+        action.type = AutomationAction::Type::PlayMelody;
+        action.durationMs = durationMs;
+        return true;
+    }
+    return false;
+}
+
 bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, std::string& errorCode) {
     if (!config.is<JsonObjectConst>() || config["schemaVersion"] != "1.0") {
         errorCode = "invalid_config";
@@ -302,40 +453,81 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
         errorCode = "resource_limit";
         return false;
     }
-    if (automations.size() > 1) {
-        errorCode = "not_implemented";
-        return false;
-    }
-    if (automations.size() > 0) {
-        const JsonObjectConst automation = automations[0].as<JsonObjectConst>();
-        const JsonObjectConst trigger = automation["trigger"].as<JsonObjectConst>();
-        const JsonArrayConst conditions = automation["conditions"].as<JsonArrayConst>();
-        const JsonArrayConst actions = automation["actions"].as<JsonArrayConst>();
-        std::string sourceId;
-        const char* triggerKind = trigger["kind"] | "";
-        if (!automation["id"].is<const char*>() ||
-            !validId(automation["id"].as<const char*>()) ||
-            !automation["name"].is<const char*>() ||
-            std::string(automation["name"].as<const char*>()).empty() ||
-            std::string(automation["name"].as<const char*>()).size() > 60 ||
-            !automation["enabled"].is<bool>() || std::string(triggerKind) != "reading_changed" ||
-            next.buttonId.empty() || next.ledId.empty() ||
-            !readString(trigger["sourceId"], sourceId) || sourceId != next.buttonId ||
-            !trigger["op"].is<const char*>() || std::string(trigger["op"].as<const char*>()) != "eq" ||
-            !trigger["value"].is<bool>() || !trigger["value"].as<bool>() ||
-            !automation["conditions"].is<JsonArrayConst>() || conditions.size() != 0 ||
-            !automation["actions"].is<JsonArrayConst>() || actions.size() != 1) {
-            errorCode = "not_implemented";
+    std::set<std::string> automationIds;
+    for (JsonVariantConst item : automations) {
+        if (!item.is<JsonObjectConst>()) {
+            errorCode = "invalid_config";
             return false;
         }
-        const JsonObjectConst action = actions[0].as<JsonObjectConst>();
-        std::string targetId;
-        if (std::string(action["type"] | "") != "toggle_led" ||
-            !readString(action["targetId"], targetId) || targetId != next.ledId) {
-            errorCode = "not_implemented";
+        std::string id;
+        if (!readString(item["id"], id) || !validId(id) || !automationIds.insert(id).second ||
+            !item["name"].is<const char*>() ||
+            std::string(item["name"].as<const char*>()).empty() ||
+            std::string(item["name"].as<const char*>()).size() > 60 ||
+            !item["enabled"].is<bool>()) {
+            errorCode = "invalid_config";
             return false;
         }
-        next.automationEnabled = automation["enabled"].as<bool>();
+        const std::string authoringMode = item["authoringMode"] | "";
+        if (authoringMode != "form" && authoringMode != "blocks" && authoringMode != "code") {
+            errorCode = "invalid_config";
+            return false;
+        }
+        AutomationRule rule;
+        rule.id = id;
+        rule.enabled = item["enabled"].as<bool>();
+        const JsonObjectConst automationObject = item.as<JsonObjectConst>();
+        if (hasMember(automationObject, "cooldownMs")) {
+            if (!isNumeric(item["cooldownMs"])) {
+                errorCode = "invalid_config";
+                return false;
+            }
+            const double cooldown = item["cooldownMs"].as<double>();
+            if (!std::isfinite(cooldown) || cooldown < 0 ||
+                cooldown > 4294967295.0 || std::floor(cooldown) != cooldown) {
+                errorCode = "invalid_config";
+                return false;
+            }
+            rule.cooldownMs = static_cast<unsigned long>(cooldown);
+        }
+        const JsonVariantConst trigger = item["trigger"];
+        if (!trigger.is<JsonObjectConst>() || std::string(trigger["kind"] | "") != "reading_changed" ||
+            !readPredicate(trigger, next, false, rule.trigger)) {
+            errorCode = "invalid_config";
+            return false;
+        }
+
+        if (hasMember(automationObject, "conditions")) {
+            const JsonArrayConst conditions = item["conditions"].as<JsonArrayConst>();
+            if (!conditions) {
+                errorCode = "invalid_config";
+                return false;
+            }
+            for (JsonVariantConst conditionValue : conditions) {
+                AutomationPredicate condition;
+                if (!readPredicate(conditionValue, next, true, condition)) {
+                    errorCode = "invalid_config";
+                    return false;
+                }
+                rule.conditions.push_back(condition);
+            }
+        }
+
+        const JsonArrayConst actions = item["actions"].as<JsonArrayConst>();
+        if (!actions || actions.size() == 0) {
+            errorCode = "invalid_config";
+            return false;
+        }
+        for (JsonVariantConst actionValue : actions) {
+            AutomationAction action;
+            if (!parseAutomationAction(actionValue, next, action)) {
+                errorCode = "invalid_config";
+                return false;
+            }
+            rule.actions.push_back(action);
+        }
+        next.automationEnabled = next.automationEnabled || rule.enabled;
+        next.automationRules.push_back(rule);
     }
 
     next.configLoaded = true;
@@ -409,13 +601,6 @@ void updatePeripheralButtonState(DeviceState& state, PeripheralState& peripheral
         } else if (pressed != peripheral.stableButtonPressed &&
                    nowMs - peripheral.buttonCandidateSinceMs >= peripheral.debounceMs) {
             peripheral.stableButtonPressed = pressed;
-            if (peripheral.id == state.buttonId && pressed &&
-                state.automationEnabled && !state.safeMode) {
-                state.ledOn = !state.ledOn;
-                for (PeripheralState& item : state.peripherals) {
-                    if (item.id == state.ledId) item.actuatorOn = state.ledOn;
-                }
-            }
         }
     }
     peripheral.booleanReading = peripheral.stableButtonPressed;
@@ -680,6 +865,11 @@ std::string handleCommand(
                 peripheral.actuatorOn = false;
                 peripheral.servoTestUntilMs = 0;
                 peripheral.buzzerUntilMs = 0;
+                peripheral.melodyRtttl.clear();
+                peripheral.melodyNextNoteMs = 0;
+                peripheral.buzzerFrequencyHz = 0;
+                ++peripheral.outputGeneration;
+                peripheral.buzzerEffectGeneration = peripheral.outputGeneration;
                 if (peripheral.type == "servo") peripheral.servoAngle = 90;
             }
         }
@@ -738,6 +928,11 @@ std::string handleCommand(
             peripheral->actuatorOn = true;
         } else {
             if (!req["value"].is<bool>()) return error("invalid_config");
+            peripheral->melodyRtttl.clear();
+            peripheral->melodyNextNoteMs = 0;
+            peripheral->buzzerFrequencyHz = req["value"].as<bool>() ? 2000 : 0;
+            ++peripheral->outputGeneration;
+            peripheral->buzzerEffectGeneration = peripheral->outputGeneration;
             peripheral->actuatorOn = req["value"].as<bool>();
             peripheral->buzzerUntilMs = peripheral->actuatorOn ? nowMs + 180 : 0;
         }

@@ -80,18 +80,22 @@ El firmware compila su familia de chip y expone el perfil activo mediante `get_s
 
 `device.wifi` contiene la configuración propia del dispositivo: SSID de hasta 32 bytes UTF-8 y contraseña de 8–64 bytes UTF-8 para redes protegidas, o contraseña vacía para una red abierta. La PWA no conserva esas credenciales en proyectos ni exportaciones.
 
-En `reading_changed`, `value` puede ser numérico o booleano; para botones se usa booleano (`true` al presionar). El esquema TypeScript valida referencias, roles, conflictos y pines. El firmware ejecuta la regla fija de botón → LED descrita arriba y devuelve `not_implemented` para otras reglas; el periférico heredado `i2c_display` tampoco es ejecutable.
+En `reading_changed`, `value` puede ser numérico o booleano; para botones se usa booleano (`true` al presionar). Cada regla tiene un disparador de sensor, condiciones AND opcionales y acciones ordenadas. Se ejecuta al pasar de falso a verdadero y se rearma cuando la condición completa vuelve a falso. Se admiten hasta 30 reglas; los retardos no bloquean otras reglas y, si varias reglas escriben el mismo actuador, prevalece la última acción aplicada. Las lecturas que alimentan reglas se toman aunque el streaming de telemetría esté desactivado.
 
 - `peripherals[].type`: `button`, `led`, `passive_buzzer`/`buzzer`, `servo`, `ultrasonic`, `potentiometer`, `photoresistor`, `dht11`/`dht`. `i2c_display` se acepta para preservar proyectos previos, pero aún no es ejecutable.
 - `role`: `sensor` | `actuator`. `id` es estable; `name` es lo que ve el alumno.
-- `authoringMode`: `form` | `blocks` | `code` es metadato del esquema para compatibilidad; esta fase no expone editores de reglas.
-- El esquema valida triggers y acciones ampliables (`reading_changed`, `every_ms`, `set_led`, `toggle_led`, `set_servo`, `set_buzzer`, `delay`), pero el firmware solo ejecuta la regla fija de primer botón → primer LED. No crear configuraciones con otras acciones esperando que se ejecuten.
+- `authoringMode`: `form` | `blocks` | `code` es metadato de compatibilidad; la interfaz de automatizaciones utiliza formularios por componente.
+- Triggers y condiciones solo pueden leer sensores del proyecto. Las lecturas DHT se seleccionan con `sourceField:"temperatureC"` o `"humidityPct"`; las comparaciones de botón son booleanas y solo admiten igual/distinto. Las condiciones se combinan con AND.
+- Acciones compatibles: `set_led`/`toggle_led` sobre LED, `set_servo` sobre servo, `set_buzzer` sobre zumbador activo, `play_melody` sobre zumbador pasivo y `delay` (0–60.000 ms). Los objetivos deben ser del tipo indicado. `set_buzzer` limita la duración a 50–5000 ms.
+- `play_melody` usa una cadena RTTTL; se limita a 512 caracteres, 64 notas y 10 segundos de duración total. `delay` y la reproducción de notas se planifican sin bloquear el muestreo ni otras reglas.
+- El periférico heredado `i2c_display` se conserva para compatibilidad, pero no es ejecutable.
 - `toggle_led` recibe `targetId` y requiere un periférico `led` con rol `actuator`. No incrementa la versión del esquema.
 - El perfil de placa seleccionado valida la disponibilidad de GPIO, dirección de entrada/salida y ADC1. Los terminales de DHT11 son bidireccionales y requieren GPIO capaz de salida; las entradas analógicas solo aceptan ADC1 expuesto por el perfil.
 - Para el botón, `activeLow:true`, `internalPullup:true` y `debounceMs:50` describen el cableado y la lectura esperados. El tablero sugiere GPIO26 y GPIO25 para botón y LED; pueden cambiarse conectando terminales a GPIO válidos. Se permiten combinaciones sin botón/LED y múltiples instancias, sujetas a pines libres y recursos PWM del perfil.
 
 ## Componentes y consideraciones eléctricas
 
+- El tablero muestra los terminales estándar por componente: botón (señal amarilla/GND negro), LED (ánodo rojo/GND negro), zumbador activo o pasivo (señal roja/GND negro), servo (GND marrón/VCC rojo/señal naranja), HC-SR04 (VCC rojo/GND negro/TRIG amarillo/ECHO verde), potenciómetro/fotoresistencia/DHT11 (VCC rojo/GND negro/señal amarilla). VCC y GND son conexiones fijas; solo las señales GPIO se pueden reasignar.
 - HC-SR04: `trig` y `echo` ocupan GPIO distintos; colocar un divisor con 1,5 kΩ desde ECHO a la unión y 1,8 kΩ desde la unión a GND. A 5 V, el GPIO recibe aproximadamente 2,73 V (`5 × 1,8 / (1,5 + 1,8)`); no conectar ECHO directamente. La ficha del módulo reporta 15 mA de corriente de trabajo, no un máximo garantizado.
 - DHT11: un GPIO bidireccional y pull-up de 4,7 kΩ a 3,3 V para el sensor desnudo; el fabricante recomienda 5 kΩ para líneas menores a 20 m, y 4,7 kΩ es el valor comercial cercano. Los módulos que ya incluyen pull-up pueden no necesitar otro.
 - Fotoresistencia: divisor con resistor fijo de 10 kΩ; potenciómetro analógico de 10 kΩ. Son elecciones de diseño para lecturas ADC, no valores universales del fabricante.

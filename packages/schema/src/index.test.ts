@@ -128,6 +128,91 @@ describe('validateConfig', () => {
     expect(validateConfig(config).ok).toBe(true);
   });
 
+  it('acepta reglas con mediciones DHT y acciones compatibles por componente', () => {
+    const config: Config = {
+      ...structuredClone(base),
+      peripherals: [
+        ...structuredClone(base.peripherals),
+        { id: 'clima', name: 'DHT11', type: 'dht11', role: 'sensor', pins: { signal: 32 }, config: {} },
+        { id: 'servo', name: 'Servo', type: 'servo', role: 'actuator', pins: { signal: 18 }, config: {} },
+        { id: 'activo', name: 'Zumbador activo', type: 'buzzer', role: 'actuator', pins: { signal: 19 }, config: {} },
+        { id: 'pasivo', name: 'Zumbador pasivo', type: 'passive_buzzer', role: 'actuator', pins: { signal: 21 }, config: {} },
+      ],
+      automations: [{
+        ...structuredClone(base.automations[0]),
+        trigger: { kind: 'reading_changed', sourceId: 'clima', sourceField: 'temperatureC', op: 'gt', value: 28 },
+        conditions: [
+          { kind: 'reading_compare', sourceId: 'clima', sourceField: 'humidityPct', op: 'gt', value: 70 },
+        ],
+        actions: [
+          { type: 'set_servo', targetId: 'servo', angle: 90 },
+          { type: 'delay', durationMs: 500 },
+          { type: 'set_buzzer', targetId: 'activo', state: true, durationMs: 200 },
+          { type: 'play_melody', targetId: 'pasivo', rtttl: 'tone:d=4,o=5,b=120:c' },
+        ],
+      }],
+    };
+
+    expect(validateConfig(config).ok).toBe(true);
+  });
+
+  it('rechaza condiciones que leen actuadores, mediciones no disponibles y acciones incompatibles', () => {
+    const invalid = {
+      ...structuredClone(base),
+      automations: [{
+        ...structuredClone(base.automations[0]),
+        trigger: {
+          kind: 'reading_changed',
+          sourceId: 'boton',
+          op: 'eq',
+          value: true,
+          sourceField: 'temperatureC',
+        },
+        conditions: [
+          {
+            kind: 'reading_compare',
+            sourceId: 'led_rojo',
+            op: 'gt',
+            value: 1,
+          },
+          {
+            kind: 'reading_compare',
+            sourceId: 'boton',
+            op: 'gt',
+            value: 1,
+          },
+        ],
+        actions: [{ type: 'set_servo', targetId: 'led_rojo', angle: 90 }],
+      }],
+    };
+
+    const result = validateConfig(invalid);
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.issues.map((issue) => issue.path)).toEqual(expect.arrayContaining([
+        'automations.0.trigger.sourceField',
+        'automations.0.conditions.0.sourceId',
+        'automations.0.conditions.1',
+        'automations.0.actions.0.targetId',
+      ]));
+    }
+  });
+
+  it('limita el proyecto a 30 automatizaciones', () => {
+    const config = structuredClone(base);
+    config.automations = Array.from({ length: 30 }, (_, index) => ({
+      ...structuredClone(base.automations[0]),
+      id: `auto_${index}`,
+    }));
+    expect(validateConfig(config).ok).toBe(true);
+
+    config.automations.push({
+      ...structuredClone(base.automations[0]),
+      id: 'auto_30',
+    });
+    expect(validateConfig(config).ok).toBe(false);
+  });
+
   it('rechaza comparaciones numéricas de valores booleanos', () => {
     const config = structuredClone(base);
     const invalid = {

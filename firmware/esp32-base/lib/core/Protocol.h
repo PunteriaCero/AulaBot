@@ -1,4 +1,5 @@
 #pragma once
+#include "Automation.h"
 #include <string>
 #include <vector>
 
@@ -28,6 +29,12 @@ struct PeripheralState {
     int servoAngle = 90;
     unsigned long servoTestUntilMs = 0;
     unsigned long buzzerUntilMs = 0;
+    unsigned long outputGeneration = 0;
+    unsigned long buzzerEffectGeneration = 0;
+    unsigned long melodyNextNoteMs = 0;
+    unsigned int melodyNoteIndex = 0;
+    unsigned int buzzerFrequencyHz = 0;
+    std::string melodyRtttl;
     bool hasReading = false;
     double reading = 0;
     double humidityPct = 0;
@@ -48,6 +55,7 @@ struct DeviceState {
     bool storageReady = false;
     bool safeMode = false;
     bool automationEnabled = false;
+    std::vector<AutomationRule> automationRules;
     bool ledOn = false;
     bool stableButtonPressed = false;
     bool candidateButtonPressed = false;
@@ -67,6 +75,7 @@ struct DeviceState {
     bool sensorStreamEnabled = false;
     unsigned long sensorStreamPeriodMs = 1000;
     unsigned long nextSensorStreamMs = 0;
+    unsigned long nextSensorSampleMs = 0;
     bool wifiEnabled = false;
     std::string wifiSsid;
     std::string wifiPassword;

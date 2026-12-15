@@ -347,6 +347,72 @@ test('permite arrastrar componentes al tablero y conserva su ubicación', async 
   await expect(page.locator('[data-circuit-component="button"]')).toHaveAttribute('transform', movedPosition!);
 });
 
+test('edita reglas, condiciones AND y acciones ordenadas con RTTTL validado', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  page.once('dialog', async (dialog) => dialog.accept('Editor de reglas'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  await page.getByRole('button', { name: '＋ DHT11' }).click();
+  await page.getByRole('button', { name: '＋ Servo SG90' }).click();
+  await page.getByRole('button', { name: '＋ Zumbador pasivo' }).click();
+  await page.evaluate(() => {
+    const projects = JSON.parse(localStorage.getItem('aulabot.projects.v1') ?? '[]');
+    projects[0].config.peripherals.push({
+      id: 'pasivo',
+      name: 'Zumbador RTTTL',
+      type: 'passive_buzzer',
+      role: 'actuator',
+      pins: { signal: 14 },
+      config: {},
+    });
+    localStorage.setItem('aulabot.projects.v1', JSON.stringify(projects));
+  });
+  await page.reload();
+  await openTool(page);
+  await page.getByRole('button', { name: 'Abrir proyecto' }).click();
+  await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
+
+  await page.getByRole('button', { name: 'Agregar regla' }).click();
+  const rule = page.locator('[data-testid^="automation-card-"]');
+  await expect(rule).toHaveCount(1);
+  await rule.getByLabel('Nombre de la regla 1').fill('Al subir la temperatura');
+  await rule.getByLabel('Regla 1: sensor de inicio').selectOption('dht');
+  await rule.getByLabel('Medición').selectOption('humidityPct');
+  await expect(rule.getByLabel('Lectura: valor')).toHaveValue('25');
+
+  await rule.getByRole('button', { name: 'Agregar condición AND' }).click();
+  const condition = rule.locator('[data-testid="automation-condition-0-0"]');
+  await condition.getByLabel('Condición 1: sensor').selectOption('dht');
+  await condition.getByLabel('Medición').selectOption('temperatureC');
+  await expect(condition.getByLabel('Comparación: valor')).toHaveValue('25');
+
+  await rule.getByRole('button', { name: 'Agregar melodía RTTTL' }).click();
+  const melody = rule.getByLabel('Acción 2: melodía RTTTL');
+  await melody.fill('no es RTTTL');
+  await expect(rule.getByRole('alert')).toContainText('Formato RTTTL inválido');
+  await expect(melody).toHaveAttribute('aria-invalid', 'true');
+  await melody.fill('Aula:d=4,o=5,b=120:c,p,g');
+  await expect(rule.getByRole('alert')).toHaveCount(0);
+
+  await rule.getByRole('button', { name: 'Agregar zumbador activo' }).click();
+  await expect(rule.getByLabel('Acción 3: duración del zumbador en milisegundos')).toHaveValue('1000');
+  await rule.getByRole('button', { name: 'Agregar espera' }).click();
+  await expect(rule.locator('[data-testid^="automation-action-"]')).toHaveCount(4);
+  await rule.getByLabel('Acción 4: duración de espera en milisegundos').fill('150');
+  await rule.getByRole('button', { name: 'Subir acción 4' }).click();
+  await expect(rule.locator('[data-testid="automation-action-0-2"] select[data-automation-field="action-type"]')).toHaveValue('delay');
+  await expect(rule.locator('[data-testid="automation-action-0-3"] select[data-automation-field="action-type"]')).toHaveValue('set_buzzer');
+  await rule.getByLabel('Acción 4: duración del zumbador en milisegundos').fill('3200');
+
+  await page.getByRole('button', { name: 'Agregar regla' }).click();
+  await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(2);
+  await page.getByRole('button', { name: 'Quitar regla 2' }).click();
+  await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(1);
+  await page.getByRole('button', { name: 'Quitar regla 1' }).click();
+  await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(0);
+});
+
 test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de iniciar', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -355,7 +421,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await addButtonAndLed(page);
   await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
-  await page.getByRole('button', { name: 'Agregar esta automatización' }).click();
+  await page.getByRole('button', { name: 'Agregar regla' }).click();
   await page.getByRole('button', { name: 'Volver a Circuito' }).click();
   await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
 

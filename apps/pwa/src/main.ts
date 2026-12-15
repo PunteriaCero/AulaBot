@@ -7,7 +7,13 @@ import {
   isAnalogInputPin,
   isBoardProfileId,
   isChipFamily,
+  MAX_AUTOMATIONS,
+  MAX_RTTTL_CHARS,
+  MAX_RTTTL_DURATION_MS,
+  MAX_RTTTL_NOTES,
+  parseRtttlMelody,
   validateConfig,
+  type Automation,
   type BoardProfileId,
   type ChipFamily,
   type Config,
@@ -374,24 +380,6 @@ function makeProjectName(): string {
   return currentProject()?.projectName ?? 'Mi proyecto';
 }
 
-function mvpReady(config: Config): boolean {
-  if (config.automations.length > 1) return false;
-  const automation = config.automations[0];
-  if (!automation) return true;
-  const firstButton = config.peripherals.find((item) => item.type === 'button');
-  const firstLed = config.peripherals.find((item) => item.type === 'led');
-  if (!firstButton || !firstLed) return false;
-  return automation.trigger.kind === 'reading_changed' &&
-    automation.trigger.sourceId === firstButton.id &&
-    automation.trigger.op === 'eq' &&
-    automation.trigger.value === true &&
-    automation.conditions.length === 0 &&
-    automation.actions.length === 1 &&
-    automation.actions[0].type === 'toggle_led' &&
-    automation.actions[0].targetId === firstLed.id &&
-    automation.cooldownMs === 0;
-}
-
 function configValidationMessage(
   config: Config,
   boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
@@ -401,29 +389,206 @@ function configValidationMessage(
   if (validation.config.peripherals.some((item) => item.type === 'i2c_display')) {
     return 'El display I²C heredado se conserva en el proyecto, pero no está implementado en esta versión del firmware.';
   }
-  if (!mvpReady(validation.config)) return 'La única automatización disponible es presionar el primer botón para alternar el primer LED.';
   return '';
 }
 
+function automationReferencesPeripheral(automation: Automation, peripheralId: string): boolean {
+  return automation.trigger.sourceId === peripheralId ||
+    automation.conditions.some((condition) => condition.sourceId === peripheralId) ||
+    automation.actions.some((action) => 'targetId' in action && action.targetId === peripheralId);
+}
+
+function defaultAutomation(config: Config): Automation {
+  const sensor = config.peripherals.find((item) => item.role === 'sensor');
+  if (!sensor) throw new Error('Agregá un sensor en Circuito para definir cuándo se ejecuta la regla.');
+  const actuator = config.peripherals.find((item) => item.type === 'led') ??
+    config.peripherals.find((item) => item.type === 'servo') ??
+    config.peripherals.find((item) => item.type === 'buzzer') ??
+    config.peripherals.find((item) => item.type === 'passive_buzzer');
+  const index = config.automations.length + 1;
+  const baseId = `regla_${index}`;
+  let suffix = index;
+  let id = baseId;
+  while (config.automations.some((automation) => automation.id === id)) id = `regla_${++suffix}`;
+  const trigger = sensor.type === 'button'
+    ? { kind: 'reading_changed' as const, sourceId: sensor.id, op: 'eq' as const, value: true }
+    : sensor.type === 'dht' || sensor.type === 'dht11'
+      ? { kind: 'reading_changed' as const, sourceId: sensor.id, sourceField: 'temperatureC' as const, op: 'gte' as const, value: 25 }
+      : { kind: 'reading_changed' as const, sourceId: sensor.id, op: 'gt' as const, value: 0 };
+  const action: Automation['actions'][number] = actuator?.type === 'led'
+    ? { type: 'toggle_led', targetId: actuator.id }
+    : actuator?.type === 'servo'
+      ? { type: 'set_servo', targetId: actuator.id, angle: 90 }
+      : actuator?.type === 'buzzer'
+        ? { type: 'set_buzzer', targetId: actuator.id, state: true, durationMs: 1000 }
+        : actuator?.type === 'passive_buzzer'
+          ? { type: 'play_melody', targetId: actuator.id, rtttl: 'Aula:d=4,o=5,b=120:c,p,g' }
+          : { type: 'delay', durationMs: 0 };
+  return {
+    id,
+    name: `Regla ${index}`,
+    enabled: true,
+    authoringMode: 'form',
+    trigger,
+    conditions: [],
+    actions: [action],
+    cooldownMs: 0,
+  };
+}
+
 function addAutomation(config: Config): Config {
-  const button = config.peripherals.find((item) => item.type === 'button');
-  const led = config.peripherals.find((item) => item.type === 'led');
-  if (!button || !led) {
-    throw new Error('Primero agregá el botón y el LED al circuito.');
+  if (config.automations.length >= MAX_AUTOMATIONS) {
+    throw new Error(`El proyecto admite hasta ${MAX_AUTOMATIONS} reglas.`);
   }
   return {
     ...config,
-    automations: [{
-      id: 'alternar_led',
-      name: 'Botón alterna el LED',
-      enabled: true,
-      authoringMode: 'form',
-      trigger: { kind: 'reading_changed', sourceId: button.id, op: 'eq', value: true },
-      conditions: [],
-      actions: [{ type: 'toggle_led', targetId: led.id }],
-      cooldownMs: 0,
-    }],
+    automations: [...config.automations, defaultAutomation(config)],
   };
+}
+
+function newCondition(sensor: Peripheral): Automation['conditions'][number] {
+  return sensor.type === 'button'
+    ? { kind: 'reading_compare', sourceId: sensor.id, op: 'eq', value: true }
+    : sensor.type === 'dht' || sensor.type === 'dht11'
+      ? { kind: 'reading_compare', sourceId: sensor.id, sourceField: 'temperatureC', op: 'gte', value: 25 }
+      : { kind: 'reading_compare', sourceId: sensor.id, op: 'gt', value: 0 };
+}
+
+function setAutomation(
+  project: ProjectRecord,
+  index: number,
+  update: (automation: Automation) => Automation,
+  renderAfterUpdate = true,
+): void {
+  const automation = project.config.automations[index];
+  if (!automation) throw new Error('La regla que querés editar ya no existe.');
+  const automations = [...project.config.automations];
+  automations[index] = update(automation);
+  updateProject(project, { ...project.config, automations });
+  if (renderAfterUpdate) render();
+}
+
+function availableActionTargets(config: Config, type: Automation['actions'][number]['type']): Peripheral[] {
+  return config.peripherals.filter((peripheral) => {
+    if (type === 'set_led' || type === 'toggle_led') return peripheral.type === 'led';
+    if (type === 'set_servo') return peripheral.type === 'servo';
+    if (type === 'set_buzzer') return peripheral.type === 'buzzer';
+    if (type === 'play_melody') return peripheral.type === 'passive_buzzer';
+    return false;
+  });
+}
+
+function newAction(
+  type: Automation['actions'][number]['type'],
+  config: Config,
+): Automation['actions'][number] {
+  const target = availableActionTargets(config, type)[0];
+  if (type === 'delay') return { type, durationMs: 0 };
+  if (!target) throw new Error('Agregá al circuito un componente compatible con esta acción.');
+  if (type === 'set_led') return { type, targetId: target.id, state: true };
+  if (type === 'toggle_led') return { type, targetId: target.id };
+  if (type === 'set_servo') return { type, targetId: target.id, angle: 90 };
+  if (type === 'set_buzzer') return { type, targetId: target.id, state: true, durationMs: 1000 };
+  return { type: 'play_melody', targetId: target.id, rtttl: 'Aula:d=4,o=5,b=120:c,p,g' };
+}
+
+function automationControlChanged(
+  target: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
+): boolean {
+  const field = target.dataset.automationField;
+  if (!field) return false;
+  if (field === 'action-rtttl') {
+    try {
+      parseRtttlMelody(target.value);
+    } catch {
+      return true;
+    }
+  }
+  const project = currentProject();
+  const ruleIndex = Number(target.dataset.ruleIndex);
+  if (!project || !Number.isInteger(ruleIndex) || ruleIndex < 0) return true;
+  const actionIndex = Number(target.dataset.actionIndex);
+  const conditionIndex = Number(target.dataset.conditionIndex);
+  const renderAfterUpdate = field === 'trigger-source' ||
+    field === 'condition-source' ||
+    field === 'action-type';
+  setAutomation(project, ruleIndex, (automation) => {
+    if (field === 'name') return { ...automation, name: target.value };
+    if (field === 'enabled' && target instanceof HTMLInputElement) {
+      return { ...automation, enabled: target.checked };
+    }
+    if (field === 'trigger-source') {
+      const sensor = project.config.peripherals.find((item) => item.id === target.value && item.role === 'sensor');
+      if (!sensor) return automation;
+      const defaults = newCondition(sensor);
+      return { ...automation, trigger: { ...defaults, kind: 'reading_changed' } as Automation['trigger'] };
+    }
+    if (field === 'trigger-measurement') {
+      if (target.value !== 'temperatureC' && target.value !== 'humidityPct') return automation;
+      return { ...automation, trigger: { ...automation.trigger, sourceField: target.value } };
+    }
+    if (field === 'trigger-op') {
+      const op = target.value as Automation['trigger']['op'];
+      const trigger = typeof automation.trigger.value === 'boolean'
+        ? { ...automation.trigger, op: op as 'eq' | 'neq' }
+        : { ...automation.trigger, op };
+      return { ...automation, trigger };
+    }
+    if (field === 'trigger-value') {
+      const sensor = project.config.peripherals.find((item) => item.id === automation.trigger.sourceId);
+      const value = sensor?.type === 'button' ? target.value === 'true' : Number(target.value);
+      return { ...automation, trigger: { ...automation.trigger, value } as Automation['trigger'] };
+    }
+    if (field.startsWith('condition-') && Number.isInteger(conditionIndex)) {
+      const conditions = [...automation.conditions];
+      let condition = conditions[conditionIndex];
+      if (!condition) return automation;
+      if (field === 'condition-source') {
+        const sensor = project.config.peripherals.find((item) => item.id === target.value && item.role === 'sensor');
+        if (!sensor) return automation;
+        condition = newCondition(sensor);
+      } else if (field === 'condition-measurement') {
+        if (condition.kind !== 'reading_compare' ||
+            (target.value !== 'temperatureC' && target.value !== 'humidityPct')) return automation;
+        condition = { ...condition, sourceField: target.value };
+      } else if (field === 'condition-op') {
+        if (condition.kind !== 'reading_compare') return automation;
+        condition = { ...condition, op: target.value as typeof condition.op };
+      } else if (field === 'condition-value') {
+        const sensor = project.config.peripherals.find((item) => item.id === condition.sourceId);
+        const value = sensor?.type === 'button' ? target.value === 'true' : Number(target.value);
+        if (condition.kind === 'state_eq') condition = { ...condition, value };
+        else condition = { ...condition, value };
+      }
+      conditions[conditionIndex] = condition;
+      return { ...automation, conditions };
+    }
+    if (field.startsWith('action-') && Number.isInteger(actionIndex)) {
+      const actions = [...automation.actions];
+      let action = actions[actionIndex];
+      if (!action) return automation;
+      if (field === 'action-type') {
+        const type = target.value as Automation['actions'][number]['type'];
+        action = newAction(type, project.config);
+      } else if (field === 'action-target' && 'targetId' in action) {
+        action = { ...action, targetId: target.value } as Automation['actions'][number];
+      } else if (field === 'action-state' && target instanceof HTMLInputElement &&
+          (action.type === 'set_led' || action.type === 'set_buzzer')) {
+        action = { ...action, state: target.checked };
+      } else if (field === 'action-angle' && action.type === 'set_servo') {
+        action = { ...action, angle: Number(target.value) };
+      } else if (field === 'action-duration') {
+        if (action.type === 'delay') action = { ...action, durationMs: Number(target.value) };
+        else if (action.type === 'set_buzzer') action = { ...action, durationMs: Number(target.value) };
+      } else if (field === 'action-rtttl' && action.type === 'play_melody') {
+        action = { ...action, rtttl: target.value };
+      }
+      actions[actionIndex] = action;
+      return { ...automation, actions };
+    }
+    return automation;
+  }, renderAfterUpdate);
+  return true;
 }
 
 function updateProject(
@@ -555,9 +720,7 @@ function removeCircuitComponent(peripheralId: string): void {
   const peripheral = project.config.peripherals.find((item) => item.id === peripheralId);
   if (!peripheral) return;
   const matchingAutomation = project.config.automations.some((automation) =>
-    (automation.trigger.kind === 'reading_changed' && automation.trigger.sourceId === peripheralId) ||
-    automation.conditions.some((condition) => condition.sourceId === peripheralId) ||
-    automation.actions.some((action) => 'targetId' in action && action.targetId === peripheralId));
+    automationReferencesPeripheral(automation, peripheralId));
   const message = matchingAutomation
     ? `¿Quitar ${peripheral.name} y la regla que lo usa?`
     : `¿Quitar ${peripheral.name} del tablero?`;
@@ -569,7 +732,8 @@ function removeCircuitComponent(peripheralId: string): void {
   updateProject(project, {
     ...project.config,
     peripherals: project.config.peripherals.filter((item) => item.id !== peripheral.id),
-    automations: matchingAutomation ? [] : project.config.automations,
+    automations: project.config.automations.filter((automation) =>
+      !automationReferencesPeripheral(automation, peripheralId)),
   }, editorLayout);
   selectedWirePeripheral = undefined;
   feedback = `${peripheral.name} quitado del tablero.`;
@@ -1059,38 +1223,183 @@ function runtimeStatusMarkup(): string {
 }
 
 function automationMarkup(project: ProjectRecord): string {
-  const automation = project.config.automations[0];
-  const hasCircuit = project.config.peripherals.some((item) => item.type === 'button') &&
-    project.config.peripherals.some((item) => item.type === 'led');
-  if (!hasCircuit) {
-    return `
-      <p class="eyebrow">Automatizaciones</p><h2>¿Qué querés que haga tu circuito?</h2>
-      <p class="muted">Agregá un botón y un LED en Circuito para crear la regla sugerida.</p>
-      <div class="action-line"><button data-action="go-circuit">Ir a Circuito</button></div>`;
-  }
-  if (!automation) {
-    return `
-      <p class="eyebrow">Automatizaciones</p>
-      <h2>Inventá una regla</h2>
-      <p class="muted">Las automatizaciones son opcionales. Si querés, agregá una regla para que el proyecto reaccione al botón.</p>
-      <div class="rule-card">
-        <div class="rule-part"><span class="eyebrow">CUANDO</span><strong>Se presiona el botón</strong></div>
-        <div class="rule-arrow" aria-hidden="true">→</div>
-        <div class="rule-part"><span class="eyebrow">HACER</span><strong>Alternar el LED</strong></div>
+  const sensors = project.config.peripherals.filter((item) => item.role === 'sensor');
+  const optionMarkup = (items: Peripheral[], selectedId: string): string => items.map((item) =>
+    `<option value="${escapeHtml(item.id)}" ${item.id === selectedId ? 'selected' : ''}>${escapeHtml(item.name)}</option>`,
+  ).join('');
+  const sourceFieldMarkup = (sourceId: string, selectedField?: 'temperatureC' | 'humidityPct'): string => {
+    const source = project.config.peripherals.find((item) => item.id === sourceId);
+    if (source?.type !== 'dht' && source?.type !== 'dht11') return '';
+    return `<label>Medición
+      <select data-automation-field="measurement">
+        <option value="temperatureC" ${selectedField === 'temperatureC' ? 'selected' : ''}>Temperatura (°C)</option>
+        <option value="humidityPct" ${selectedField === 'humidityPct' ? 'selected' : ''}>Humedad (%RH)</option>
+      </select>
+    </label>`;
+  };
+  const compareMarkup = (
+    value: number | boolean,
+    op: Automation['trigger']['op'],
+    isBoolean: boolean,
+    fieldName: string,
+    label: string,
+  ): string => `
+    <label>${label}
+      <select data-automation-field="${fieldName}-op" aria-label="${label}: comparación">
+        ${(isBoolean ? [['eq', 'es igual a'], ['neq', 'es distinto de']] : [
+          ['lt', 'menor que'], ['lte', 'menor o igual que'], ['gt', 'mayor que'],
+          ['gte', 'mayor o igual que'], ['eq', 'igual a'], ['neq', 'distinto de'],
+        ]).map(([operator, text]) => `<option value="${operator}" ${operator === op ? 'selected' : ''}>${text}</option>`).join('')}
+      </select>
+    </label>
+    <label>Valor
+      ${isBoolean
+        ? `<select data-automation-field="${fieldName}-value" aria-label="${label}: valor">
+            <option value="true" ${value === true ? 'selected' : ''}>Presionado / verdadero</option>
+            <option value="false" ${value === false ? 'selected' : ''}>Suelto / falso</option>
+          </select>`
+        : `<input type="number" step="any" data-automation-field="${fieldName}-value" aria-label="${label}: valor" value="${value}" />`}
+    </label>`;
+  const conditionMarkup = (condition: Automation['conditions'][number], ruleIndex: number, conditionIndex: number): string => {
+    const source = project.config.peripherals.find((item) => item.id === condition.sourceId);
+    const isBoolean = source?.type === 'button';
+    const value = condition.kind === 'state_eq' ? condition.value : condition.value;
+    const op = condition.kind === 'state_eq' ? 'eq' : condition.op;
+    return `<div class="rule-part automation-condition" data-rule-index="${ruleIndex}" data-testid="automation-condition-${ruleIndex}-${conditionIndex}">
+      <div class="component-widget-heading"><strong>Y además</strong>
+        <button class="secondary component-remove" type="button" data-action="remove-rule-condition" data-rule-index="${ruleIndex}" data-condition-index="${conditionIndex}" aria-label="Quitar condición ${conditionIndex + 1}">Quitar</button>
       </div>
-      <div class="action-line"><button class="primary" data-action="add-automation">Agregar esta automatización</button><button class="secondary" data-action="go-circuit">Circuito</button></div>`;
-  }
+      <label>Sensor
+        <select data-automation-field="condition-source" data-rule-index="${ruleIndex}" data-condition-index="${conditionIndex}" aria-label="Condición ${conditionIndex + 1}: sensor">
+          ${optionMarkup(sensors, condition.sourceId)}
+        </select>
+      </label>
+      ${condition.kind === 'reading_compare' ? sourceFieldMarkup(condition.sourceId, condition.sourceField)
+        .replace('data-automation-field="measurement"', `data-automation-field="condition-measurement" data-rule-index="${ruleIndex}" data-condition-index="${conditionIndex}"`) : ''}
+      ${compareMarkup(value, op, isBoolean || typeof value === 'boolean', `condition-${conditionIndex}`, 'Comparación')
+        .replaceAll(`data-automation-field="condition-${conditionIndex}-op"`, `data-automation-field="condition-op" data-rule-index="${ruleIndex}" data-condition-index="${conditionIndex}"`)
+        .replaceAll(`data-automation-field="condition-${conditionIndex}-value"`, `data-automation-field="condition-value" data-rule-index="${ruleIndex}" data-condition-index="${conditionIndex}"`)}
+    </div>`;
+  };
+  const actionMarkup = (action: Automation['actions'][number], ruleIndex: number, actionIndex: number, actionCount: number): string => {
+    const targetTypes: Record<Automation['actions'][number]['type'], string> = {
+      set_led: 'LED',
+      toggle_led: 'LED',
+      set_servo: 'Servo',
+      set_buzzer: 'Zumbador activo',
+      play_melody: 'Zumbador pasivo',
+      delay: 'Esperar',
+    };
+    const compatibleTargets = availableActionTargets(project.config, action.type);
+    const actionControls = action.type === 'delay'
+      ? `<label>Duración (ms)
+          <input type="number" min="0" max="60000" step="1" data-automation-field="action-duration" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" value="${action.durationMs}" aria-label="Acción ${actionIndex + 1}: duración de espera en milisegundos" />
+        </label>`
+      : `
+        <label>${action.type === 'set_buzzer' ? 'Zumbador activo' : targetTypes[action.type]}
+          <select data-automation-field="action-target" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" aria-label="Acción ${actionIndex + 1}: componente">
+            ${optionMarkup(compatibleTargets, action.targetId)}
+          </select>
+        </label>
+        ${action.type === 'set_led'
+          ? `<label><span><input type="checkbox" data-automation-field="action-state" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" ${action.state ? 'checked' : ''} /> Encender LED</span></label>`
+          : action.type === 'set_servo'
+            ? `<label>Ángulo (°)
+                <input type="number" min="0" max="180" step="1" data-automation-field="action-angle" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" value="${action.angle}" aria-label="Acción ${actionIndex + 1}: ángulo del servo" />
+              </label>`
+            : action.type === 'set_buzzer'
+              ? `<label><span><input type="checkbox" data-automation-field="action-state" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" ${action.state ? 'checked' : ''} /> Activar zumbador</span></label>
+                <label>Duración (ms)
+                  <input type="number" min="50" max="5000" step="1" data-automation-field="action-duration" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" value="${action.durationMs ?? 1000}" aria-label="Acción ${actionIndex + 1}: duración del zumbador en milisegundos" />
+                </label>`
+              : action.type === 'play_melody'
+                ? (() => {
+                    let melodyError = '';
+                    try {
+                      parseRtttlMelody(action.rtttl);
+                    } catch {
+                      melodyError = 'Formato RTTTL inválido o fuera de los límites.';
+                    }
+                    return `<label>Melodía RTTTL
+                      <textarea rows="2" maxlength="${MAX_RTTTL_CHARS}" data-automation-field="action-rtttl" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" aria-label="Acción ${actionIndex + 1}: melodía RTTTL" aria-invalid="${Boolean(melodyError)}">${escapeHtml(action.rtttl)}</textarea>
+                      <small class="rtttl-validation ${melodyError ? 'error' : 'muted'}" ${melodyError ? 'role="alert"' : ''}>${melodyError || `Hasta ${MAX_RTTTL_CHARS} caracteres, ${MAX_RTTTL_NOTES} notas y ${MAX_RTTTL_DURATION_MS / 1000} s de duración.`}</small>
+                    </label>`;
+                  })()
+                : ''}`;
+    return `<div class="rule-part automation-action" data-testid="automation-action-${ruleIndex}-${actionIndex}">
+      <div class="component-widget-heading">
+        <strong>Hacer · ${actionIndex + 1}</strong>
+        <div class="component-widget-actions">
+          <button class="secondary component-remove" type="button" data-action="move-rule-action" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" data-direction="-1" aria-label="Subir acción ${actionIndex + 1}" ${actionIndex === 0 ? 'disabled' : ''}>↑</button>
+          <button class="secondary component-remove" type="button" data-action="move-rule-action" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" data-direction="1" aria-label="Bajar acción ${actionIndex + 1}" ${actionIndex === actionCount - 1 ? 'disabled' : ''}>↓</button>
+          <button class="secondary component-remove" type="button" data-action="remove-rule-action" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" aria-label="Quitar acción ${actionIndex + 1}" ${actionCount === 1 ? 'disabled' : ''}>Quitar</button>
+        </div>
+      </div>
+      <label>Acción
+        <select data-automation-field="action-type" data-rule-index="${ruleIndex}" data-action-index="${actionIndex}" aria-label="Acción ${actionIndex + 1}: tipo">
+          ${(['set_led', 'toggle_led', 'set_servo', 'set_buzzer', 'play_melody', 'delay'] as const)
+            .filter((type) => type === 'delay' || availableActionTargets(project.config, type).length > 0)
+            .map((type) => `<option value="${type}" ${type === action.type ? 'selected' : ''}>${targetTypes[type]}</option>`).join('')}
+        </select>
+      </label>
+      ${actionControls}
+    </div>`;
+  };
+  const addRuleButton = `<button class="primary" data-action="add-automation" ${sensors.length === 0 || project.config.automations.length >= MAX_AUTOMATIONS ? 'disabled' : ''}>Agregar regla</button>`;
   return `
     <p class="eyebrow">Automatizaciones</p>
-    <h2>Inventá una regla</h2>
-    <p class="muted">Completá la idea: qué evento ocurre y qué debería hacer el proyecto.</p>
-    <div class="rule-card">
-      <div class="rule-part"><span class="eyebrow">CUANDO</span><strong>Se presiona el botón</strong><span class="muted">Una pulsación estable (50 ms)</span></div>
-      <div class="rule-arrow" aria-hidden="true">→</div>
-      <div class="rule-part"><span class="eyebrow">HACER</span><strong>Alternar el LED</strong><span class="muted">Encendido ↔ apagado</span></div>
+    <h2>Reglas del circuito</h2>
+    <p class="muted">Elegí un sensor para iniciar cada regla, sumá condiciones que deben cumplirse todas y ordená las acciones.</p>
+    ${sensors.length === 0 ? '<p class="hint">Agregá al menos un sensor en Circuito para crear reglas.</p>' : ''}
+    <div class="component-state-widgets automation-rule-list">
+      ${project.config.automations.map((automation, ruleIndex) => {
+        const triggerSensor = project.config.peripherals.find((item) => item.id === automation.trigger.sourceId);
+        const triggerBoolean = triggerSensor?.type === 'button';
+        const triggerValue = automation.trigger.value;
+        const actions = automation.actions;
+        return `<article class="component-state-widget automation-rule" data-testid="automation-card-${escapeHtml(automation.id)}">
+          <header class="component-widget-heading">
+            <label>Nombre de la regla
+              <input maxlength="60" data-automation-field="name" data-rule-index="${ruleIndex}" value="${escapeHtml(automation.name)}" aria-label="Nombre de la regla ${ruleIndex + 1}" />
+            </label>
+            <label><span><input type="checkbox" data-automation-field="enabled" data-rule-index="${ruleIndex}" ${automation.enabled ? 'checked' : ''} /> Activada</span></label>
+            <button class="secondary component-remove" type="button" data-action="remove-automation" data-rule-index="${ruleIndex}" aria-label="Quitar regla ${ruleIndex + 1}">Quitar regla</button>
+          </header>
+          <div class="rule-part automation-trigger">
+            <span class="eyebrow">CUANDO</span>
+            <label>Sensor
+              <select data-automation-field="trigger-source" data-rule-index="${ruleIndex}" aria-label="Regla ${ruleIndex + 1}: sensor de inicio">
+                ${optionMarkup(sensors, automation.trigger.sourceId)}
+              </select>
+            </label>
+            ${sourceFieldMarkup(automation.trigger.sourceId, automation.trigger.sourceField)
+              .replace('data-automation-field="measurement"', `data-automation-field="trigger-measurement" data-rule-index="${ruleIndex}"`)}
+            ${compareMarkup(triggerValue, automation.trigger.op, triggerBoolean || typeof triggerValue === 'boolean', 'trigger', 'Lectura')
+              .replaceAll('data-automation-field="trigger-op"', `data-automation-field="trigger-op" data-rule-index="${ruleIndex}"`)
+              .replaceAll('data-automation-field="trigger-value"', `data-automation-field="trigger-value" data-rule-index="${ruleIndex}"`)}
+          </div>
+          ${automation.conditions.length
+            ? `<div class="automation-conditions"><span class="eyebrow">Y TAMBIÉN (TODAS)</span>
+                ${automation.conditions.map((condition, conditionIndex) => conditionMarkup(condition, ruleIndex, conditionIndex)).join('')}
+              </div>`
+            : ''}
+          <div class="action-line">
+            <button class="secondary" type="button" data-action="add-rule-condition" data-rule-index="${ruleIndex}" ${sensors.length === 0 ? 'disabled' : ''}>Agregar condición AND</button>
+          </div>
+          <div class="automation-actions"><span class="eyebrow">HACER EN ORDEN</span>
+            ${actions.map((action, actionIndex) => actionMarkup(action, ruleIndex, actionIndex, actions.length)).join('')}
+            <div class="component-widget-actions">
+              ${(['set_led', 'toggle_led', 'set_servo', 'set_buzzer', 'play_melody', 'delay'] as const)
+                .filter((type) => type === 'delay' || availableActionTargets(project.config, type).length > 0)
+                .map((type) => `<button class="secondary" type="button" data-action="add-rule-action" data-rule-index="${ruleIndex}" data-action-type="${type}">Agregar ${type === 'set_led' ? 'acción LED' : type === 'toggle_led' ? 'alternar LED' : type === 'set_servo' ? 'movimiento de servo' : type === 'set_buzzer' ? 'zumbador activo' : type === 'play_melody' ? 'melodía RTTTL' : 'espera'}</button>`).join('')}
+            </div>
+          </div>
+        </article>`;
+      }).join('')}
     </div>
-    <label class="hint"><span><input data-field="rule-enabled" type="checkbox" ${automation.enabled ? 'checked' : ''} style="width:auto;margin-right:8px" /> Activar esta regla cuando inicie el proyecto</span></label>
-    <div class="action-line"><button class="secondary" data-action="go-circuit">Volver a Circuito</button></div>`;
+    ${project.config.automations.length >= MAX_AUTOMATIONS
+      ? `<p class="hint">El proyecto admite hasta ${MAX_AUTOMATIONS} reglas.</p>` : ''}
+    <div class="action-line">${addRuleButton}<button class="secondary" data-action="go-circuit">Volver a Circuito</button></div>`;
 }
 
 function projectStatusMarkup(project: ProjectRecord): string {
@@ -2381,6 +2690,64 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       updateProject(project, addAutomation(project.config));
       tab = 'automation';
       render();
+    } else if (action === 'remove-automation') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      if (!project || !Number.isInteger(ruleIndex) || !project.config.automations[ruleIndex]) return;
+      updateProject(project, {
+        ...project.config,
+        automations: project.config.automations.filter((_, index) => index !== ruleIndex),
+      });
+      render();
+    } else if (action === 'add-rule-condition') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      const sensor = project?.config.peripherals.find((item) => item.role === 'sensor');
+      if (!project || !sensor) throw new Error('Agregá un sensor antes de sumar condiciones.');
+      setAutomation(project, ruleIndex, (automation) => ({
+        ...automation,
+        conditions: [...automation.conditions, newCondition(sensor)],
+      }));
+    } else if (action === 'remove-rule-condition') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      const conditionIndex = Number(button.dataset.conditionIndex);
+      if (!project) return;
+      setAutomation(project, ruleIndex, (automation) => ({
+        ...automation,
+        conditions: automation.conditions.filter((_, index) => index !== conditionIndex),
+      }));
+    } else if (action === 'add-rule-action') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      const selectedType = button.dataset.actionType;
+      if (!project || !selectedType) return;
+      setAutomation(project, ruleIndex, (automation) => ({
+        ...automation,
+        actions: [...automation.actions, newAction(selectedType as Automation['actions'][number]['type'], project.config)],
+      }));
+    } else if (action === 'remove-rule-action') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      const actionIndex = Number(button.dataset.actionIndex);
+      if (!project) return;
+      setAutomation(project, ruleIndex, (automation) => ({
+        ...automation,
+        actions: automation.actions.filter((_, index) => index !== actionIndex),
+      }));
+    } else if (action === 'move-rule-action') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      const actionIndex = Number(button.dataset.actionIndex);
+      const direction = Number(button.dataset.direction);
+      if (!project) return;
+      setAutomation(project, ruleIndex, (automation) => {
+        const destination = actionIndex + direction;
+        if (!automation.actions[actionIndex] || !automation.actions[destination]) return automation;
+        const actions = [...automation.actions];
+        [actions[actionIndex], actions[destination]] = [actions[destination], actions[actionIndex]];
+        return { ...automation, actions };
+      });
     } else if (action === 'connect-usb') {
       flashPort = undefined;
       if (connected) {
@@ -2624,6 +2991,23 @@ async function setServoAngle(id: string, angle: number): Promise<void> {
 
 root.addEventListener('input', (event) => {
   const target = event.target;
+  if (target instanceof HTMLTextAreaElement && target.dataset.automationField === 'action-rtttl') {
+    const hint = target.closest('label')?.querySelector<HTMLElement>('.rtttl-validation');
+    let message = '';
+    try {
+      parseRtttlMelody(target.value);
+    } catch {
+      message = 'Formato RTTTL inválido o fuera de los límites.';
+    }
+    target.setAttribute('aria-invalid', String(Boolean(message)));
+    if (hint) {
+      hint.textContent = message || `Hasta ${MAX_RTTTL_CHARS} caracteres, ${MAX_RTTTL_NOTES} notas y ${MAX_RTTTL_DURATION_MS / 1000} s de duración.`;
+      hint.className = `rtttl-validation ${message ? 'error' : 'muted'}`;
+      if (message) hint.setAttribute('role', 'alert');
+      else hint.removeAttribute('role');
+    }
+    return;
+  }
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'ssid') {
     wifiSsid = target.value;
     return;
@@ -2840,7 +3224,7 @@ root.addEventListener('pointercancel', () => {
 
 root.addEventListener('change', async (event) => {
   const target = event.target;
-  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement)) return;
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'open-network') {
     wifiOpenNetwork = target.checked;
     if (wifiOpenNetwork) wifiPassword = '';
@@ -2848,6 +3232,7 @@ root.addEventListener('change', async (event) => {
     return;
   }
   try {
+    if (automationControlChanged(target)) return;
     const project = currentProject();
     if (target.dataset.field === 'project-board-profile' && project) {
       if (!isBoardProfileId(target.value)) throw new Error('El perfil de placa seleccionado no es válido.');

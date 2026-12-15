@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { BoardProfileId } from '@aulabot/schema';
+import type { BoardProfileId, Peripheral } from '@aulabot/schema';
 import type { ProjectRecord } from '../projects/ProjectStore';
 import {
   estimateExternalLoad,
@@ -50,6 +50,76 @@ describe('renderCircuitEditor board profiles', () => {
     expect(markup).toContain('data-board-profile="esp32-c6-devkitc-1-v1-2"');
     expect(markup.match(/class="gpio-pin board-header-pin/g)).toHaveLength(9);
     expect(gpios.slice(0, 13)).toEqual([4, 5, 6, 7, 0, 1, 8, 10, 11, 2, 3, 16, 17]);
+  });
+});
+
+describe('renderCircuitEditor component leads', () => {
+  const cases: Array<{
+    type: Peripheral['type'];
+    pins: Record<string, number>;
+    signalRoles: Array<{ role: string; color: string }>;
+    groundColor: string;
+  }> = [
+    { type: 'button', pins: { signal: 4 }, signalRoles: [{ role: 'signal', color: '#f4c95d' }], groundColor: '#000000' },
+    { type: 'led', pins: { signal: 25 }, signalRoles: [{ role: 'anode', color: '#e53935' }], groundColor: '#000000' },
+    { type: 'buzzer', pins: { signal: 26 }, signalRoles: [{ role: 'signal', color: '#e53935' }], groundColor: '#000000' },
+    { type: 'passive_buzzer', pins: { signal: 27 }, signalRoles: [{ role: 'signal', color: '#e53935' }], groundColor: '#000000' },
+    { type: 'servo', pins: { signal: 18 }, signalRoles: [{ role: 'signal', color: '#f57c00' }], groundColor: '#795548' },
+    {
+      type: 'ultrasonic',
+      pins: { trig: 5, echo: 19 },
+      signalRoles: [{ role: 'trig', color: '#f4c95d' }, { role: 'echo', color: '#43a047' }],
+      groundColor: '#000000',
+    },
+    { type: 'potentiometer', pins: { signal: 32 }, signalRoles: [{ role: 'signal', color: '#f4c95d' }], groundColor: '#000000' },
+    { type: 'photoresistor', pins: { signal: 33 }, signalRoles: [{ role: 'signal', color: '#f4c95d' }], groundColor: '#000000' },
+    { type: 'dht', pins: { signal: 16 }, signalRoles: [{ role: 'signal', color: '#f4c95d' }], groundColor: '#000000' },
+    { type: 'dht11', pins: { signal: 17 }, signalRoles: [{ role: 'signal', color: '#f4c95d' }], groundColor: '#000000' },
+  ];
+
+  it.each(cases)('renders the standard leads for $type', ({ type, pins, signalRoles, groundColor }) => {
+    const record = project('esp32-devkitc-v4');
+    record.config.peripherals = [{
+      id: 'component',
+      name: 'Componente',
+      type,
+      role: type === 'servo' || type === 'led' || type.includes('buzzer') ? 'actuator' : 'sensor',
+      pins,
+      config: {},
+    }];
+    const markup = renderCircuitEditor(record, state, undefined);
+    const leads = Array.from(
+      markup.matchAll(/<circle class="component-terminal ([^"]+)"([\s\S]*?)\/>/g),
+      ([, classNames, attributes]) => ({
+        classNames,
+        kind: attributes.match(/data-lead-kind="([^"]+)"/)?.[1],
+        role: attributes.match(/data-lead-role="([^"]+)"/)?.[1],
+        color: attributes.match(/data-lead-color="([^"]+)"/)?.[1],
+        attributes,
+      }),
+    );
+    const powerLeads = leads.filter((lead) => lead.kind === 'power');
+    const signalLeads = leads.filter((lead) => lead.kind === 'signal');
+
+    expect(leads).toHaveLength(signalRoles.length + 2);
+    expect(powerLeads.map(({ role, color }) => ({ role, color }))).toEqual([
+      { role: 'vcc', color: '#e53935' },
+      { role: 'ground', color: groundColor },
+    ]);
+    expect(signalLeads.map(({ role, color }) => ({ role, color }))).toEqual(signalRoles);
+    expect(signalLeads.every(({ attributes }) =>
+      attributes.includes('data-wire-from="component"') &&
+      attributes.includes('tabindex="0"') &&
+      attributes.includes('role="button"'),
+    )).toBe(true);
+    expect(powerLeads.every(({ classNames, attributes }) =>
+      classNames.includes('fixed-terminal') &&
+      attributes.includes('pointer-events="none"') &&
+      !attributes.includes('data-wire-from=') &&
+      !attributes.includes('data-gpio=') &&
+      !attributes.includes('tabindex=') &&
+      !attributes.includes('role="button"'),
+    )).toBe(true);
   });
 });
 

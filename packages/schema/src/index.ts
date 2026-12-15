@@ -1,5 +1,17 @@
 import { z } from 'zod';
 import {
+  MAX_RTTTL_CHARS,
+  parseRtttlMelody,
+} from './rtttl';
+
+export {
+  MAX_RTTTL_CHARS,
+  MAX_RTTTL_DURATION_MS,
+  MAX_RTTTL_NOTES,
+  parseRtttlMelody,
+} from './rtttl';
+export type { RtttlNote } from './rtttl';
+import {
   DEFAULT_BOARD_PROFILE_ID,
   getBoardProfile,
   type BoardProfileId,
@@ -81,28 +93,46 @@ const readingChangedTrigger = z.union([
   z.object({
     kind: z.literal('reading_changed'),
     sourceId: id,
+    sourceField: z.enum(['temperatureC', 'humidityPct']).optional(),
     op,
     value: z.number(),
   }),
   z.object({
     kind: z.literal('reading_changed'),
     sourceId: id,
+    sourceField: z.enum(['temperatureC', 'humidityPct']).optional(),
     op: z.enum(['eq', 'neq']),
     value: z.boolean(),
   }),
 ]);
+
+const readingCondition = z.object({
+  kind: z.literal('reading_compare'),
+  sourceId: id,
+  sourceField: z.enum(['temperatureC', 'humidityPct']).optional(),
+  op,
+  value: z.union([z.boolean(), z.number()]),
+});
+
+const melodyText = z.string().max(MAX_RTTTL_CHARS).superRefine((value, context) => {
+  try {
+    parseRtttlMelody(value);
+  } catch {
+    context.addIssue({ code: 'custom', message: 'Formato RTTTL inválido o fuera de los límites.' });
+  }
+});
 
 export const automationSchema = z.object({
   id,
   name: z.string().min(1).max(60),
   enabled: z.boolean(),
   authoringMode: z.enum(['form', 'blocks', 'code']),
-  trigger: z.union([
-    readingChangedTrigger,
-    z.object({ kind: z.literal('every_ms'), periodMs: z.number().int().min(50) }),
-  ]),
+  trigger: readingChangedTrigger,
   conditions: z
-    .array(z.object({ kind: z.literal('state_eq'), sourceId: id, value: z.union([z.boolean(), z.number()]) }))
+    .array(z.union([
+      z.object({ kind: z.literal('state_eq'), sourceId: id, value: z.union([z.boolean(), z.number()]) }),
+      readingCondition,
+    ]))
     .default([]),
   actions: z
     .array(
@@ -110,7 +140,13 @@ export const automationSchema = z.object({
         z.object({ type: z.literal('set_led'), targetId: id, state: z.boolean() }),
         z.object({ type: z.literal('toggle_led'), targetId: id }),
         z.object({ type: z.literal('set_servo'), targetId: id, angle: z.number().min(0).max(180) }),
-        z.object({ type: z.literal('set_buzzer'), targetId: id, state: z.boolean() }),
+        z.object({
+          type: z.literal('set_buzzer'),
+          targetId: id,
+          state: z.boolean(),
+          durationMs: z.number().int().min(50).max(5000).optional(),
+        }),
+        z.object({ type: z.literal('play_melody'), targetId: id, rtttl: melodyText }),
         z.object({ type: z.literal('delay'), durationMs: z.number().int().min(0).max(60000) }),
       ]),
     )
@@ -225,7 +261,68 @@ export function validateConfig(
         issues.push({ path: `automations.${i}.trigger.value`, message: 'Los valores booleanos requieren un botón' });
       }
     }
-    a.conditions.forEach((c) => refs.push(c.sourceId));
+    if (a.trigger.kind === 'reading_changed') {
+      const source = peripheralsById.get(a.trigger.sourceId);
+      const isDht = source?.type === 'dht' || source?.type === 'dht11';
+      if (source && (
+        (isDht && a.trigger.sourceField !== 'temperatureC' &&
+          a.trigger.sourceField !== 'humidityPct') ||
+        (!isDht && a.trigger.sourceField !== undefined)
+      )) {
+        issues.push({
+          path: `automations.${i}.trigger.sourceField`,
+          message: 'Seleccioná una medición válida para este componente.',
+        });
+      }
+    }
+    a.conditions.forEach((c, conditionIndex) => {
+      refs.push(c.sourceId);
+      const source = peripheralsById.get(c.sourceId);
+      if (source && source.role !== 'sensor') {
+        issues.push({
+          path: `automations.${i}.conditions.${conditionIndex}.sourceId`,
+          message: 'Las condiciones deben referirse a sensores del proyecto.',
+        });
+      }
+      if (source && c.kind === 'reading_compare') {
+        const isDht = source.type === 'dht' || source.type === 'dht11';
+        if (
+          (isDht && c.sourceField !== 'temperatureC' && c.sourceField !== 'humidityPct') ||
+          (!isDht && c.sourceField !== undefined)
+        ) {
+          issues.push({
+            path: `automations.${i}.conditions.${conditionIndex}.sourceField`,
+            message: 'Seleccioná una medición válida para este componente.',
+          });
+        }
+        const validValue = source.type === 'button'
+          ? typeof c.value === 'boolean' && (c.op === 'eq' || c.op === 'neq')
+          : typeof c.value === 'number';
+        if (!validValue) {
+          issues.push({
+            path: `automations.${i}.conditions.${conditionIndex}`,
+            message: 'El tipo de comparación debe coincidir con la lectura del sensor.',
+          });
+        }
+      }
+    });
+    a.actions.forEach((act, actionIndex) => {
+      if (act.type === 'delay' || act.type === 'toggle_led') return;
+      const target = peripheralsById.get(act.targetId);
+      const validTarget = act.type === 'set_led'
+        ? target?.type === 'led'
+        : act.type === 'set_servo'
+          ? target?.type === 'servo'
+          : act.type === 'play_melody'
+            ? target?.type === 'passive_buzzer'
+            : target?.type === 'buzzer' || target?.type === 'passive_buzzer';
+      if (target && !validTarget) {
+        issues.push({
+          path: `automations.${i}.actions.${actionIndex}.targetId`,
+          message: 'El tipo de componente no es compatible con esta acción.',
+        });
+      }
+    });
     a.actions.forEach((act, actionIndex) => {
       if (!('targetId' in act)) return;
       refs.push(act.targetId);
