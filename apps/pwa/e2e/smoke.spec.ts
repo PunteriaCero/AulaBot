@@ -45,8 +45,8 @@ async function connectTestBoard(
   }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce });
 }
 
-async function connectOutdatedBoard(page: Page): Promise<void> {
-  await page.evaluate(async () => {
+async function connectOutdatedBoard(page: Page, boardProfileId: string | undefined = 'esp32-devkitc-v4'): Promise<void> {
+  await page.evaluate(async (reportedBoardProfileId) => {
     const w = window as any;
     const outdatedBoard = new w.__aulabot.VirtualSerialTransport((line: string) => {
       const request = JSON.parse(line);
@@ -56,6 +56,8 @@ async function connectOutdatedBoard(page: Page): Promise<void> {
           ok: true,
           fw: '0.0.1',
           schemaVersion: '1.0',
+          chipFamily: 'ESP32',
+          ...(reportedBoardProfileId === undefined ? {} : { boardProfileId: reportedBoardProfileId }),
           storageReady: true,
           configLoaded: false,
           safeMode: true,
@@ -65,7 +67,7 @@ async function connectOutdatedBoard(page: Page): Promise<void> {
       return '{"ok":false,"error":"unknown_cmd"}';
     });
     await w.__aulabot.useVirtual(outdatedBoard);
-  });
+  }, boardProfileId);
 }
 
 async function addButtonAndLed(page: Page): Promise<void> {
@@ -176,6 +178,45 @@ test('deshabilita la configuración Wi-Fi si el firmware está desactualizado', 
   const wifiButton = page.getByTestId('open-wifi');
   await expect(wifiButton).toBeDisabled();
   await expect(wifiButton).toHaveAttribute('title', 'Actualizá el firmware para configurar Wi-Fi');
+});
+
+test('avisa del firmware desactualizado y permite abrir la pantalla de actualización', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectOutdatedBoard(page, undefined);
+
+  const alert = page.getByTestId('firmware-update-alert');
+  await expect(alert).toBeVisible();
+  await page.getByTestId('firmware-update-alert-action').click();
+  await expect(page.getByTestId('firmware-screen')).toBeVisible();
+  await expect(page.getByTestId('flash-firmware')).toHaveText('Actualizar firmware');
+
+  await page.getByTestId('dismiss-firmware-update-alert').click();
+  await expect(alert).toHaveCount(0);
+  await page.getByTestId('connect-usb').click();
+  await connectOutdatedBoard(page, undefined);
+  await expect(alert).toBeVisible();
+});
+
+test('no muestra el aviso de actualización si el perfil reportado es incompatible', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectOutdatedBoard(page, 'invalid-profile-id');
+
+  await expect(page.getByTestId('firmware-update-alert')).toHaveCount(0);
+  await page.getByTestId('open-firmware').click();
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
+});
+
+test('permite reflashear firmware compatible desde la pantalla Firmware', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+
+  await page.getByTestId('open-firmware').click();
+  await expect(page.getByTestId('firmware-screen')).toBeVisible();
+  await expect(page.getByTestId('flash-firmware')).toHaveText('Reflashear firmware');
+  await expect(page.getByTestId('firmware-update-alert')).toHaveCount(0);
 });
 
 test('elige el perfil del dispositivo en Firmware y requiere alinear proyectos existentes', async ({ page }) => {
@@ -630,7 +671,10 @@ test('descarga diagnósticos tras un error e incluye comunicación reciente', as
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await expect(page.getByText('No se pudo mover el servo (busy).')).toBeVisible();
-  await expect(page.getByTestId('download-diagnostics')).toBeVisible();
+  await expect(page.getByTestId('download-diagnostics')).toHaveCount(0);
+  await expect(
+    page.getByText(/Al pulsar «Reportar error», se descargará el informe JSON y se abrirá GitHub/),
+  ).toBeVisible();
 
   const reportPopupPromise = page.waitForEvent('popup');
   const reportDownloadPromise = page.waitForEvent('download');
@@ -648,10 +692,7 @@ test('descarga diagnósticos tras un error e incluye comunicación reciente', as
   await reportPopup.close();
   await page.context().unroute('https://github.com/**');
 
-  const downloadPromise = page.waitForEvent('download');
-  await page.getByTestId('download-diagnostics').click();
-  const download = await downloadPromise;
-  const downloadPath = await download.path();
+  const downloadPath = await reportDownload.path();
   expect(downloadPath).not.toBeNull();
   const diagnostics = JSON.parse(await readFile(downloadPath!, 'utf8'));
 

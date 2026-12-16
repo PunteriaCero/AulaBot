@@ -238,8 +238,7 @@ function diagnosticDownloadMarkup(): string {
   if (!errorCount) return '';
 
   return `<section class="diagnostic-download" data-testid="diagnostic-download" role="alert">
-    <p>Se registraron ${errorCount} errores. Descargá el informe con los últimos 100 eventos de comunicación; las credenciales se redactan.</p>
-    <button class="secondary" type="button" data-action="download-diagnostics" data-testid="download-diagnostics" aria-label="Descargar informe de diagnóstico">Descargar informe</button>
+    <p>Se registraron ${errorCount} errores. Al pulsar «Reportar error», se descargará el informe JSON y se abrirá GitHub para que lo adjuntes al issue antes de publicarlo.</p>
     <button class="secondary" type="button" data-action="report-diagnostics" data-testid="report-diagnostics" aria-label="Reportar error en GitHub">Reportar error</button>
   </section>`;
 }
@@ -751,6 +750,8 @@ function connect(t: SerialTransport): Promise<void> {
       deviceBoardProfileId = undefined;
       deviceBoardProfileStored = false;
       firmwareProtocolAvailable = false;
+      firmwareUpdateAlertDismissed = false;
+      deviceBoardProfileMismatch = false;
       connectionStatus = 'connecting';
       connectionText = 'Conectando';
       automationPaused = undefined;
@@ -773,6 +774,8 @@ function connect(t: SerialTransport): Promise<void> {
         deviceBoardProfileId = undefined;
         deviceBoardProfileStored = false;
         firmwareProtocolAvailable = false;
+        firmwareUpdateAlertDismissed = false;
+        deviceBoardProfileMismatch = false;
         compatible = false;
         loadedConfigHash = undefined;
         loadedProjectIds.clear();
@@ -808,6 +811,9 @@ function connect(t: SerialTransport): Promise<void> {
         getBoardProfile(status.boardProfileId).family === detectedChipFamily
         ? status.boardProfileId
         : undefined;
+      deviceBoardProfileMismatch = status.boardProfileId !== undefined &&
+        status.boardProfileId !== null &&
+        reportedBoardProfileId === undefined;
       deviceBoardProfileStored = status.boardProfileStored === true && reportedBoardProfileId !== undefined;
       deviceBoardProfileId = reportedBoardProfileId;
       let profilePersistenceError = '';
@@ -1672,8 +1678,31 @@ function historyDialogMarkup(): string {
     </dialog>`;
 }
 
+let firmwareUpdateAlertDismissed = false;
+let deviceBoardProfileMismatch = false;
+
+function firmwareUpdateAlertMarkup(): string {
+  const selectedProfile = getBoardProfile(selectedBoardProfileId);
+  const selectedProfileMatchesChip = detectedChipFamily !== undefined &&
+    selectedProfile.family === detectedChipFamily;
+  if (!connected || firmwareProtocolAvailable || !selectedProfileMatchesChip ||
+      deviceBoardProfileMismatch || firmwareUpdateAlertDismissed) return '';
+
+  return `<section class="warning firmware-update-alert" data-testid="firmware-update-alert" role="status" aria-live="polite">
+    <p>El firmware de la placa está desactualizado. Actualizalo para asegurar la compatibilidad con AulaBot.</p>
+    <div class="action-line">
+      <button class="primary" data-action="show-firmware" data-testid="firmware-update-alert-action">Actualizar firmware</button>
+      <button class="secondary" data-action="dismiss-firmware-alert" data-testid="dismiss-firmware-update-alert" aria-label="Cerrar aviso de firmware desactualizado">Cerrar</button>
+    </div>
+  </section>`;
+}
+
 function firmwareMarkup(): string {
   const selectedProfile = getBoardProfile(selectedBoardProfileId);
+  const selectedProfileMatchesChip = detectedChipFamily !== undefined &&
+    selectedProfile.family === detectedChipFamily;
+  const canFlashFirmware = connected && selectedProfileMatchesChip &&
+    !deviceBoardProfileMismatch && connectionStatus !== 'error';
   const profileSelectionStatus = !connected
     ? 'El perfil se guarda localmente hasta conectar la placa.'
     : detectedChipFamily && !compatible
@@ -1721,10 +1750,13 @@ function firmwareMarkup(): string {
           ? ''
           : connectionStatus === 'error' && flashPort
             ? '<button class="primary" data-action="flash" data-testid="retry-flash-firmware">Reintentar</button>'
+          : canFlashFirmware
+          ? `${connected && compatible && storageReady && !deviceBoardProfileStored
+              ? '<button class="secondary" data-action="save-board-profile" data-testid="save-board-profile">Guardar perfil en el ESP32</button>'
+              : ''}
+            <button class="primary" data-action="flash" data-testid="flash-firmware">${firmwareProtocolAvailable ? 'Reflashear firmware' : 'Actualizar firmware'}</button>`
           : connected && compatible && storageReady && !deviceBoardProfileStored
-            ? '<button class="primary" data-action="save-board-profile" data-testid="save-board-profile">Guardar perfil en el ESP32</button>'
-          : connectionStatus === 'outdated' && connected
-          ? '<button class="primary" data-action="flash" data-testid="flash-firmware">Actualizar firmware</button>'
+          ? '<button class="primary" data-action="save-board-profile" data-testid="save-board-profile">Guardar perfil en el ESP32</button>'
           : `<p class="muted">${connected ? 'Firmware AulaBot compatible y perfil verificado.' : 'Conectá una placa para verificar el firmware y guardar el perfil seleccionado.'}</p>`}
         <button class="secondary" data-action="show-project">Volver a la aplicación</button>
       </div>
@@ -2089,6 +2121,7 @@ function render(): void {
         </div>
       </header>
       <div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div>
+      ${firmwareUpdateAlertMarkup()}
       ${activeScreen === 'firmware'
         ? firmwareMarkup()
         : activeScreen === 'landing'
@@ -2675,10 +2708,11 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'show-history') {
       activeDialog = 'history';
       render();
-    } else if (action === 'download-diagnostics') {
-      downloadDiagnosticBundle();
     } else if (action === 'report-diagnostics') {
       reportDiagnosticError(currentDiagnosticIssueUrl());
+    } else if (action === 'dismiss-firmware-alert') {
+      firmwareUpdateAlertDismissed = true;
+      render();
     } else if (action === 'close-dialog') {
       if (activeDialog === 'wifi') stopWifiPolling();
       activeDialog = undefined;
