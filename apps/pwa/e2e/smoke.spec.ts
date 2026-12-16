@@ -182,7 +182,26 @@ test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async (
   await networkList.getByRole('button', { name: /Red laboratorio/ }).click();
   await expect(dialog.getByLabel('Nombre de red (SSID)')).toHaveValue('Red laboratorio');
   await expect(dialog.getByLabel('Red abierta (sin contraseña)')).not.toBeChecked();
-  await dialog.getByRole('textbox', { name: 'Contraseña' }).fill('wifi-secret-123');
+  const passwordField = dialog.getByRole('textbox', { name: 'Contraseña' });
+  await passwordField.fill('wifi-secret-123');
+  await passwordField.focus();
+  await passwordField.evaluate((element) => {
+    element.setAttribute('data-regression-target', 'true');
+    (window as any).__regressionPasswordField = element;
+  });
+  await page.waitForTimeout(3200);
+  const passwordFieldState = await page.evaluate(() => ({
+    sameNode: (window as any).__regressionPasswordField === document.querySelector('[data-regression-target="true"]'),
+    connected: (window as any).__regressionPasswordField.isConnected,
+    focused: document.activeElement === (window as any).__regressionPasswordField,
+    value: (window as any).__regressionPasswordField.value,
+  }));
+  expect(passwordFieldState).toEqual({
+    sameNode: true,
+    connected: true,
+    focused: true,
+    value: 'wifi-secret-123',
+  });
   await dialog.getByTestId('wifi-save').click();
   await expect(page.getByTestId('wifi-connection-status')).toHaveText('Conectado');
 

@@ -1903,9 +1903,23 @@ function wifiErrorLabel(error: string | undefined): string {
   }
 }
 
-function wifiDialogMarkup(): string {
+function wifiCurrentContentMarkup(): string {
   const status = wifiStatus;
   const currentNetwork = status?.ssid || status?.configuredSsid || 'Sin red configurada';
+  const statusDetail = status?.status === 'error' && status.error
+    ? `<p class="error" role="alert">${escapeHtml(wifiErrorLabel(status.error))}</p>`
+    : '';
+  return `
+    <span class="status ${status?.status ?? 'connecting'}" data-testid="wifi-connection-status" role="status">${escapeHtml(wifiStatusLabel(status?.status))}</span>
+    <dl class="wifi-live-details">
+      <div><dt>Red</dt><dd>${escapeHtml(currentNetwork)}</dd></div>
+      <div><dt>Dirección IP</dt><dd>${escapeHtml(status?.ip ?? 'No disponible')}</dd></div>
+    </dl>
+    ${statusDetail}
+    ${wifiStatusError ? `<p class="error" role="alert">${escapeHtml(wifiStatusError)}</p>` : ''}`;
+}
+
+function wifiScanContentMarkup(): string {
   const networks = wifiNetworks.map((network, index) => {
     const signal = network.rssi >= -55 ? 'Muy buena' : network.rssi >= -67 ? 'Buena' : network.rssi >= -75 ? 'Regular' : 'Débil';
     const networkName = network.ssid || 'Red oculta';
@@ -1923,31 +1937,35 @@ function wifiDialogMarkup(): string {
       : wifiScanStatus === 'complete' && wifiNetworks.length === 0
         ? '<p class="muted">No se encontraron redes anunciadas. También podés escribir un SSID oculto.</p>'
         : '';
-  const statusDetail = status?.status === 'error' && status.error
-    ? `<p class="error" role="alert">${escapeHtml(wifiErrorLabel(status.error))}</p>`
-    : '';
+  return `
+    <div class="wifi-scan-heading">
+      <div><h3 id="wifi-scan-title">Redes disponibles</h3><p class="muted">Elegí una red o escribí su SSID manualmente.</p></div>
+      <button class="secondary" type="button" data-action="scan-wifi" ${wifiScanStatus === 'scanning' ? 'disabled' : ''}>${wifiScanStatus === 'scanning' ? 'Buscando…' : 'Buscar redes'}</button>
+    </div>
+    ${scanMessage}
+    ${wifiNetworks.length ? `<ul class="wifi-network-list" data-testid="wifi-network-list">${networks}</ul>` : ''}`;
+}
+
+function refreshWifiDialogStatus(refreshScan: boolean): void {
+  const currentStatus = root!.querySelector<HTMLElement>('[data-testid="wifi-current"]');
+  if (currentStatus) currentStatus.innerHTML = wifiCurrentContentMarkup();
+  if (!refreshScan) return;
+  const scanArea = root!.querySelector<HTMLElement>('[data-testid="wifi-scan"]');
+  if (scanArea) scanArea.innerHTML = wifiScanContentMarkup();
+}
+
+function wifiDialogMarkup(): string {
   return `
     <dialog class="app-dialog wifi-dialog" aria-labelledby="wifi-title" data-testid="wifi-dialog">
       <div class="dialog-head">
         <div><p class="eyebrow">Conexión Wi-Fi</p><h2 id="wifi-title">Configurar red</h2></div>
         <button class="ghost" data-action="close-dialog" aria-label="Cerrar Wi-Fi">×</button>
       </div>
-      <section class="wifi-current" aria-label="Estado actual de Wi-Fi">
-        <span class="status ${status?.status ?? 'connecting'}" data-testid="wifi-connection-status" role="status">${escapeHtml(wifiStatusLabel(status?.status))}</span>
-        <dl class="wifi-live-details">
-          <div><dt>Red</dt><dd>${escapeHtml(currentNetwork)}</dd></div>
-          <div><dt>Dirección IP</dt><dd>${escapeHtml(status?.ip ?? 'No disponible')}</dd></div>
-        </dl>
-        ${statusDetail}
-        ${wifiStatusError ? `<p class="error" role="alert">${escapeHtml(wifiStatusError)}</p>` : ''}
+      <section class="wifi-current" data-testid="wifi-current" aria-label="Estado actual de Wi-Fi">
+        ${wifiCurrentContentMarkup()}
       </section>
-      <section class="wifi-scan" aria-labelledby="wifi-scan-title">
-        <div class="wifi-scan-heading">
-          <div><h3 id="wifi-scan-title">Redes disponibles</h3><p class="muted">Elegí una red o escribí su SSID manualmente.</p></div>
-          <button class="secondary" type="button" data-action="scan-wifi" ${wifiScanStatus === 'scanning' ? 'disabled' : ''}>${wifiScanStatus === 'scanning' ? 'Buscando…' : 'Buscar redes'}</button>
-        </div>
-        ${scanMessage}
-        ${wifiNetworks.length ? `<ul class="wifi-network-list" data-testid="wifi-network-list">${networks}</ul>` : ''}
+      <section class="wifi-scan" data-testid="wifi-scan" aria-labelledby="wifi-scan-title">
+        ${wifiScanContentMarkup()}
       </section>
       <form id="wifi-config-form" class="wifi-config-form">
         <label>Nombre de red (SSID)
@@ -2739,6 +2757,7 @@ async function refreshWifiScanStatus(target: SerialTransport): Promise<void> {
 async function pollWifiDialog(): Promise<void> {
   if (!transport || !connected || !compatible || activeDialog !== 'wifi' || wifiPollingBusy) return;
   wifiPollingBusy = true;
+  const previousScanState = JSON.stringify([wifiScanStatus, wifiScanError, wifiScanResultsLoaded, wifiNetworks]);
   try {
     await readWifiStatus(transport);
     if (wifiScanStatus === 'scanning') await refreshWifiScanStatus(transport);
@@ -2748,7 +2767,10 @@ async function pollWifiDialog(): Promise<void> {
     recordDiagnosticError(error, 'wifi-status', false);
   } finally {
     wifiPollingBusy = false;
-    if (activeDialog === 'wifi') render();
+    if (activeDialog === 'wifi') {
+      const currentScanState = JSON.stringify([wifiScanStatus, wifiScanError, wifiScanResultsLoaded, wifiNetworks]);
+      refreshWifiDialogStatus(currentScanState !== previousScanState);
+    }
   }
 }
 
