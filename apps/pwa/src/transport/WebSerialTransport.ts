@@ -65,7 +65,12 @@ export class WebSerialTransport implements DeviceTransport {
     if (command === 'claim_control' || command === 'release_control') {
       this.pendingControlCommand = command;
     }
-    await this.writer.write(new TextEncoder().encode(line + '\n'));
+    try {
+      await this.writer.write(new TextEncoder().encode(line + '\n'));
+    } catch (error) {
+      this.failRead(error);
+      throw error;
+    }
     this.notifyTraffic('sent', line);
   }
 
@@ -84,9 +89,10 @@ export class WebSerialTransport implements DeviceTransport {
   }
 
   async disconnect() {
+    this.disconnecting = true;
     const port = this.port;
     let cleanupError: unknown;
-    if (this.controlClaimed) {
+    if (this.controlClaimed && !this.readFailure) {
       try {
         const response = await sendCommand(this, { cmd: 'release_control' });
         if (response.ok !== true) throw new Error('No se pudo liberar el control USB del ESP32.');
@@ -97,20 +103,29 @@ export class WebSerialTransport implements DeviceTransport {
     const reader = this.reader;
     const writer = this.writer;
     const pipePromise = this.pipePromise;
-    this.disconnecting = true;
 
     try {
       await reader?.cancel();
     } catch (error) {
-      cleanupError ??= error;
+      if (!this.readFailure) cleanupError ??= error;
     }
     try {
       await pipePromise;
     } catch (error) {
-      if (!(error instanceof Error && error.name === 'AbortError')) cleanupError ??= error;
+      if (!this.readFailure && !(error instanceof Error && error.name === 'AbortError')) {
+        cleanupError ??= error;
+      }
     }
-    reader?.releaseLock();
-    writer?.releaseLock();
+    try {
+      reader?.releaseLock();
+    } catch (error) {
+      cleanupError ??= error;
+    }
+    try {
+      writer?.releaseLock();
+    } catch (error) {
+      cleanupError ??= error;
+    }
     this.reader = undefined;
     this.writer = undefined;
     this.pipePromise = undefined;

@@ -24,6 +24,47 @@ describe('WebSerialTransport', () => {
     await expect(new WebSerialTransport().connect()).rejects.toBe(permissionError);
   });
 
+  it('notifies disconnect and releases local resources when a write loses the device', async () => {
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const commands: string[] = [];
+    const port = {
+      open: vi.fn().mockResolvedValue(undefined),
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          const command = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string };
+          commands.push(command.cmd);
+          if (command.cmd === 'claim_control') {
+            controller!.enqueue(new TextEncoder().encode('{"ok":true}\n'));
+            return;
+          }
+          throw new DOMException('The device has been lost.', 'NetworkError');
+        },
+      }),
+      setSignals: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal('navigator', {
+      serial: { requestPort: vi.fn().mockResolvedValue(port) },
+    });
+    const transport = new WebSerialTransport();
+    const onDisconnect = vi.fn();
+    transport.onDisconnect(onDisconnect);
+    await transport.connect();
+    await expect(sendCommand(transport, { cmd: 'claim_control' })).resolves.toMatchObject({ ok: true });
+
+    await expect(sendCommand(transport, { cmd: 'ping' })).rejects.toThrow('The device has been lost.');
+    expect(onDisconnect).toHaveBeenCalledOnce();
+    await expect(transport.disconnect()).resolves.toBeUndefined();
+    expect(commands).toEqual(['claim_control', 'ping']);
+    expect(port.close).toHaveBeenCalledOnce();
+  });
+
   it('keeps DTR and RTS inactive after opening the port', async () => {
     const port = {
       open: vi.fn().mockResolvedValue(undefined),
@@ -128,7 +169,7 @@ describe('WebSerialTransport', () => {
 
     await expect(pendingRead).rejects.toThrow('usb_read_failed');
     expect(onDisconnect).toHaveBeenCalledOnce();
-    await expect(transport.disconnect()).rejects.toThrow('usb_read_failed');
+    await expect(transport.disconnect()).resolves.toBeUndefined();
   });
 
   it('closes the port so it can be reopened after disconnect', async () => {

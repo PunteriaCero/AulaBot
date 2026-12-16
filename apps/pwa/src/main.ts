@@ -147,6 +147,7 @@ let teacherPlanError = '';
 let teacherPlanLoaded = false;
 let activeDialog: 'device-info' | 'history' | 'wifi' | 'wifi-connect' | 'profile' | 'clarity-consent' | undefined;
 let transport: DeviceTransport | undefined;
+let pendingTransportCleanup: Promise<void> = Promise.resolve();
 let connected = false;
 let detectedChipFamily: ChipFamily | undefined;
 let deviceBoardProfileId: BoardProfileId | undefined;
@@ -1049,6 +1050,7 @@ function isSerialConfigurationTransport(
 function connect(t: DeviceTransport): Promise<void> {
   return (async () => {
     try {
+      await pendingTransportCleanup;
       loadedConfigHash = undefined;
       loadedProjectIds.clear();
       detectedChipFamily = undefined;
@@ -1083,6 +1085,9 @@ function connect(t: DeviceTransport): Promise<void> {
       t.onDisconnect(() => {
         stopControlHeartbeat();
         stopSensorPolling();
+        pendingTransportCleanup = t.disconnect().catch((error: unknown) => {
+          recordDiagnosticError(error, 'disconnect-cleanup', false);
+        });
         if (transport === t) transport = undefined;
         connected = false;
         detectedChipFamily = undefined;

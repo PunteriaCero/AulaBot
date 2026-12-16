@@ -511,6 +511,77 @@ test('cancelar el selector de dispositivo mantiene el estado desconectado', asyn
   await expect(page.getByText(/No se pudo conectar/)).toHaveCount(0);
 });
 
+test('libera el puerto USB perdido antes de permitir reconectar', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    const w = window as any;
+    const device = w.__aulabot.createVirtualDevice();
+    let isOpen = false;
+    let openCount = 0;
+    let closeCount = 0;
+    let readable: ReadableStream<Uint8Array>;
+    let writable: WritableStream<Uint8Array>;
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const disconnectHandlers: Array<(event: Event) => void> = [];
+    const port: any = {
+      get readable() { return readable; },
+      get writable() { return writable; },
+      async open() {
+        if (isOpen) throw new DOMException('The port is already open.', 'NetworkError');
+        isOpen = true;
+        openCount += 1;
+        readable = new ReadableStream<Uint8Array>({
+          start(streamController) {
+            controller = streamController;
+          },
+        });
+        writable = new WritableStream<Uint8Array>({
+          async write(chunk) {
+            const line = new TextDecoder().decode(chunk).trim();
+            const result = await device(line);
+            for (const response of Array.isArray(result) ? result : [result]) {
+              if (typeof response === 'string') {
+                controller!.enqueue(new TextEncoder().encode(`${response}\n`));
+              }
+            }
+          },
+        });
+      },
+      async setSignals() {},
+      addEventListener(type: string, handler: (event: Event) => void) {
+        if (type === 'disconnect') disconnectHandlers.push(handler);
+      },
+      async close() {
+        if (readable.locked || writable.locked) throw new Error('port_still_locked');
+        isOpen = false;
+        closeCount += 1;
+      },
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+    w.__loseUsbDevice = () => {
+      device.expireControlLease();
+      disconnectHandlers.forEach((handler) => handler(new Event('disconnect')));
+    };
+    w.__usbPortStats = () => ({ openCount, closeCount });
+  });
+
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+  await page.evaluate(() => (window as any).__loseUsbDevice());
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+  expect(await page.evaluate(() => (window as any).__usbPortStats()))
+    .toEqual({ openCount: 2, closeCount: 1 });
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+});
+
 test('espera la respuesta al ping USB mientras termina el arranque de la placa', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
