@@ -179,7 +179,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
       case 'get_status':
         return JSON.stringify({
           ok: true,
-          fw: '0.0.6',
+          fw: '0.0.5',
           schemaVersion: '1.0',
           chipFamily: getBoardProfile(activeBoardProfileId).family,
           boardProfileId: activeBoardProfileId,
