@@ -66,7 +66,7 @@ p { line-height: 1.55; }
 .topbar-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .topbar-navigation a { padding: 9px 10px; border-radius: 10px; color: var(--teal-dark); font-size: .9rem; font-weight: 700; text-decoration: none; }
 .topbar-navigation a:hover, .topbar-navigation a:focus-visible { background: #edf3f4; }
-.connection { display: flex; grid-column: 2; align-items: center; justify-self: center; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.connection { display: flex; grid-column: 2; align-items: center; justify-self: center; flex-wrap: wrap; justify-content: center; gap: 8px; width: fit-content; max-width: 100%; padding: 6px; border: 1px solid var(--line); border-radius: 18px; background: #eaf1f2; }
 .connection .icon-button { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
 .connection .icon-button.with-label { display: inline-flex; width: auto; gap: 8px; padding: 0 12px; }
 .topbar-back { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
@@ -439,7 +439,7 @@ button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; fon
   .topbar-controls { grid-column: 2; gap: 12px; }
   .topbar-controls-navigation { grid-column: 1 / -1; justify-self: stretch; }
   .topbar-navigation { justify-content: flex-end; }
-  .connection { grid-column: 1 / -1; justify-self: stretch; }
+  .connection { grid-column: 1 / -1; }
   .topbar-back { display: inline-flex; width: auto; gap: 8px; padding: 0 12px; }
   .topbar-back .icon-button-label { display: inline; }
 }
