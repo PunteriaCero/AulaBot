@@ -1,0 +1,3 @@
+# Habilitar Clarity en la PWA estudiantil con consentimiento adulto
+
+AulaBot se dirige a estudiantes de 8–14 años, mientras que la [guía de Microsoft Clarity](https://learn.microsoft.com/clarity/setup-and-installation/clarity-api) desaconseja usarlo en aplicaciones dirigidas a menores de 18. Se decide mantener Clarity como analítica opcional para obtener información de uso, activándola solo tras la confirmación explícita de una persona adulta responsable; la PWA no verifica su edad ni identidad, por lo que esta confirmación no constituye una verificación. La recomendación del proveedor sigue aplicando y esta decisión debe revisarse si cambian el público, las condiciones del servicio o el mecanismo de consentimiento.

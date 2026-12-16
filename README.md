@@ -93,4 +93,20 @@ pnpm --filter @aulabot/pwa exec playwright install chromium
 | `pnpm hw:test:mock` | Mismo runner contra un transporte mock (solo tests) |
 | `pnpm sim:test` | Simulación de firmware con Wokwi (prueba de desarrollo; requiere `WOKWI_CLI_TOKEN`) |
 
+## Monitoreo de la PWA
+
+La PWA puede enviar visitas, rendimiento de carga y errores técnicos a un recurso existente de Azure Application Insights. Para habilitarlo en GitHub Pages, crea una variable de repositorio en **Settings → Secrets and variables → Actions → Variables**:
+
+- Nombre: `VITE_APPLICATIONINSIGHTS_CONNECTION_STRING`
+- Valor: connection string del recurso de Application Insights
+
+La connection string se incluye en el JavaScript público del navegador; no es un secreto y no debe contener credenciales. El SDK no captura solicitudes de red ni usa cookies, y los errores se envían sin mensajes ni datos del proyecto. Si la variable no está definida, el sitio se publica con la telemetría desactivada. El recurso de Azure debe crearse por separado; el workflow solo construye y publica en GitHub Pages.
+
+Microsoft Clarity es una analítica opcional y separada de Application Insights. Para habilitarla, crea otra variable de repositorio en GitHub Actions:
+
+- Nombre: `VITE_CLARITY_PROJECT_ID`
+- Valor: ID del proyecto de Clarity
+
+El ID se incluye en el JavaScript público y no es un secreto. Sin esta variable, Clarity no se carga. La PWA se dirige a alumnos de 8–14 años y la [guía de Microsoft](https://learn.microsoft.com/clarity/setup-and-installation/clarity-api) desaconseja usar Clarity en aplicaciones dirigidas a menores de 18; por decisión del proyecto, la integración solo se habilita tras una confirmación explícita de una persona adulta responsable. La app no verifica su edad ni identidad.
+
 > Si PowerShell no encuentra `pio`/`python` tras instalarlos, reabrir la terminal.

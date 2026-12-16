@@ -38,6 +38,9 @@ Firmware que no cumple las versiones de firmware o esquema requeridas por la PWA
 **Actualización del frontend**:
 Nueva versión de la interfaz web de AulaBot publicada para la PWA. Es independiente del firmware de la placa y se aplica al actualizar la página.
 
+**Consentimiento de analítica**:
+Autorización explícita de una persona adulta responsable para permitir que la aplicación comparta datos de interacción con un servicio de analítica. Puede retirarse posteriormente.
+
 **Conexión serie**:
 Enlace entre la PWA y la placa ESP32 para enviar comandos y recibir respuestas.
 

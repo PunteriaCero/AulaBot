@@ -51,6 +51,8 @@ jobs:
         run: pnpm --filter @aulabot/pwa build
         env:
           BASE_PATH: /${{ github.event.repository.name }}/
+          VITE_APPLICATIONINSIGHTS_CONNECTION_STRING: ${{ vars.VITE_APPLICATIONINSIGHTS_CONNECTION_STRING }}
+          VITE_CLARITY_PROJECT_ID: ${{ vars.VITE_CLARITY_PROJECT_ID }}
 
       - name: Validate firmware image sizes against partition tables
         run: pnpm fw:check-size

@@ -1,0 +1,36 @@
+import { expect, test } from '@playwright/test';
+
+test('requires adult confirmation before loading Clarity and allows withdrawing consent', async ({ page }) => {
+  await page.route('https://www.clarity.ms/tag/playwright-test-project', (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: 'application/javascript',
+      body: 'window.clarityTestLoaded = true;',
+    }),
+  );
+  await page.goto('/');
+
+  const notice = page.getByRole('region', { name: 'Privacidad y analítica' });
+  const acceptButton = notice.getByRole('button', { name: 'Aceptar analítica' });
+  await expect(notice).toBeVisible();
+  await expect(acceptButton).toBeDisabled();
+  await expect(page.locator('script[src*="clarity.ms/tag"]')).toHaveCount(0);
+
+  await notice.getByRole('checkbox', { name: /Confirmo que soy una persona adulta responsable/ }).check();
+  await expect(acceptButton).toBeEnabled();
+  await acceptButton.click();
+
+  await expect(page.locator('script[src*="clarity.ms/tag"]')).toHaveCount(1);
+  await expect(notice).toHaveCount(0);
+  expect(await page.evaluate(() => localStorage.getItem('aulabot.clarity-consent.v1'))).toBe('accepted');
+
+  await page.getByRole('button', { name: 'Privacidad y analítica' }).click();
+  const preferences = page.getByRole('dialog', { name: 'Privacidad y analítica' });
+  await expect(preferences).toBeVisible();
+  await preferences.getByRole('button', { name: 'Retirar consentimiento' }).click();
+  expect(await page.evaluate(() => localStorage.getItem('aulabot.clarity-consent.v1'))).toBe('rejected');
+
+  await page.getByRole('button', { name: 'Privacidad y analítica' }).click();
+  await expect(preferences.getByRole('checkbox')).toBeVisible();
+  await expect(preferences.getByRole('button', { name: 'Aceptar analítica' })).toBeDisabled();
+});

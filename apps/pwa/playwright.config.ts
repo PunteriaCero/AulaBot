@@ -10,5 +10,6 @@ export default defineConfig({
     url: 'http://localhost:4173',
     reuseExistingServer: !process.env.CI,
     timeout: 300_000,
+    env: { VITE_CLARITY_PROJECT_ID: 'playwright-test-project' },
   },
 });

@@ -24,6 +24,13 @@ import {
 import './styles.css';
 import { registerSW } from 'virtual:pwa-register';
 import { FrontendUpdateNotice, registerFrontendUpdates } from './frontendUpdate';
+import {
+  applyClarityConsent,
+  createBrowserClarityRuntime,
+  readClarityConsent,
+  saveClarityConsent,
+  type ClarityConsentChoice,
+} from './clarityConsent';
 import { ProjectStore, type CircuitEditorLayout, type ProjectRecord } from './projects/ProjectStore';
 import {
   clampCircuitPosition,
@@ -63,25 +70,47 @@ import {
   type TeacherPlanDraft,
   type TeacherPlanSequence,
 } from './teacher/TeacherPlanStore';
+import { initializeApplicationInsights } from './telemetry';
 
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
 const CURRENT_FIRMWARE_VERSION = '0.0.6';
 const CURRENT_APP_VERSION = '0.0.1';
-const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
-const store = new ProjectStore();
-const teacherPlanStore = new TeacherPlanStore();
 const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
 let frontendUpdateError = '';
-function readBoardProfilePreference(): BoardProfileId {
-  const savedProfileId = window.localStorage.getItem(BOARD_PROFILE_PREFERENCE_KEY);
-  return isBoardProfileId(savedProfileId) ? savedProfileId : DEFAULT_BOARD_PROFILE_ID;
+const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
+const clarityProjectId = import.meta.env.VITE_CLARITY_PROJECT_ID?.trim() ?? '';
+const clarityRuntime = createBrowserClarityRuntime();
+let clarityConsent: ClarityConsentChoice | null = null;
+let clarityConsentError = '';
+let clarityAdultConfirmation = false;
+const store = new ProjectStore();
+const teacherPlanStore = new TeacherPlanStore();
+if (clarityProjectId) {
+  try {
+    clarityConsent = readClarityConsent(window.localStorage);
+  } catch (error) {
+    console.error('clarity_consent_read_failed', error);
+    clarityConsentError = 'No se pudo leer la preferencia de analítica. Podés rechazarla o volver a intentarlo.';
+  }
+  if (clarityConsent === 'accepted') {
+    try {
+      applyClarityConsent(clarityProjectId, 'accepted', clarityRuntime, handleClarityScriptError);
+    } catch (error) {
+      console.error('clarity_consent_apply_failed', error);
+      clarityConsentError = 'No se pudo iniciar Clarity. Se intentará nuevamente al recargar la aplicación.';
+    }
+  }
+}
 const updateServiceWorker = registerFrontendUpdates(registerSW, () => {
   frontendUpdateError = '';
   frontendUpdateNotice.markAvailable();
   render();
 });
+function readBoardProfilePreference(): BoardProfileId {
+  const savedProfileId = window.localStorage.getItem(BOARD_PROFILE_PREFERENCE_KEY);
+  return isBoardProfileId(savedProfileId) ? savedProfileId : DEFAULT_BOARD_PROFILE_ID;
 }
 
 let currentProjectId: string | undefined;
@@ -90,7 +119,7 @@ let activeScreen: 'landing' | 'project' | 'firmware' | 'teacher' = 'landing';
 let teacherPlanDraft: TeacherPlanDraft | undefined;
 let teacherPlanError = '';
 let teacherPlanLoaded = false;
-let activeDialog: 'device-info' | 'history' | 'wifi' | undefined;
+let activeDialog: 'device-info' | 'history' | 'wifi' | 'clarity-consent' | undefined;
 let transport: SerialTransport | undefined;
 let connected = false;
 let detectedChipFamily: ChipFamily | undefined;
@@ -1694,14 +1723,6 @@ function historyDialogMarkup(): string {
     </dialog>`;
 }
 
-let firmwareUpdateAlertDismissed = false;
-let deviceBoardProfileMismatch = false;
-
-function firmwareUpdateAlertMarkup(): string {
-  const selectedProfile = getBoardProfile(selectedBoardProfileId);
-  const selectedProfileMatchesChip = detectedChipFamily !== undefined &&
-    selectedProfile.family === detectedChipFamily;
-  if (!connected || firmwareProtocolAvailable || !selectedProfileMatchesChip ||
 function frontendUpdateAlertMarkup(): string {
   if (!frontendUpdateNotice.visible) return '';
 
@@ -1717,6 +1738,93 @@ function frontendUpdateAlertMarkup(): string {
   </section>`;
 }
 
+function clarityConsentDetailsMarkup(): string {
+  return `<p>Microsoft Clarity registra interacciones de uso para crear mapas de calor y grabaciones de sesión. Esta analítica solo debe habilitarla una persona adulta responsable. La aplicación está dirigida a alumnos de 8–14 años y Microsoft desaconseja usar Clarity en productos dirigidos a menores de 18. La PWA no verifica edad ni identidad; si eres estudiante, no aceptes y consulta a una persona adulta.</p>
+    <label class="clarity-adult-confirmation">
+      <input type="checkbox" data-clarity-adult-confirmation ${clarityAdultConfirmation ? 'checked' : ''}>
+      <span>Confirmo que soy una persona adulta responsable y autorizo la analítica de Microsoft Clarity en este dispositivo.</span>
+    </label>`;
+}
+
+function clarityConsentErrorMarkup(): string {
+  return clarityConsentError ? `<p class="error" role="alert">${clarityConsentError}</p>` : '';
+}
+
+function clarityConsentBannerMarkup(): string {
+  if (!clarityProjectId || clarityConsent) return '';
+
+  return `<section class="warning clarity-consent-notice" aria-labelledby="clarity-consent-banner-title">
+    <h2 id="clarity-consent-banner-title">Privacidad y analítica</h2>
+    ${clarityConsentDetailsMarkup()}
+    ${clarityConsentErrorMarkup()}
+    <div class="action-line">
+      <button class="primary" data-action="accept-clarity-consent" ${clarityAdultConfirmation ? '' : 'disabled'}>Aceptar analítica</button>
+      <button class="secondary" data-action="reject-clarity-consent">Rechazar</button>
+    </div>
+  </section>`;
+}
+
+function clarityConsentDialogMarkup(): string {
+  if (activeDialog !== 'clarity-consent') return '';
+
+  const consentActions = clarityConsent === 'accepted'
+    ? '<button class="secondary" data-action="withdraw-clarity-consent">Retirar consentimiento</button>'
+    : `<button class="primary" data-action="accept-clarity-consent" ${clarityAdultConfirmation ? '' : 'disabled'}>Aceptar analítica</button>
+      <button class="secondary" data-action="reject-clarity-consent">Rechazar</button>`;
+
+  return `<dialog class="app-dialog clarity-consent-dialog" aria-labelledby="clarity-consent-title">
+    <div class="dialog-head">
+      <div><p class="eyebrow">Preferencias de privacidad</p><h2 id="clarity-consent-title">Privacidad y analítica</h2></div>
+      <button class="ghost" data-action="close-dialog" aria-label="Cerrar preferencias de privacidad">×</button>
+    </div>
+    ${clarityConsentErrorMarkup()}
+    ${clarityConsent === 'accepted'
+      ? '<p>La analítica de Microsoft Clarity está habilitada en este dispositivo. Podés retirarla cuando quieras.</p>'
+      : clarityConsentDetailsMarkup()}
+    <div class="action-line">${consentActions}</div>
+  </dialog>`;
+}
+
+function handleClarityScriptError(error: Error): void {
+  console.error('clarity_script_load_failed', error);
+  clarityConsentError = 'No se pudo cargar Clarity. Se intentará nuevamente al recargar la aplicación.';
+  render();
+}
+
+function updateClarityConsent(choice: ClarityConsentChoice): void {
+  try {
+    saveClarityConsent(window.localStorage, choice);
+  } catch (error) {
+    console.error('clarity_consent_save_failed', error);
+    clarityConsentError = 'No se pudo guardar la preferencia de analítica. Podés volver a intentarlo.';
+    render();
+    return;
+  }
+
+  clarityConsent = choice;
+  clarityConsentError = '';
+  clarityAdultConfirmation = false;
+  try {
+    applyClarityConsent(clarityProjectId, choice, clarityRuntime, handleClarityScriptError);
+  } catch (error) {
+    console.error('clarity_consent_apply_failed', error);
+    clarityConsentError = 'No se pudo actualizar la analítica. Se intentará nuevamente al recargar la aplicación.';
+    activeDialog = 'clarity-consent';
+    render();
+    return;
+  }
+  activeDialog = undefined;
+  render();
+}
+
+let firmwareUpdateAlertDismissed = false;
+let deviceBoardProfileMismatch = false;
+
+function firmwareUpdateAlertMarkup(): string {
+  const selectedProfile = getBoardProfile(selectedBoardProfileId);
+  const selectedProfileMatchesChip = detectedChipFamily !== undefined &&
+    selectedProfile.family === detectedChipFamily;
+  if (!connected || firmwareProtocolAvailable || !selectedProfileMatchesChip ||
       deviceBoardProfileMismatch || firmwareUpdateAlertDismissed) return '';
 
   return `<section class="warning firmware-update-alert" data-testid="firmware-update-alert" role="status" aria-live="polite">
@@ -2152,6 +2260,8 @@ function render(): void {
         </div>
       </header>
       <div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div>
+      ${frontendUpdateAlertMarkup()}
+      ${clarityConsentBannerMarkup()}
       ${firmwareUpdateAlertMarkup()}
       ${activeScreen === 'firmware'
         ? firmwareMarkup()
@@ -2160,12 +2270,13 @@ function render(): void {
           : activeScreen === 'teacher'
             ? teacherMarkup()
           : project
-      ${frontendUpdateAlertMarkup()}
             ? workspaceMarkup(project)
             : libraryMarkup(projects)}
-      ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : activeDialog === 'wifi' ? wifiDialogMarkup() : ''}
+      ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : activeDialog === 'wifi' ? wifiDialogMarkup() : clarityConsentDialogMarkup()}
       <div class="feedback" aria-live="polite"></div>
-      <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.</p>
+      <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.
+        ${clarityProjectId ? '<button class="ghost clarity-settings-button" data-action="open-clarity-consent">Privacidad y analítica</button>' : ''}
+      </p>
     </main>`;
   const dialog = root!.querySelector<HTMLDialogElement>('dialog.app-dialog');
   if (dialog && !dialog.open) dialog.showModal();
@@ -2742,14 +2853,6 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       render();
     } else if (action === 'report-diagnostics') {
       reportDiagnosticError(currentDiagnosticIssueUrl());
-    } else if (action === 'dismiss-firmware-alert') {
-      firmwareUpdateAlertDismissed = true;
-      render();
-    } else if (action === 'close-dialog') {
-      if (activeDialog === 'wifi') stopWifiPolling();
-      activeDialog = undefined;
-      render();
-    } else if (action === 'clear-history') {
     } else if (action === 'apply-frontend-update') {
       frontendUpdateError = '';
       try {
@@ -2763,6 +2866,31 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
     } else if (action === 'dismiss-frontend-update') {
       frontendUpdateNotice.dismiss();
       render();
+    } else if (action === 'dismiss-firmware-alert') {
+      firmwareUpdateAlertDismissed = true;
+      render();
+    } else if (action === 'open-clarity-consent') {
+      if (!clarityProjectId) {
+        clarityConsentError = 'Microsoft Clarity no está configurado para esta publicación.';
+      } else {
+        clarityAdultConfirmation = false;
+        activeDialog = 'clarity-consent';
+      }
+      render();
+    } else if (action === 'accept-clarity-consent') {
+      if (!clarityAdultConfirmation) {
+        clarityConsentError = 'Confirma que eres una persona adulta responsable antes de habilitar la analítica.';
+        render();
+      } else {
+        updateClarityConsent('accepted');
+      }
+    } else if (action === 'reject-clarity-consent' || action === 'withdraw-clarity-consent') {
+      updateClarityConsent('rejected');
+    } else if (action === 'close-dialog') {
+      if (activeDialog === 'wifi') stopWifiPolling();
+      activeDialog = undefined;
+      render();
+    } else if (action === 'clear-history') {
       communicationHistory = [];
       render();
     } else if (action === 'export-history') {
@@ -3160,6 +3288,20 @@ root.addEventListener('focusout', (event) => {
   if (activeScreen === 'project' && tab === 'circuit') render();
 });
 
+root.addEventListener('change', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement) || !target.matches('[data-clarity-adult-confirmation]')) return;
+
+  clarityAdultConfirmation = target.checked;
+  clarityConsentError = '';
+  root.querySelectorAll<HTMLInputElement>('[data-clarity-adult-confirmation]').forEach((input) => {
+    input.checked = clarityAdultConfirmation;
+  });
+  root.querySelectorAll<HTMLButtonElement>('[data-action="accept-clarity-consent"]').forEach((button) => {
+    button.disabled = !clarityAdultConfirmation;
+  });
+});
+
 root.addEventListener('click', (event) => {
   const target = event.target;
   if (!(target instanceof Element)) return;
@@ -3390,6 +3532,9 @@ window.addEventListener('offline', () => {
 });
 
 installDiagnosticCapture();
+void initializeApplicationInsights().catch((error: unknown) => {
+  recordDiagnosticError(error, 'applicationinsights');
+});
 
 (window as unknown as { __aulabot: unknown }).__aulabot = {
   useVirtual: (t: VirtualSerialTransport) => connect(t),

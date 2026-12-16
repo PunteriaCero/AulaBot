@@ -492,7 +492,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
   await expect(deviceInfo).toContainText('Firmware');
-  await expect(deviceInfo).toContainText('0.0.5');
+  await expect(deviceInfo).toContainText('0.0.6');
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
@@ -791,7 +791,7 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
-          fw: '0.0.5',
+          fw: '0.0.6',
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -827,7 +827,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   const response = await request.get('/firmware/manifest.json');
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
-  expect(manifest.firmwareVersion).toBe('0.0.5');
+  expect(manifest.firmwareVersion).toBe('0.0.6');
   expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
   expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);
@@ -930,6 +930,61 @@ test('permite reintentar el flasheo tras un fallo de conexión sin volver a eleg
   await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
   expect(await page.evaluate(() => (window as any).__serialRetryCounts())).toEqual({
     openCount: 3,
+    requestPortCount: 1,
+  });
+});
+
+test('ofrece recuperación por flasheo cuando el ping vence y conserva el puerto USB', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let openCount = 0;
+    let requestPortCount = 0;
+    const port = {
+      open: async () => {
+        openCount += 1;
+        if (openCount > 1) throw new Error('Failed to connect with the device');
+      },
+      setSignals: async () => {},
+      get readable() {
+        return new ReadableStream<Uint8Array>({
+          start(controller) {
+            controller.enqueue(new TextEncoder().encode(
+              'E (490) boot: OTA app partition slot 0 is not bootable\n' +
+              'E (500) boot: No bootable app partitions in the partition table\n',
+            ));
+          },
+        });
+      },
+      get writable() {
+        return new WritableStream<Uint8Array>({ write: () => {} });
+      },
+      close: async () => {},
+      getInfo: () => ({ usbVendorId: 0x303a, usbProductId: 0x1001 }),
+      addEventListener: () => {},
+    };
+
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: {
+        requestPort: async () => {
+          requestPortCount += 1;
+          return port;
+        },
+      },
+    });
+    (window as any).__pingRecoveryCounts = () => ({ openCount, requestPortCount });
+  });
+
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('firmware-screen')).toBeVisible();
+  await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
+
+  page.once('dialog', (dialog) => dialog.accept());
+  await page.getByTestId('retry-flash-firmware').click();
+  await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
+  expect(await page.evaluate(() => (window as any).__pingRecoveryCounts())).toEqual({
+    openCount: 2,
     requestPortCount: 1,
   });
 });

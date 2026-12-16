@@ -13,6 +13,7 @@
   },
   "dependencies": {
     "@aulabot/schema": "workspace:*",
+    "@microsoft/applicationinsights-web": "^3.4.8",
     "esptool-js": "^0.5.0",
     "workbox-window": "^7.4.1"
   },
