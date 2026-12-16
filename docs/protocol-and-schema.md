@@ -3,7 +3,7 @@
 Fuente de verdad para el esquema `config.json` y el protocolo por línea (Serial/WLAN).
 Los tipos TypeScript equivalentes viven en `packages/schema`.
 
-> **Estado:** el firmware admite múltiples periféricos (hasta 20), sensores analógicos, HC-SR04 y DHT11, además de LED, zumbador pasivo y servo SG90. `config.json` sigue siendo el contrato común. La única automatización integrada en la interfaz es la regla fija primer botón → alternar primer LED; no hay editor de reglas programables. `i2c_display` se conserva por compatibilidad de esquema, pero no se ejecuta en esta fase.
+> **Estado:** el firmware admite múltiples periféricos (hasta 20), sensores analógicos, HC-SR04 y DHT11, además de LED, zumbador pasivo y servo SG90. `config.json` sigue siendo el contrato común. La PWA ofrece una receta opcional botón → alternar LED y un editor para configurar varias automatizaciones con condiciones y acciones; el firmware ejecuta las reglas válidas del mismo `config.json`. `i2c_display` se conserva por compatibilidad de esquema, pero no se ejecuta en esta fase.
 
 ## Transporte
 
@@ -50,7 +50,7 @@ El envío de `set_config` no inicia la automatización. La PWA requiere una acci
 
 **Persistencia y ejecución:** el firmware monta LittleFS sin formatearlo automáticamente. Si no puede montarlo, informa `storageReady:false`; la PWA ofrece `format_storage` tras una confirmación explícita que advierte de la pérdida de datos inaccesibles. `set_config` valida el caso MVP, escribe `/config.tmp`, conserva temporalmente `/config.bak` y reemplaza `/config.json`; ante fallo, responde `storage_error` y no cambia el estado en memoria. Al arrancar, intenta recuperar un reemplazo interrumpido, valida la configuración y reanuda las automatizaciones habilitadas. La escritura no depende de que USB siga conectado.
 
-`set_config` deja las automatizaciones pausadas y activa las lecturas periódicas. `safe_mode` con `enabled:true` apaga las salidas, pero conserva esas lecturas; `enabled:false` habilita las automatizaciones. `set_actuator_state` permite ajustar el LED y la posición del servo solo mientras está pausado; la orden manual es temporal y no altera el proyecto guardado. `test_actuator` sigue limitado a pruebas breves; el servo de prueba vuelve al centro al expirar el segundo y el zumbador se apaga automáticamente. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). `get_runtime_state` informa el estado de cada periférico junto con la lectura estable del botón y el LED de la regla fija.
+`set_config` deja las automatizaciones pausadas y activa las lecturas periódicas. `safe_mode` con `enabled:true` apaga las salidas, pero conserva esas lecturas; `enabled:false` habilita las automatizaciones. `set_actuator_state` permite ajustar el LED y la posición del servo solo mientras está pausado; la orden manual es temporal y no altera el proyecto guardado. `test_actuator` sigue limitado a pruebas breves; el servo de prueba vuelve al centro al expirar el segundo y el zumbador se apaga automáticamente. El botón tiene antirrebote configurable entre 1 y 1000 ms (50 ms en el asistente). `get_runtime_state` informa el estado de cada periférico junto con las lecturas estables del botón y el LED.
 
 El flasher web detecta la familia del chip antes de escribir y selecciona su bundle de firmware. Escribe solamente bootloader, tabla de particiones, `boot_app0` e imagen de aplicación en sus direcciones conocidas; `eraseAll:false` preserva LittleFS. El empaquetado y el pipeline validan que la imagen de aplicación quepa en su partición sin invadir la siguiente. La PWA verifica el hash SHA-256 de cada artefacto antes de escribir y solicita confirmación explícita. No actualiza `config.json` ni inicia la automatización tras flashear.
 
@@ -129,4 +129,4 @@ Los pines de strapping se advierten para evitar conflictos durante el arranque, 
 
 ## Límites
 
-Hasta 20 periféricos y 30 automatizaciones en el esquema; el firmware ejecuta solo la regla fija de primer botón → primer LED. `config.json` ≤ 16 KB.
+Hasta 20 periféricos y 30 automatizaciones en el esquema; el firmware valida y ejecuta las reglas habilitadas del archivo dentro de los límites de recursos y tamaño. `config.json` ≤ 16 KB.

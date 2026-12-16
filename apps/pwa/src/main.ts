@@ -190,6 +190,8 @@ let communicationHistory: Array<{
 }> = [];
 const diagnosticLog: DiagnosticLogEntry[] = [];
 let selectedWirePeripheral: SelectedCircuitWire | undefined;
+let circuitZoom = 1;
+let circuitFitToWidth = false;
 let draggingPaletteComponent: { type: CircuitComponentType; pointerId: number } | undefined;
 let draggingComponent: {
   peripheralId: string;
@@ -487,6 +489,50 @@ function addAutomation(config: Config): Config {
   };
 }
 
+function addSimpleAutomation(config: Config): Config {
+  if (config.automations.length >= MAX_AUTOMATIONS) {
+    throw new Error(`El proyecto admite hasta ${MAX_AUTOMATIONS} reglas.`);
+  }
+  const button = config.peripherals.find((item) => item.type === 'button');
+  const led = config.peripherals.find((item) => item.type === 'led');
+  if (!button || !led) throw new Error('Agregá un botón y un LED en Circuito para usar esta regla.');
+  const index = config.automations.length + 1;
+  let id = `regla_${index}`;
+  let suffix = index;
+  while (config.automations.some((automation) => automation.id === id)) id = `regla_${++suffix}`;
+  const automation: Automation = {
+    id,
+    name: 'Botón alterna LED',
+    enabled: true,
+    authoringMode: 'form',
+    trigger: { kind: 'reading_changed', sourceId: button.id, op: 'eq', value: true },
+    conditions: [],
+    actions: [{ type: 'toggle_led', targetId: led.id }],
+    cooldownMs: 0,
+  };
+  return { ...config, automations: [...config.automations, automation] };
+}
+
+function isSimpleButtonLedAutomation(automation: Automation, config: Config): boolean {
+  const button = config.peripherals.find((item) => item.type === 'button');
+  const led = config.peripherals.find((item) => item.type === 'led');
+  const action = automation.actions[0];
+  return Boolean(
+    automation.name === 'Botón alterna LED' &&
+    button &&
+    led &&
+    automation.trigger.kind === 'reading_changed' &&
+    automation.trigger.sourceId === button.id &&
+    automation.trigger.op === 'eq' &&
+    automation.trigger.value === true &&
+    automation.conditions.length === 0 &&
+    automation.actions.length === 1 &&
+    action?.type === 'toggle_led' &&
+    action.targetId === led.id &&
+    automation.cooldownMs === 0,
+  );
+}
+
 function newCondition(sensor: Peripheral): Automation['conditions'][number] {
   return sensor.type === 'button'
     ? { kind: 'reading_compare', sourceId: sensor.id, op: 'eq', value: true }
@@ -677,6 +723,11 @@ function nextSafePin(
   return pin;
 }
 
+function circuitPinDirection(peripheral: Peripheral, pinName: string): 'input' | 'output' {
+  return pinName === 'trig' || peripheral.role === 'actuator' ||
+    peripheral.type === 'dht' || peripheral.type === 'dht11' ? 'output' : 'input';
+}
+
 function addCircuitComponent(type: CircuitComponentType, position?: CircuitPosition): void {
   const project = currentProject();
   if (!project) throw new Error('Abrí un proyecto antes de agregar componentes.');
@@ -731,8 +782,7 @@ function connectCircuitComponent(peripheralId: string, pinName: string, pin: num
   const peripheral = project.config.peripherals.find((item) => item.id === peripheralId);
   if (!peripheral) throw new Error('Agregá el componente antes de conectarlo.');
   const analog = peripheral.type === 'potentiometer' || peripheral.type === 'photoresistor';
-  const direction = pinName === 'trig' || peripheral.role === 'actuator' ||
-    peripheral.type === 'dht' || peripheral.type === 'dht11' ? 'output' : 'input';
+  const direction = circuitPinDirection(peripheral, pinName);
   const issue = checkPin(pin, direction, project.boardProfileId);
   if (issue && issue !== 'strapping') {
     throw new Error(`GPIO${pin} no es válido para ${peripheral.name} (${issue}).`);
@@ -1231,6 +1281,44 @@ function componentWidgetsMarkup(project: ProjectRecord): string {
     </div>`;
 }
 
+function mobilePinConnectionsMarkup(project: ProjectRecord): string {
+  const profilePins = Array.from(new Set(getBoardProfile(project.boardProfileId).headers
+    .flatMap((header) => header.pins.flatMap((headerPin) =>
+      headerPin.gpio === undefined ? [] : [headerPin.gpio]))));
+  const connections = project.config.peripherals
+    .filter((peripheral) => peripheral.type !== 'i2c_display')
+    .flatMap((peripheral) => Object.entries(peripheral.pins).map(([pinName, currentPin]) => {
+      const direction = circuitPinDirection(peripheral, pinName);
+      const analog = peripheral.type === 'potentiometer' || peripheral.type === 'photoresistor';
+      const options = profilePins.flatMap((pin) => {
+        const issue = checkPin(pin, direction, project.boardProfileId);
+        if ((issue && issue !== 'strapping') || (analog && !isAnalogInputPin(pin, project.boardProfileId))) return [];
+        const occupied = project.config.peripherals.some((other) =>
+          Object.entries(other.pins).some(([otherPinName, otherPin]) =>
+            otherPin === pin && (other.id !== peripheral.id || otherPinName !== pinName)));
+        const label = `GPIO${pin}${pin === currentPin ? ' · conectado' : occupied ? ' · ocupado' : issue === 'strapping' ? ' · requiere cuidado' : ''}`;
+        return [`<option value="${pin}" ${pin === currentPin ? 'selected' : ''} ${occupied ? 'disabled' : ''}>${label}</option>`];
+      });
+      if (!options.some((option) => option.includes(`value="${currentPin}"`))) {
+        options.unshift(`<option value="${currentPin}" selected disabled>GPIO${currentPin} · actual</option>`);
+      }
+      const label = `${peripheral.name} · ${pinName.toUpperCase()}`;
+      return `<label class="mobile-pin-connection">
+        <span>${escapeHtml(label)}</span>
+        <select data-circuit-pin-peripheral="${escapeHtml(peripheral.id)}" data-circuit-pin-name="${escapeHtml(pinName)}" data-testid="mobile-pin-picker-${escapeHtml(peripheral.id)}-${escapeHtml(pinName)}" aria-label="GPIO para ${escapeHtml(label)}">
+          ${options.join('')}
+        </select>
+      </label>`;
+    }));
+  if (!connections.length) return '';
+  return `
+    <section class="mobile-pin-connections" data-testid="mobile-pin-connections" aria-labelledby="mobile-pin-connections-title">
+      <h3 id="mobile-pin-connections-title">Conexiones por terminal</h3>
+      <p class="muted">Elegí un GPIO compatible. Los pines ocupados no se pueden seleccionar.</p>
+      <div class="mobile-pin-connection-list">${connections.join('')}</div>
+    </section>`;
+}
+
 function circuitMarkup(project: ProjectRecord): string {
   const hasButton = project.config.peripherals.some((item) => item.type === 'button');
   const hasLed = project.config.peripherals.some((item) => item.type === 'led');
@@ -1254,7 +1342,8 @@ function circuitMarkup(project: ProjectRecord): string {
       ledOn: boardLedOn,
       sensorValues,
       componentValues,
-    }, selectedWirePeripheral)}
+    }, selectedWirePeripheral, { zoom: circuitZoom, fitToWidth: circuitFitToWidth })}
+    ${mobilePinConnectionsMarkup(project)}
     ${componentWidgetsMarkup(project)}`;
 }
 
@@ -1399,10 +1488,7 @@ function automationMarkup(project: ProjectRecord): string {
     </div>`;
   };
   const addRuleButton = `<button class="primary" data-action="add-automation" ${sensors.length === 0 || project.config.automations.length >= MAX_AUTOMATIONS ? 'disabled' : ''}>Agregar regla</button>`;
-  return `
-    <p class="eyebrow">Automatizaciones</p>
-    <h2>Reglas del circuito</h2>
-    <p class="muted">Elegí un sensor para iniciar cada regla, sumá condiciones que deben cumplirse todas y ordená las acciones.</p>
+  const ruleEditorMarkup = `
     ${sensors.length === 0 ? '<p class="hint">Agregá al menos un sensor en Circuito para crear reglas.</p>' : ''}
     <div class="component-state-widgets automation-rule-list">
       ${project.config.automations.map((automation, ruleIndex) => {
@@ -1453,6 +1539,50 @@ function automationMarkup(project: ProjectRecord): string {
     ${project.config.automations.length >= MAX_AUTOMATIONS
       ? `<p class="hint">El proyecto admite hasta ${MAX_AUTOMATIONS} reglas.</p>` : ''}
     <div class="action-line">${addRuleButton}<button class="secondary" data-action="go-circuit">Volver a Circuito</button></div>`;
+  const headingMarkup = `
+    <p class="eyebrow">Automatizaciones</p>
+    <h2>Reglas del circuito</h2>
+    <p class="muted">Elegí una regla sencilla para empezar o personalizá condiciones y acciones.</p>`;
+  const button = project.config.peripherals.find((item) => item.type === 'button');
+  const led = project.config.peripherals.find((item) => item.type === 'led');
+
+  if (project.config.automations.length === 0) {
+    const starterMarkup = button && led
+      ? `<section class="simple-automation-starter" data-testid="simple-automation-starter">
+          <p class="eyebrow">Para empezar</p>
+          <h3>Cuando presionás ${escapeHtml(button.name)}, alternar ${escapeHtml(led.name)}</h3>
+          <p>La regla se crea solo si elegís agregarla. Después podés editarla o quitarla.</p>
+          <button class="primary" type="button" data-action="add-simple-automation" data-testid="create-simple-automation">Crear regla sencilla</button>
+        </section>`
+      : `<section class="simple-automation-starter" data-testid="simple-automation-starter">
+          <p class="eyebrow">Para empezar</p>
+          <h3>Una regla sencilla necesita un botón y un LED</h3>
+          <p>Agregalos en Circuito para poder crear la actividad guiada.</p>
+          <button class="secondary" type="button" data-action="go-circuit">Ir a Circuito</button>
+        </section>`;
+    return `${headingMarkup}${starterMarkup}
+      <details class="automation-advanced">
+        <summary>Crear una regla avanzada</summary>
+        ${ruleEditorMarkup}
+      </details>`;
+  }
+
+  const simpleAutomation = project.config.automations[0];
+  if (project.config.automations.length === 1 && simpleAutomation &&
+      button && led && isSimpleButtonLedAutomation(simpleAutomation, project.config)) {
+    return `${headingMarkup}
+      <article class="simple-automation-summary" data-testid="simple-automation-summary">
+        <p class="eyebrow">Regla sencilla</p>
+        <h3>Cuando presionás ${escapeHtml(button.name)}, alternar ${escapeHtml(led.name)}</h3>
+        <p>Estado: ${simpleAutomation.enabled ? 'Activada' : 'Pausada'}</p>
+        <details class="automation-advanced" data-testid="simple-rule-advanced">
+          <summary>Editar opciones avanzadas de esta regla</summary>
+          ${ruleEditorMarkup}
+        </details>
+      </article>`;
+  }
+
+  return `${headingMarkup}${ruleEditorMarkup}`;
 }
 
 function projectStatusMarkup(project: ProjectRecord): string {
@@ -1528,6 +1658,69 @@ function projectStatusMarkup(project: ProjectRecord): string {
   `;
 }
 
+function projectGuidanceMarkup(project: ProjectRecord): string {
+  const validationIssue = configValidationMessage(project.config, project.boardProfileId);
+  const profileMismatch = connected && compatible &&
+    deviceBoardProfileId !== undefined &&
+    project.boardProfileId !== deviceBoardProfileId;
+  const hasComponents = project.config.peripherals.length > 0;
+  const hasButtonAndLed = project.config.peripherals.some((item) => item.type === 'button') &&
+    project.config.peripherals.some((item) => item.type === 'led');
+  const hasAutomation = project.config.automations.some((automation) => automation.enabled);
+  const hasSensors = project.config.peripherals.some((peripheral) => peripheral.role === 'sensor');
+  let title = 'Agregá al menos un componente';
+  let description = 'Elegí un componente para empezar a armar tu circuito. Podés diseñarlo sin conectar una placa.';
+  let action = '<button class="secondary" data-action="go-circuit">Ir a Circuito</button>';
+
+  if (hasComponents && validationIssue) {
+    title = 'Revisá tu circuito';
+    description = validationIssue;
+  } else if (hasComponents && !connected) {
+    title = 'Tu proyecto está guardado';
+    description = 'El circuito queda en este navegador. Conectá una ESP32 compatible cuando quieras probarlo.';
+    action = '<button class="secondary" data-action="connect-usb">Conectar ESP32</button>';
+  } else if (hasComponents && connected && (!compatible || !storageReady || !deviceBoardProfileStored)) {
+    title = 'Prepará la placa';
+    description = 'Verificá el firmware, el almacenamiento y el perfil de la ESP32 antes de sincronizar.';
+    action = '<button class="secondary" data-action="show-firmware">Abrir Firmware</button>';
+  } else if (hasComponents && profileMismatch) {
+    title = 'Alineá los modelos de placa';
+    description = 'El perfil del proyecto debe coincidir con el guardado en la ESP32 para validar los pines.';
+    action = '<button class="secondary" data-action="adopt-device-profile">Usar perfil del ESP32</button>';
+  } else if (hasComponents && connected && syncText !== 'Sincronizada') {
+    title = 'Sincronizá el proyecto';
+    description = 'La placa recibirá una copia de la configuración y quedará pausada hasta que decidas iniciarla.';
+    action = `<button class="secondary" data-action="send-config" ${validationIssue ? 'disabled' : ''}>Sincronizar</button>`;
+  } else if (hasComponents && connected && syncText === 'Sincronizada' && automationPaused === false) {
+    title = 'El circuito está en marcha';
+    description = 'Observá las lecturas y los estados de los componentes en el diagrama.';
+    action = '<button class="secondary" data-action="pause-board">Pausar circuito</button>';
+  } else if (hasComponents && connected && syncText === 'Sincronizada' && automationPaused === true &&
+      (hasAutomation || hasSensors)) {
+    title = 'La placa está lista para probar';
+    description = 'Iniciá el circuito cuando quieras observar los sensores y ejecutar las automatizaciones activadas.';
+    action = '<button class="primary" data-action="start-board">Iniciar circuito</button>';
+  } else if (hasComponents) {
+    title = 'El circuito está listo para seguir';
+    description = 'La automatización es opcional; podés agregar una regla o continuar diseñando.';
+    action = '<button class="secondary" data-action="go-circuit">Seguir en Circuito</button>';
+  }
+
+  const optionalAutomation = hasButtonAndLed && project.config.automations.length === 0
+    ? '<button class="ghost" data-action="go-automation">Explorar una regla opcional</button>'
+    : '';
+  return `
+    <aside class="project-guidance" data-testid="project-guidance" aria-labelledby="project-guidance-title">
+      <div>
+        <p class="eyebrow">Ruta sugerida · podés avanzar a tu ritmo</p>
+        <h2 id="project-guidance-title">Tu siguiente paso</h2>
+        <strong>${escapeHtml(title)}</strong>
+        <p>${escapeHtml(description)}</p>
+      </div>
+      <div class="project-guidance-actions">${action}${optionalAutomation}</div>
+    </aside>`;
+}
+
 function workspaceMarkup(project: ProjectRecord): string {
   const validationIssue = configValidationMessage(project.config, project.boardProfileId);
   const tabMarkup = `
@@ -1549,6 +1742,7 @@ function workspaceMarkup(project: ProjectRecord): string {
       </div>
     </div>
     ${projectStatusMarkup(project)}
+    ${projectGuidanceMarkup(project)}
     <div class="section-head" style="margin-top:0">
       ${tabMarkup}
       <span class="status ${readyClass(validationIssue)}">${validationIssue ? 'Borrador' : 'Listo'}</span>
@@ -2077,6 +2271,7 @@ function teacherMarkup(): string {
         <p class="eyebrow">Espacio para docentes</p>
         <h1 id="teacher-section-title">Planificá robótica para tu curso</h1>
         <p>Una guía práctica para vincular propuestas con AulaBot, los aprendizajes del nivel y el diseño curricular de tu jurisdicción.</p>
+        <a class="teacher-jump-link" href="#teacher-plan-form" data-testid="teacher-jump-to-plan">Ir directo a mi planificación</a>
       </section>
 
       <section class="step-panel teacher-guidance" aria-labelledby="teacher-guidance-title">
@@ -2087,15 +2282,20 @@ function teacherMarkup(): string {
           <strong>No hay un único formulario nacional de planificación docente.</strong>
           <span>En las fuentes oficiales consultadas no encontramos un formato nacional obligatorio para presentarla. Confirmá los requisitos de supervisión, institución y jurisdicción.</span>
         </div>
-        <p>La Ley de Educación Nacional 26.206 indica que el trabajo docente debe respetar los lineamientos y diseños curriculares de la Nación y de la jurisdicción (art. 67), y prevé acuerdos federales sobre estructuras y aprendizajes comunes (art. 85). La forma de organizar y presentar la planificación debe verificarse localmente.</p>
-        <p>La Resolución CFE 343/18 aprobó los NAP de Educación Digital, Programación y Robótica y acordó que las jurisdicciones los incorporen en sus documentos curriculares. Están organizados por ciclos, no como una secuencia nacional fija año por año; sus aprendizajes no son indicadores vinculantes de promoción. Tomalos como marco común y articulalos con el diseño vigente de tu jurisdicción.</p>
-        <p>Fundamentación, propósitos, contenidos, secuencias, actividades y evaluación son apartados útiles para organizar una planificación; esta guía no los presenta como requisitos obligatorios fijados por un formato nacional.</p>
-        <ul class="teacher-source-list">
-          <li><a href="https://www.argentina.gob.ar/normativa/nacional/ley-26206-123542/texto" target="_blank" rel="noreferrer">Ley de Educación Nacional 26.206 (texto oficial)</a></li>
-          <li><a href="https://www.educ.ar/recursos/150123/nap-de-educacion-digital-programacion-y-robotica" target="_blank" rel="noreferrer">NAP de Educación Digital, Programación y Robótica · Resolución CFE 343/18</a></li>
-          <li><a href="https://www.argentina.gob.ar/nucleos-de-aprendizaje-prioritarios" target="_blank" rel="noreferrer">Núcleos de Aprendizajes Prioritarios · portal oficial</a></li>
-        </ul>
-        <p class="muted">Consultá también el diseño curricular, la normativa de evaluación y las pautas de planificación de tu provincia o CABA y de tu institución. En ETP y otras modalidades, revisá sus marcos específicos.</p>
+        <details class="teacher-curriculum-details" data-testid="teacher-curriculum-details">
+          <summary>Leer el marco completo y sus fuentes</summary>
+          <div class="teacher-curriculum-details-content">
+            <p>La Ley de Educación Nacional 26.206 indica que el trabajo docente debe respetar los lineamientos y diseños curriculares de la Nación y de la jurisdicción (art. 67), y prevé acuerdos federales sobre estructuras y aprendizajes comunes (art. 85). La forma de organizar y presentar la planificación debe verificarse localmente.</p>
+            <p>La Resolución CFE 343/18 aprobó los NAP de Educación Digital, Programación y Robótica y acordó que las jurisdicciones los incorporen en sus documentos curriculares. Están organizados por ciclos, no como una secuencia nacional fija año por año; sus aprendizajes no son indicadores vinculantes de promoción. Tomalos como marco común y articulalos con el diseño vigente de tu jurisdicción.</p>
+            <p>Fundamentación, propósitos, contenidos, secuencias, actividades y evaluación son apartados útiles para organizar una planificación; esta guía no los presenta como requisitos obligatorios fijados por un formato nacional.</p>
+            <ul class="teacher-source-list">
+              <li><a href="https://www.argentina.gob.ar/normativa/nacional/ley-26206-123542/texto" target="_blank" rel="noreferrer">Ley de Educación Nacional 26.206 (texto oficial)</a></li>
+              <li><a href="https://www.educ.ar/recursos/150123/nap-de-educacion-digital-programacion-y-robotica" target="_blank" rel="noreferrer">NAP de Educación Digital, Programación y Robótica · Resolución CFE 343/18</a></li>
+              <li><a href="https://www.argentina.gob.ar/nucleos-de-aprendizaje-prioritarios" target="_blank" rel="noreferrer">Núcleos de Aprendizajes Prioritarios · portal oficial</a></li>
+            </ul>
+            <p class="muted">Consultá también el diseño curricular, la normativa de evaluación y las pautas de planificación de tu provincia o CABA y de tu institución. En ETP y otras modalidades, revisá sus marcos específicos.</p>
+          </div>
+        </details>
       </section>
 
       <section class="teacher-examples" aria-labelledby="teacher-examples-title">
@@ -2217,17 +2417,20 @@ function render(): void {
       </nav>`
     : '';
   const backToAppActionMarkup = activeScreen === 'firmware'
-    ? `<button class="secondary icon-button" data-action="show-project" data-testid="back-to-app" aria-label="Volver a la aplicación" title="Volver a la aplicación">
+    ? `<button class="secondary icon-button responsive-label" data-action="show-project" data-testid="back-to-app" aria-label="Volver a la aplicación" title="Volver a la aplicación">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m0 0 7 7m-7-7 7-7"/></svg>
+        <span class="icon-button-label">Volver</span>
       </button>`
     : '';
   const firmwareActionMarkup = activeScreen === 'project' || activeScreen === 'teacher'
-    ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
+    ? `<button class="ghost icon-button responsive-label" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
+        <span class="icon-button-label">Firmware</span>
       </button>`
     : '';
-  const wifiActionMarkup = `<button class="secondary icon-button" data-action="show-wifi" data-testid="open-wifi" aria-label="${wifiActionLabel}" title="${wifiActionLabel}" ${connected && compatible ? '' : 'disabled'}>
+  const wifiActionMarkup = `<button class="secondary icon-button responsive-label" data-action="show-wifi" data-testid="open-wifi" aria-label="${wifiActionLabel}" title="${wifiActionLabel}" ${connected && compatible ? '' : 'disabled'}>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 8.8a15 15 0 0 1 19 0M5.7 12a10 10 0 0 1 12.6 0m-9.4 3.2a5 5 0 0 1 6.2 0M12 19h.01"/></svg>
+        <span class="icon-button-label">Wi-Fi</span>
       </button>`;
   root!.innerHTML = `
     <main class="shell">
@@ -2239,16 +2442,18 @@ function render(): void {
         <div class="connection">
           ${backToAppActionMarkup}
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
-          <button class="secondary icon-button ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
+          <button class="secondary icon-button responsive-label ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
-            ${connected ? '' : '<span>Conectar</span>'}
+            <span class="icon-button-label">${connectLabel}</span>
           </button>
-          ${connected ? `<button class="secondary icon-button" data-action="show-device-info" data-testid="device-info" aria-label="Información del dispositivo" title="Información del dispositivo">
+          ${connected ? `<button class="secondary icon-button responsive-label" data-action="show-device-info" data-testid="device-info" aria-label="Información del dispositivo" title="Información del dispositivo">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
+            <span class="icon-button-label">Info</span>
           </button>` : ''}
           ${wifiActionMarkup}
-          <button class="ghost icon-button" data-action="show-history" data-testid="communication-history" aria-label="Historial de comunicación" title="Historial de comunicación">
+          <button class="ghost icon-button responsive-label" data-action="show-history" data-testid="communication-history" aria-label="Historial de comunicación" title="Historial de comunicación">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5m4-1v5l3 2"/></svg>
+            <span class="icon-button-label">Historial</span>
           </button>
           ${firmwareActionMarkup}
         </div>`}
@@ -2728,6 +2933,8 @@ async function handleAction(button: HTMLElement): Promise<void> {
       const project = store.create(name, projectBoardProfileId);
       currentProjectId = project.projectId;
       tab = 'circuit';
+      circuitZoom = 1;
+      circuitFitToWidth = false;
       runtimeStateAvailable = false;
       sensorValues = {};
       componentValues = {};
@@ -2738,6 +2945,8 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'open-project') {
       currentProjectId = button.dataset.id;
       tab = 'circuit';
+      circuitZoom = 1;
+      circuitFitToWidth = false;
       runtimeStateAvailable = false;
       sensorValues = {};
       componentValues = {};
@@ -2900,7 +3109,17 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'go-automation') {
       tab = 'automation';
       render();
-
+    } else if (action === 'circuit-zoom-in') {
+      circuitZoom = Math.min(1.6, Math.round((circuitZoom + 0.15) * 100) / 100);
+      circuitFitToWidth = false;
+      render();
+    } else if (action === 'circuit-zoom-out') {
+      circuitZoom = Math.max(0.7, Math.round((circuitZoom - 0.15) * 100) / 100);
+      circuitFitToWidth = false;
+      render();
+    } else if (action === 'circuit-fit-to-width') {
+      circuitFitToWidth = true;
+      render();
     } else if (action === 'add-component') {
       const type = button.dataset.componentType;
       if (!isCircuitComponentType(type) || type === 'i2c_display') throw new Error('Tipo de componente desconocido.');
@@ -2915,6 +3134,12 @@ async function handleAction(button: HTMLElement): Promise<void> {
       const project = currentProject();
       if (!project) return;
       updateProject(project, addAutomation(project.config));
+      tab = 'automation';
+      render();
+    } else if (action === 'add-simple-automation') {
+      const project = currentProject();
+      if (!project) return;
+      updateProject(project, addSimpleAutomation(project.config));
       tab = 'automation';
       render();
     } else if (action === 'remove-automation') {
@@ -3476,6 +3701,14 @@ root.addEventListener('change', async (event) => {
     return;
   }
   try {
+    if (target instanceof HTMLSelectElement && target.dataset.circuitPinName) {
+      const peripheralId = target.dataset.circuitPinPeripheral;
+      const pin = Number(target.value);
+      if (!peripheralId || !Number.isInteger(pin)) throw new Error('Elegí un GPIO válido para conectar el terminal.');
+      connectCircuitComponent(peripheralId, target.dataset.circuitPinName, pin);
+      render();
+      return;
+    }
     if (automationControlChanged(target)) return;
     const project = currentProject();
     if (target.dataset.field === 'project-board-profile' && project) {

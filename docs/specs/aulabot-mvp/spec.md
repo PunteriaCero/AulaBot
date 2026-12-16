@@ -18,7 +18,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 |---|---|
 | Conexión Web Serial | Implementada; hardware real requiere prueba HIL |
 | Biblioteca local, borradores e importación/exportación | Implementados |
-| Tablero visual de circuito botón/LED y formulario de automatización | Implementados |
+| Tablero visual de circuito y editor de automatización | Implementados |
 | Estado de componentes por serie | Implementado en la pantalla Circuito cuando la placa está conectada y sincronizada |
 | `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
 | Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
@@ -30,7 +30,8 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Tablero para agregar y arrastrar botón + LED, conectar terminales de señal a GPIO y guardar la distribución local.
 - Pines iniciales seguros (GPIO26 para botón, GPIO25 para LED), validación de seguridad y guía de cableado.
 - Estado automático del botón y LED en la pantalla Circuito cuando la placa está conectada y sincronizada.
-- Una sección opcional con formulario guiado para crear la regla **al presionar el botón, alternar el LED**.
+- Una guía contextual no bloqueante para el próximo paso del proyecto.
+- Una receta opcional **al presionar el botón, alternar el LED**, creada solo tras una acción explícita, y un editor para configurar varias reglas, condiciones y acciones.
 - Envío explícito de `Config`, indicador de sincronización y un control Iniciar/Pausar basado en el estado informado por el ESP32.
 - Instalación/actualización de firmware desde la PWA con un binario precompilado incluido y disponible offline.
 - Uso local sin cuentas, backend ni sincronización en la nube.
@@ -138,24 +139,32 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - Cableado esperado: LED con resistencia en serie y botón entre GPIO y GND usando pull-up interno. El botón es activo en bajo.
 - El tablero actualiza los cables cuando cambian las conexiones y muestra el estado reportado por la placa cuando está conectada y sincronizada.
 - Si el pin es inválido, está ocupado o es incompatible con la dirección, se explica la corrección y no se permite validar/enviar.
+- En pantallas estrechas, la selección por terminal y GPIO ofrece una alternativa al diagrama; utiliza la misma validación de pines y no escanea ni fuerza GPIO.
 - Nunca se escanean pines ni se seleccionan por fuerza. Se aplican las reglas de [protocol-and-schema.md](../../protocol-and-schema.md).
 
 ### 5.4 Estado en vivo del circuito
 
 - Circuito es la pantalla principal del proyecto; no hay un paso obligatorio de prueba.
+- Una guía contextual recomienda el próximo paso, pero no bloquea la edición ni exige conectar una placa para diseñar.
+- El resumen visual conserva separados los estados de conexión, compatibilidad, sincronización y ejecución.
 - Con la placa conectada y el hash de configuración sincronizado, el tablero muestra automáticamente si el botón está presionado y si el LED está encendido.
 - Sin conexión o sincronización vigente, el diagrama y las conexiones siguen disponibles, pero no se presenta telemetría como estado actual.
 
 ### 5.5 Formulario de automatización
 
 - La sección **Automatizaciones** es opcional y accesible desde la navegación del proyecto; no bloquea el uso del circuito.
-- La regla no está creada de antemano. El alumno la construye con controles guiados y opciones filtradas por los periféricos del proyecto.
-- En el MVP hay una automatización editable en la UI:
-  - **Cuando:** el botón pasa a presionado.
+- La receta no está creada de antemano. Si el proyecto tiene un botón y un LED, el alumno puede elegir crearla explícitamente:
+  - **Cuando:** se presiona el botón.
   - **Hacer:** alternar el estado del LED.
+- La receta se presenta resumida; sus opciones avanzadas y el editor completo siguen disponibles. El editor permite varias reglas, condiciones y acciones filtradas por los periféricos del proyecto.
 - Cada pulsación estable produce como máximo una alternancia. El LED comienza apagado después de cargar/iniciar un proyecto nuevo.
 - El formulario produce la acción aditiva `toggle_led` con un destino LED válido.
 - Los bloques y el código son etapas posteriores; deben editar el mismo `Config`, no crear formatos distintos.
+
+### 5.10 Recursos docentes
+
+- La pantalla docente ofrece un enlace directo a la planificación anual.
+- El resumen curricular y la advertencia sobre requisitos jurisdiccionales permanecen visibles; el desarrollo y las fuentes oficiales se pueden desplegar sin perderse.
 
 ### 5.6 Conexión y compatibilidad del ESP32
 
@@ -248,6 +257,10 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 15. La exportación e importación conservan proyectos y borradores; un nombre repetido no reemplaza datos existentes.
 16. Un alumno puede completar el flujo sin terminal con una ESP32 compatible, guardar/exportar el proyecto y comprender el estado de sincronización.
 17. El detalle del dispositivo lee y muestra la configuración instalada; el historial permite revisar, limpiar y exportar la comunicación de la sesión con contraseñas Wi-Fi redactadas.
+18. La guía del proyecto recomienda un próximo paso contextual sin fusionar estados de placa ni bloquear el trabajo offline.
+19. La receta botón → LED solo se crea por elección explícita y no elimina el editor avanzado.
+20. En móvil, los controles de tamaño del diagrama y el selector de terminal/GPIO mantienen la validación del perfil de placa; GPIO6–11 no se ofrecen.
+21. La pantalla docente permite saltar al formulario y desplegar el marco completo y sus fuentes.
 18. El flasheo se ofrece ante firmware/schema incompatible y reutiliza el puerto conectado; la pantalla Firmware también permite recuperar almacenamiento no disponible con confirmación, sin formatear LittleFS montado.
 
 ## 9. Decisiones para etapas posteriores

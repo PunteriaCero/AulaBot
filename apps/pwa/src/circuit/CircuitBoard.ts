@@ -18,6 +18,10 @@ export interface SelectedCircuitWire {
   peripheralId: string;
   pinName: string;
 }
+export interface CircuitViewportOptions {
+  zoom: number;
+  fitToWidth: boolean;
+}
 export interface CircuitPosition {
   x: number;
   y: number;
@@ -421,6 +425,7 @@ export function renderCircuitEditor(
   project: ProjectRecord,
   state: RuntimeDisplayState,
   selectedWire: SelectedCircuitWire | undefined,
+  viewport: CircuitViewportOptions = { zoom: 1, fitToWidth: false },
 ): string {
   const profile = getBoardProfile(project.boardProfileId);
   const peripherals = project.config.peripherals;
@@ -446,6 +451,10 @@ export function renderCircuitEditor(
   const selectionHint = selectedWire
     ? `Ahora elegí un GPIO para ${selectedWire.pinName.toUpperCase()} de ${peripherals.find((item) => item.id === selectedWire.peripheralId)?.name ?? 'un componente'}.`
     : 'Elegí una terminal de señal y luego un GPIO para dibujar su conexión.';
+  const zoom = Math.max(0.7, Math.min(1.6, viewport.zoom));
+  const canvasStyle = viewport.fitToWidth
+    ? 'width:100%; min-width:0'
+    : `width:${Math.round(zoom * 100)}%; min-width:${Math.round(860 * zoom)}px`;
   const paletteItems: Array<[CircuitComponentType, string]> = [
     ['button', 'Botón'], ['led', 'LED'], ['buzzer', 'Zumbador pasivo'], ['servo', 'Servo SG90'],
     ['ultrasonic', 'HC-SR04'], ['potentiometer', 'Potenciómetro'], ['photoresistor', 'Fotoresistencia'], ['dht', 'DHT11'],
@@ -465,8 +474,14 @@ export function renderCircuitEditor(
         <span class="muted">${selectionHint}</span>
       </div>
       <p class="hint circuit-safety">Cada componente muestra sus terminales SIG/TRIG/ECHO, VCC y GND. Los accesorios pasivos se agregan automáticamente dentro del grupo visual del componente; al moverlo o quitarlo, se mueven o quitan con él. ${escapeMarkup(externalPowerWarning)} La fuente es una representación del diagrama, no se detecta ni se valida el equipo físico. Reserva presupuestaria: ${SG90_SOURCE_BUDGET_MA} mA por servo a la entrada de 5 V (margen de diseño, no máximo publicado) y ${HC_SR04_SOURCE_BUDGET_MA} mA por HC-SR04 (15 mA de corriente de trabajo en la hoja citada más margen). DHT11, potenciómetro y fotoresistencia se alimentan desde 3,3 V y no se suman a esta fuente. TowerPro no publica la corriente de bloqueo del SG90: un valor bajo ${EXTERNAL_SUPPLY_LIMIT_MA} mA no garantiza que la fuente/regulador real alcance. Las conexiones y componentes se guardan en el mismo config.json.</p>
+      <div class="circuit-canvas-toolbar" role="group" aria-label="Tamaño del diagrama">
+        <button class="secondary" type="button" data-action="circuit-zoom-out" data-testid="circuit-zoom-out" aria-label="Alejar diagrama" ${zoom <= 0.7 ? 'disabled' : ''}>−</button>
+        <output data-testid="circuit-zoom-level">${viewport.fitToWidth ? 'Ajustar al ancho' : `${Math.round(zoom * 100)}%`}</output>
+        <button class="secondary" type="button" data-action="circuit-zoom-in" data-testid="circuit-zoom-in" aria-label="Acercar diagrama" ${zoom >= 1.6 ? 'disabled' : ''}>＋</button>
+        <button class="ghost" type="button" data-action="circuit-fit-to-width" data-testid="circuit-fit-to-width">Ajustar al ancho</button>
+      </div>
       <div class="circuit-canvas-scroll">
-        <svg class="circuit-canvas" data-board-profile="${profile.id}" viewBox="0 0 ${VIEW_WIDTH} ${height}" role="img" aria-label="Diagrama simplificado de componentes, pines y alimentación externa">
+        <svg class="circuit-canvas" data-board-profile="${profile.id}" viewBox="0 0 ${VIEW_WIDTH} ${height}" style="${canvasStyle}" role="img" aria-label="Diagrama simplificado de componentes, pines y alimentación externa">
           <rect class="canvas-background" x="0" y="0" width="${VIEW_WIDTH}" height="${height}" rx="18" />
           ${peripherals.map((item) => componentWiresMarkup(item, positions.get(item.id)!, profile)).join('')}
           ${boardGraphicMarkup(profile, selectedWire, project.config, true)}

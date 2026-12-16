@@ -107,6 +107,30 @@ test('mantiene la landing limpia y abre la herramienta y los recursos docentes',
   await expect(page.getByTestId('teacher-screen')).toBeVisible();
 });
 
+test('orienta el primer paso de un proyecto sin requerir una placa conectada', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  page.once('dialog', async (dialog) => dialog.accept('Primer proyecto'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+
+  const guidance = page.getByTestId('project-guidance');
+  await expect(guidance).toBeVisible();
+  await expect(guidance).toContainText('Agregá al menos un componente');
+  await expect(page.getByTestId('connect-usb')).toBeVisible();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+});
+
+test('muestra el nombre de las acciones de placa en pantallas estrechas', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  await expect(page.getByTestId('open-wifi')).toContainText('Wi-Fi');
+  await expect(page.getByTestId('communication-history')).toContainText('Historial');
+  await expect(page.getByTestId('open-firmware')).toContainText('Firmware');
+  await expect(page.getByTestId('open-firmware')).toHaveAttribute('aria-label', 'Firmware y almacenamiento');
+});
+
 test('usa un transporte virtual solo en tests y responde ping', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -121,7 +145,7 @@ test('usa un transporte virtual solo en tests y responde ping', async ({ page })
   await expect(page.getByRole('button', { name: 'Simulador' })).toHaveCount(0);
   await connectTestBoard(page);
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
-  await expect(page.getByTestId('connect-usb')).toHaveText('');
+  await expect(page.getByTestId('connect-usb')).toHaveText('Desconectar');
   await expect(page.getByTestId('connect-usb')).toHaveAttribute('aria-label', 'Desconectar');
   await expect(page.getByTestId('open-firmware')).toBeVisible();
   await page.getByTestId('communication-history').click();
@@ -394,6 +418,30 @@ test('permite arrastrar componentes al tablero y conserva su ubicación', async 
   await expect(page.locator('[data-circuit-component="button"]')).toHaveAttribute('transform', movedPosition!);
 });
 
+test('ajusta el diagrama al móvil y ofrece conexiones GPIO validadas', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  page.once('dialog', async (dialog) => dialog.accept('Circuito móvil'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  await page.setViewportSize({ width: 390, height: 844 });
+
+  const canvas = page.locator('.circuit-canvas');
+  await page.getByTestId('circuit-zoom-in').click();
+  await expect(page.getByTestId('circuit-zoom-level')).toHaveText('115%');
+  await page.getByTestId('circuit-fit-to-width').click();
+  await expect(canvas).toHaveAttribute('style', /min-width:\s*0/);
+
+  const connections = page.getByTestId('mobile-pin-connections');
+  await expect(connections).toBeVisible();
+  const buttonPin = connections.locator('[data-circuit-pin-peripheral="button"][data-circuit-pin-name="signal"]');
+  await expect(buttonPin).toHaveValue('26');
+  await expect(buttonPin.locator('option[value="6"]')).toHaveCount(0);
+  await expect(buttonPin.locator('option[value="25"]')).toBeDisabled();
+  await buttonPin.selectOption('27');
+  await expect(page.locator('[data-circuit-wire="button"]')).toHaveAttribute('data-pin', '27');
+});
+
 test('edita reglas, condiciones AND y acciones ordenadas con RTTTL validado', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -420,6 +468,7 @@ test('edita reglas, condiciones AND y acciones ordenadas con RTTTL validado', as
   await page.getByRole('button', { name: 'Abrir proyecto' }).click();
   await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
 
+  await page.getByText('Crear una regla avanzada').click();
   await page.getByRole('button', { name: 'Agregar regla' }).click();
   const rule = page.locator('[data-testid^="automation-card-"]');
   await expect(rule).toHaveCount(1);
@@ -460,6 +509,26 @@ test('edita reglas, condiciones AND y acciones ordenadas con RTTTL validado', as
   await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(0);
 });
 
+test('ofrece una receta simple solo cuando se elige y conserva el editor avanzado', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  page.once('dialog', async (dialog) => dialog.accept('Regla sencilla'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  await page.getByTestId('project-guidance').getByRole('button', { name: 'Explorar una regla opcional' }).click();
+
+  await expect(page.getByTestId('simple-automation-starter')).toBeVisible();
+  await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(0);
+  await page.getByTestId('create-simple-automation').click();
+
+  const simpleRule = page.getByTestId('simple-automation-summary');
+  await expect(simpleRule).toContainText('Cuando presionás Botón, alternar LED');
+  await expect(page.getByTestId('simple-rule-advanced')).toBeVisible();
+  await expect(page.locator('[data-testid^="automation-card-"]')).toBeHidden();
+  await page.getByText('Editar opciones avanzadas de esta regla').click();
+  await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(1);
+});
+
 test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de iniciar', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -468,8 +537,8 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await addButtonAndLed(page);
   await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
-  await page.getByRole('button', { name: 'Agregar regla' }).click();
-  await page.getByRole('button', { name: 'Volver a Circuito' }).click();
+  await page.getByTestId('create-simple-automation').click();
+  await page.getByRole('button', { name: 'Circuito', exact: true }).click();
   await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
 
   page.once('dialog', async (dialog) => dialog.accept());
@@ -1017,6 +1086,7 @@ test('guía docente permite armar, guardar y preparar para imprimir un plan anua
   await expect(page.getByTestId('connect-usb')).toBeVisible();
   await expect(page.getByRole('heading', { name: 'Qué establece el marco nacional' })).toBeVisible();
   await expect(page.getByText(/no hay un único formulario nacional/i)).toBeVisible();
+  await page.getByText('Leer el marco completo y sus fuentes').click();
   await expect(page.getByRole('link', { name: /NAP de Educación Digital/i })).toHaveAttribute('href', /educ\.ar/);
   await page.getByLabel('Año/ciclo y curso/división').fill('4.º año · 2.ª división');
   await page.getByLabel('Fundamentación').fill('Vincular robótica con problemas del entorno escolar.');
@@ -1047,4 +1117,20 @@ test('guía docente permite armar, guardar y preparar para imprimir un plan anua
   await expect(page.getByLabel('Año/ciclo y curso/división')).toHaveValue('4.º año · 2.ª división');
   await expect(page.getByLabel('Fundamentación')).toHaveValue('Vincular robótica con problemas del entorno escolar.');
   await expect(page.getByTestId('teacher-sequence')).toHaveCount(2);
+});
+
+test('docentes pueden ir directo al formulario y desplegar el marco curricular', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('teacher-open').click();
+
+  const jumpLink = page.getByTestId('teacher-jump-to-plan');
+  await expect(jumpLink).toHaveAttribute('href', '#teacher-plan-form');
+  await jumpLink.click();
+  await expect(page.getByTestId('teacher-plan-form')).toBeInViewport();
+
+  const curriculumDetails = page.getByTestId('teacher-curriculum-details');
+  await expect(curriculumDetails).toBeVisible();
+  await expect(curriculumDetails.getByRole('link', { name: /NAP de Educación Digital/i })).toBeHidden();
+  await curriculumDetails.locator('summary').click();
+  await expect(curriculumDetails.getByRole('link', { name: /NAP de Educación Digital/i })).toBeVisible();
 });
