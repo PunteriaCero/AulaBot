@@ -1933,10 +1933,10 @@ function frontendUpdateAlertMarkup(): string {
 }
 
 function clarityConsentDetailsMarkup(): string {
-  return `<p>Microsoft Clarity registra interacciones de uso para crear mapas de calor y grabaciones de sesión. Esta analítica solo debe habilitarla una persona adulta responsable. La aplicación está dirigida a alumnos de 8–14 años y Microsoft desaconseja usar Clarity en productos dirigidos a menores de 18. La PWA no verifica edad ni identidad; si eres estudiante, no aceptes y consulta a una persona adulta.</p>
+  return `<p>Ayuda a mejorar AulaBot registrando interacciones de uso. Esto permitirá que recibas soporte técnico frente a eventuales problemas.</p>
     <label class="clarity-adult-confirmation">
       <input type="checkbox" data-clarity-adult-confirmation ${clarityAdultConfirmation ? 'checked' : ''}>
-      <span>Confirmo que soy una persona adulta responsable y autorizo la analítica de Microsoft Clarity en este dispositivo.</span>
+      <span>Confirmo que soy adulto responsable y autorizo su uso.</span>
     </label>`;
 }
 
@@ -1973,7 +1973,7 @@ function clarityConsentDialogMarkup(): string {
     </div>
     ${clarityConsentErrorMarkup()}
     ${clarityConsent === 'accepted'
-      ? '<p>La analítica de Microsoft Clarity está habilitada en este dispositivo. Podés retirarla cuando quieras.</p>'
+      ? '<p>Aceptaste compartir datos de uso para ayudar a mejorar AulaBot y recibir soporte técnico.</p>'
       : clarityConsentDetailsMarkup()}
     <div class="action-line">${consentActions}</div>
   </dialog>`;

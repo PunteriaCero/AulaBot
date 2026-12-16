@@ -16,10 +16,10 @@ test('requires adult confirmation before loading Clarity and allows withdrawing 
   await expect(acceptButton).toBeDisabled();
   await expect(page.locator('script[src*="clarity.ms/tag"]')).toHaveCount(0);
 
-  const adultConfirmation = notice.getByRole('checkbox', { name: /Confirmo que soy una persona adulta responsable/ });
+  const adultConfirmation = notice.getByRole('checkbox', { name: 'Confirmo que soy adulto responsable y autorizo su uso.' });
   const noticeBounds = await notice.boundingBox();
   const checkboxBounds = await adultConfirmation.boundingBox();
-  const confirmationTextBounds = await notice.getByText(/Confirmo que soy una persona adulta responsable/).boundingBox();
+  const confirmationTextBounds = await notice.getByText('Confirmo que soy adulto responsable y autorizo su uso.').boundingBox();
   if (!noticeBounds || !checkboxBounds || !confirmationTextBounds) {
     throw new Error('No se pudieron medir los elementos del consentimiento adulto.');
   }
@@ -38,6 +38,7 @@ test('requires adult confirmation before loading Clarity and allows withdrawing 
   await page.getByRole('button', { name: 'Privacidad y analítica' }).click();
   const preferences = page.getByRole('dialog', { name: 'Privacidad y analítica' });
   await expect(preferences).toBeVisible();
+  await expect(preferences.getByText('Aceptaste compartir datos de uso para ayudar a mejorar AulaBot y recibir soporte técnico.')).toBeVisible();
   await preferences.getByRole('button', { name: 'Retirar consentimiento' }).click();
   expect(await page.evaluate(() => localStorage.getItem('aulabot.clarity-consent.v1'))).toBe('rejected');
 
