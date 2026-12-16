@@ -131,6 +131,32 @@ p { line-height: 1.55; }
 .project-menu-items button:hover { background: #edf3f4; }
 .project-menu-items button.danger { color: #9c3d2c; }
 .project-menu-items button.danger:hover { background: #fff0eb; }
+.profile-button { display: inline-flex; align-items: center; gap: 9px; max-width: 220px; padding: 7px 12px 7px 8px; }
+.profile-button > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.profile-avatar { width: 38px; height: 38px; flex: 0 0 auto; border-radius: 12px; object-fit: cover; }
+.profile-dialog { width: min(680px, calc(100vw - 32px)); }
+.profile-privacy-note { margin: 0 0 16px; padding: 12px 14px; border-radius: 12px; background: #fff4dc; color: #745a1b; font-size: .88rem; }
+.profile-choice-list { display: grid; max-height: 42vh; gap: 8px; overflow: auto; margin: 0 0 18px; }
+.profile-choice { display: flex; width: 100%; align-items: center; gap: 12px; padding: 10px 12px; color: var(--ink); background: #f4f8f8; text-align: left; }
+.profile-choice:hover { background: #e2edef; }
+.profile-choice.active { outline: 2px solid var(--teal); background: #e5f5f2; }
+.profile-choice > span { flex: 1; font-weight: 700; }
+.profile-choice small { color: var(--teal-dark); font-weight: 700; }
+.profile-form { display: grid; gap: 14px; }
+.profile-form-hint { margin: -7px 0 0; font-size: .84rem; }
+.profile-avatar-fieldset { min-width: 0; margin: 0; padding: 12px; border: 1px solid var(--line); border-radius: 14px; }
+.profile-avatar-fieldset legend { padding: 0 7px; color: var(--ink); font-weight: 700; }
+.profile-avatar-grid { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px; }
+.profile-avatar-choice { display: grid; min-width: 0; justify-items: center; gap: 5px; padding: 8px 4px; color: var(--ink); background: #f4f8f8; }
+.profile-avatar-choice:hover { background: #e2edef; }
+.profile-avatar-choice.selected { outline: 2px solid var(--teal); background: #e5f5f2; }
+.profile-avatar-choice img { width: 48px; height: 48px; border-radius: 14px; }
+.profile-avatar-choice span { max-width: 100%; overflow: hidden; color: var(--muted); font-size: .7rem; font-weight: 600; text-overflow: ellipsis; white-space: nowrap; }
+.profile-photo-tools { display: grid; gap: 10px; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: #fbfdfd; }
+.profile-image-preview { display: flex; align-items: center; gap: 12px; font-weight: 700; }
+.profile-preview-image { width: 72px; height: 72px; border-radius: 18px; object-fit: cover; }
+.profile-camera-area { display: grid; justify-items: start; gap: 10px; }
+.profile-camera-area video { width: min(100%, 360px); max-height: 260px; aspect-ratio: 4 / 3; border-radius: 14px; background: #152e3b; object-fit: cover; }
 .empty-state { padding: 40px 20px; border: 1px dashed #bfd0d5; border-radius: 18px; color: var(--muted); text-align: center; }
 .workspace-head { display: flex; justify-content: space-between; align-items: center; gap: 18px; margin: 24px 0; }
 .workspace-title { display: flex; align-items: center; gap: 18px; }
@@ -338,6 +364,12 @@ p { line-height: 1.55; }
 .wifi-network small, .wifi-signal { color: var(--muted); font-size: .78rem; font-weight: 600; }
 .wifi-signal { flex: 0 0 auto; text-align: right; }
 .wifi-config-form { display: grid; gap: 14px; }
+.wifi-pairing { display: grid; gap: 8px; margin-top: 20px; padding: 14px; border-radius: 12px; background: #f4f8f8; }
+.wifi-pairing h3, .wifi-pairing p { margin: 0; }
+.wifi-pairing code { overflow-wrap: anywhere; font-size: 1rem; }
+.wifi-connect-dialog { width: min(520px, calc(100vw - 32px)); }
+.wifi-connect-form { display: grid; gap: 14px; }
+.wifi-connect-form .muted { margin: 0; font-size: .88rem; }
 .wifi-open-toggle { display: flex; align-items: center; gap: 9px; }
 .wifi-open-toggle input { width: 18px; height: 18px; margin: 0; accent-color: var(--teal); }
 .wifi-secret-hint { margin: -8px 0 0; font-size: .84rem; }
@@ -402,6 +434,7 @@ button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; fon
 @media (max-width: 720px) {
   .topbar, .workspace-head { align-items: stretch; flex-direction: column; }
   .topbar-controls { justify-content: space-between; gap: 12px; }
+  .profile-button { align-self: flex-start; }
   .workspace-title { align-items: flex-start; flex-direction: column; }
   .project-statusbar { align-items: stretch; flex-direction: column; }
   .project-guidance { align-items: stretch; flex-direction: column; }
@@ -422,6 +455,9 @@ button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; fon
   .rule-arrow { transform: rotate(90deg); text-align: center; }
   .firmware-profile-setting { grid-template-columns: 1fr; }
   .firmware-profile-setting .muted { grid-column: 1; }
+}
+@media (max-width: 430px) {
+  .profile-avatar-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @media (max-width: 460px) {
   .shell { padding-top: 16px; }

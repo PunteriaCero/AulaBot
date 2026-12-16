@@ -1,6 +1,6 @@
 export type SerialTrafficDirection = 'sent' | 'received';
 
-export interface SerialTransport {
+export interface DeviceTransport {
   connect(): Promise<void>;
   /** Envía una línea (se agrega "\n"). */
   write(line: string): Promise<void>;
@@ -12,9 +12,11 @@ export interface SerialTransport {
   onEvent(cb: (event: Record<string, unknown>) => void): void;
 }
 
+export type SerialTransport = DeviceTransport;
+
 /** Envía un comando y devuelve la primera respuesta JSON, ignorando logs de arranque. */
 export async function sendCommand(
-  t: SerialTransport,
+  t: DeviceTransport,
   cmd: Record<string, unknown>,
   timeoutMs = 2000,
 ): Promise<Record<string, unknown>> {

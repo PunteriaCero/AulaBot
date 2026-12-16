@@ -10,16 +10,16 @@ Proyecto de plataforma educativa de robótica con ESP32 para alumnos de 8–14 a
 
 La PWA está pensada para que un alumno pueda pasar de una idea a un circuito que funciona, sin tener que configurar el ESP32 desde una consola. La interfaz debe explicar qué hacer en cada paso, mostrar el estado de la placa y traducir errores técnicos en instrucciones claras.
 
-> **Estado actual:** la PWA y el firmware admiten múltiples botones, LED, zumbadores pasivos, servos SG90, HC-SR04, potenciómetros, fotoresistencias y DHT11. El diagrama guía el cableado, asocia los accesorios pasivos al componente y muestra lecturas periódicas y pruebas breves a través de `SerialTransport`. Automatizaciones ofrece una receta opcional botón → alternar LED y un editor para configurar varias reglas, condiciones y acciones. Las pruebas E2E usan un transporte virtual; la operación física y el flasheo deben probarse en hardware.
+> **Estado actual:** la PWA y el firmware admiten múltiples botones, LED, zumbadores pasivos, servos SG90, HC-SR04, potenciómetros, fotoresistencias y DHT11. El diagrama guía el cableado, asocia los accesorios pasivos al componente y muestra lecturas periódicas y pruebas breves por USB o Wi-Fi local. Automatizaciones ofrece una receta opcional botón → alternar LED y un editor para configurar varias reglas, condiciones y acciones. Las pruebas E2E usan un transporte virtual; la operación física y el flasheo deben probarse en hardware.
 
 ### Recorrido del MVP
 
-1. **Biblioteca local.** Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los proyectos conectados adoptan el perfil reportado por el ESP32; sin conexión usan el último perfil elegido localmente.
+1. **Biblioteca local por perfil.** AulaBot inicia con un perfil anónimo; se pueden crear otros escribiendo solo un nombre, cambiar entre perfiles en este navegador y editar nombre e imagen. Cada perfil organiza su propia biblioteca de proyectos; no hay inicio de sesión ni privacidad protegida entre personas que usan el mismo navegador. Crear, abrir, importar y exportar proyectos; cada tarjeta ofrece renombrar y eliminar con confirmación. Los proyectos conectados adoptan el perfil de placa reportado por el ESP32; sin conexión usan el último perfil elegido localmente.
 2. **Circuito.** Elegir el modelo de placa para cada proyecto, ver su pinout, agregar una o varias instancias de los componentes compatibles, moverlas y conectar cada terminal a GPIO. La validación aplica las restricciones del perfil de placa y reserva ADC1 para sensores analógicos.
 3. **Estado y sincronización.** La barra del proyecto muestra conexión/sincronización. Al iniciar, las lecturas periódicas muestran distancia, temperatura/humedad y valores ADC crudos.
 4. **Automatización (opcional).** El alumno puede elegir la receta “al presionar el botón, alternar el LED” o configurar reglas con condiciones y acciones ordenadas. La receta no se agrega automáticamente.
 5. **Probar actuadores.** Con proyecto sincronizado y pausado se puede enviar un tono breve al zumbador o mover brevemente el servo; pausar detiene el streaming y reinicia salidas.
-6. **Preparar firmware.** La pantalla Firmware permite elegir el modelo exacto y revisar su pinout, guardar el perfil en el ESP32, actualizar explícitamente y comprobar o inicializar el almacenamiento con confirmación. La pantalla Circuito también permite elegir el perfil de cada proyecto; sin conexión, esa selección queda como predeterminada para nuevos proyectos. Al sincronizar, el perfil del proyecto debe coincidir con el guardado en la placa y sus pines deben ser válidos. El flasheo preserva LittleFS cuando está disponible.
+6. **Preparar firmware.** La conexión Wi-Fi se configura primero por USB desde la pantalla Wi-Fi; desde entonces se puede controlar la placa por Wi-Fi local usando su IP y código de emparejamiento. La PWA no escanea la red y el código se guarda en el perfil del navegador. La pantalla Firmware permite elegir el modelo exacto y revisar su pinout, guardar el perfil en el ESP32, actualizar explícitamente por USB y comprobar o inicializar el almacenamiento con confirmación. La pantalla Circuito también permite elegir el perfil de cada proyecto; sin conexión, esa selección queda como predeterminada para nuevos proyectos. Al sincronizar, el perfil del proyecto debe coincidir con el guardado en la placa y sus pines deben ser válidos. El flasheo preserva LittleFS cuando está disponible.
 
 ```mermaid
 flowchart TD
@@ -49,18 +49,18 @@ flowchart LR
     C["Editor de código"] --> M
     M --> V["Validación de esquema y seguridad"]
     V --> J["Serialización JSON"]
-    J --> T["SerialTransport"]
-    T --> P["Protocolo línea-JSON"]
+    J --> T["DeviceTransport"]
+    T --> P["JSON por USB serie o HTTP local"]
     P --> E["Firmware ESP32"]
     E --> L["/config.json en LittleFS"]
 ```
 
-La PWA conserva los proyectos en el almacenamiento local del navegador y permite importarlos/exportarlos como JSON. Las pruebas de hardware deben realizarse con una placa ESP32 compatible. `VirtualSerialTransport` se usa solo en pruebas automatizadas. El flasher empaqueta firmware para ESP32, S2, S3, C3 y C6 sin borrar LittleFS, cargar proyectos ni iniciar automatizaciones automáticamente. Consultá las notas de alimentación y adaptación de señal en [docs/protocol-and-schema.md](docs/protocol-and-schema.md) antes de conectar módulos.
+La PWA conserva perfiles, imágenes de perfil y proyectos en el almacenamiento local del navegador; no hay sincronización entre dispositivos. Los archivos JSON transfieren proyectos, no perfiles ni imágenes, y al importarlos se asignan al perfil activo. Borrar los datos del navegador puede perderlos. Las pruebas de hardware deben realizarse con una placa ESP32 compatible. `VirtualSerialTransport` se usa solo en pruebas automatizadas. El flasher empaqueta firmware para ESP32, S2, S3, C3 y C6 sin borrar LittleFS, cargar proyectos ni iniciar automatizaciones automáticamente. Wi-Fi local usa HTTP sin cifrado: el código de emparejamiento no se transmite, pero comandos y respuestas sí son visibles en la red local. Consultá el [contrato de conexión y protocolo](docs/protocol-and-schema.md) y las notas de alimentación y adaptación de señal antes de conectar módulos.
 
 ## Estructura
 
 ```
-apps/pwa/               PWA (Vite + TS): biblioteca, flujo guiado, Web Serial y flasher
+apps/pwa/               PWA (Vite + TS): biblioteca, flujo guiado, USB/Web Serial, Wi-Fi local y flasher
 packages/schema/        Esquema config.json (zod) + reglas de pines, compartido
 firmware/esp32-base/    Firmware PlatformIO (lib/core = lógica pura testeable en PC)
 scripts/                Runner de hardware por serie (hw-serial-test.mjs)

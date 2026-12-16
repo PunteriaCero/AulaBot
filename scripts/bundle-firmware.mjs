@@ -53,7 +53,7 @@ for (const target of firmwareTargets) {
 const manifest = {
   format: 'aulabot-firmware',
   formatVersion: 2,
-  firmwareVersion: '0.0.6',
+  firmwareVersion: '0.0.7',
   eraseAll: false,
   flashSize: 'keep',
   flashMode: 'keep',

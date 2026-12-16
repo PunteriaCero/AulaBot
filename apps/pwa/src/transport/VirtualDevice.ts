@@ -31,6 +31,9 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   let config: Config | undefined;
   let configHash: string | undefined;
   let wifiConfig: Config['device']['wifi'] = { enabled: false, ssid: '', password: '' };
+  let pairingCode = '0123456789abcdef0123456789abcdef';
+  let controlOwner = '';
+  let controlExpiresAt = 0;
   let wifiStatus: 'disabled' | 'connecting' | 'connected' | 'disconnected' | 'error' = 'disabled';
   let wifiScanStatus: 'idle' | 'scanning' | 'complete' | 'error' = 'idle';
   const wifiNetworks = [
@@ -174,12 +177,31 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
     }
 
     switch (request.cmd) {
+      case 'claim_control': {
+        if (Date.now() >= controlExpiresAt) controlOwner = '';
+        const owner = 'serial';
+        if (controlOwner && controlOwner !== owner && request.force !== true) {
+          return JSON.stringify({ ok: false, error: 'control_busy' });
+        }
+        controlOwner = owner;
+        controlExpiresAt = Date.now() + 30_000;
+        return JSON.stringify({ ok: true, leaseMs: 30_000 });
+      }
+      case 'heartbeat':
+        if (controlOwner !== 'serial' || Date.now() >= controlExpiresAt) {
+          return JSON.stringify({ ok: false, error: 'control_lease_expired' });
+        }
+        controlExpiresAt = Date.now() + 30_000;
+        return JSON.stringify({ ok: true });
+      case 'release_control':
+        if (controlOwner === 'serial') controlOwner = '';
+        return JSON.stringify({ ok: true });
       case 'ping':
         return JSON.stringify({ ok: true, pong: true });
       case 'get_status':
         return JSON.stringify({
           ok: true,
-          fw: '0.0.6',
+          fw: '0.0.7',
           schemaVersion: '1.0',
           chipFamily: getBoardProfile(activeBoardProfileId).family,
           boardProfileId: activeBoardProfileId,
@@ -214,6 +236,8 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           openNetwork: wifiConfig.enabled && !wifiConfig.password,
           ...(wifiStatus === 'connected' ? { ssid: wifiConfig.ssid, ip: '192.168.1.100' } : {}),
         });
+      case 'get_pairing_code':
+        return JSON.stringify({ ok: true, pairingCode });
       case 'start_wifi_scan':
         if (wifiScanStatus === 'scanning') return JSON.stringify({ ok: false, error: 'busy' });
         wifiScanStatus = 'complete';
@@ -300,6 +324,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           return JSON.stringify({ ok: false, error: 'invalid_config' });
         }
         wifiConfig = { enabled: true, ssid, password };
+        if (!pairingCode) pairingCode = '0123456789abcdef0123456789abcdef';
         const baseConfig: Config = config ?? {
           schemaVersion: '1.0',
           device: { name: 'AulaBot', wifi: { enabled: false, ssid: '', password: '' } },

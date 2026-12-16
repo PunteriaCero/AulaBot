@@ -49,6 +49,15 @@ describe('redactCommunicationLine', () => {
     });
   });
 
+  it('redacta el código de emparejamiento en solicitudes y respuestas', () => {
+    const line = JSON.stringify({ ok: true, pairingCode: 'a'.repeat(32) });
+
+    expect(JSON.parse(redactCommunicationLine(line))).toEqual({
+      ok: true,
+      pairingCode: '[REDACTADA]',
+    });
+  });
+
   it('preserva como texto los mensajes serie que no son JSON', () => {
     expect(redactCommunicationLine('boot: ready')).toBe('boot: ready');
   });

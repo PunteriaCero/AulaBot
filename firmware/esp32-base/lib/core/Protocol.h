@@ -80,6 +80,7 @@ struct DeviceState {
     bool wifiEnabled = false;
     std::string wifiSsid;
     std::string wifiPassword;
+    std::string pairingCode;
     std::string wifiStatus = "disabled";
     std::string wifiCurrentSsid;
     std::string wifiIp;

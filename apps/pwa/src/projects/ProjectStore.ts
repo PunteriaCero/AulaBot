@@ -12,6 +12,7 @@ export interface ProjectRecord {
   format: 'aulabot-project';
   formatVersion: 1;
   projectId: string;
+  ownerProfileId: string;
   projectName: string;
   createdAt: string;
   updatedAt: string;
@@ -40,9 +41,14 @@ export function createEmptyConfig(projectName: string): Config {
   };
 }
 
-function parseProject(value: unknown): ProjectRecord {
+function parseProject(value: unknown, defaultOwnerProfileId?: string): ProjectRecord {
   if (!value || typeof value !== 'object') throw new Error('proyecto_invalido');
   const project = value as Partial<ProjectRecord>;
+  const ownerProfileId = project.ownerProfileId === undefined
+    ? defaultOwnerProfileId
+    : typeof project.ownerProfileId === 'string' && project.ownerProfileId.trim()
+      ? project.ownerProfileId
+      : undefined;
   const parsedConfig = configSchema.safeParse(project.config);
   const boardProfileId = project.boardProfileId === undefined
     ? DEFAULT_BOARD_PROFILE_ID
@@ -53,6 +59,7 @@ function parseProject(value: unknown): ProjectRecord {
     project.format !== 'aulabot-project' ||
     project.formatVersion !== 1 ||
     typeof project.projectId !== 'string' ||
+    !ownerProfileId ||
     typeof project.projectName !== 'string' ||
     typeof project.createdAt !== 'string' ||
     typeof project.updatedAt !== 'string' ||
@@ -70,16 +77,19 @@ function parseProject(value: unknown): ProjectRecord {
   };
   return {
     ...project,
+    ownerProfileId,
     config: projectConfig,
     boardProfileId,
     editorLayout: parseEditorLayout(project.editorLayout),
   } as ProjectRecord;
 }
 
-function uniqueProjectName(baseName: string, projects: ProjectRecord[]): string {
+function uniqueProjectName(baseName: string, projects: ProjectRecord[], ownerProfileId: string): string {
   let projectName = baseName;
   let suffix = 2;
-  while (projects.some((project) => project.projectName === projectName)) {
+  while (projects.some((project) =>
+    project.ownerProfileId === ownerProfileId && project.projectName === projectName
+  )) {
     projectName = `${baseName} (${suffix++})`;
   }
   return projectName;
@@ -129,41 +139,62 @@ function parseEditorLayout(value: unknown): CircuitEditorLayout | undefined {
 export class ProjectStore {
   constructor(private readonly storage: ProjectStorage = window.localStorage) {}
 
-  list(): ProjectRecord[] {
+  migrateUnownedProjects(defaultOwnerProfileId: string): void {
     const raw = this.storage.getItem(STORAGE_KEY);
-    if (raw === null) return [];
+    if (raw === null) return;
     const value: unknown = JSON.parse(raw);
     if (!Array.isArray(value)) throw new Error('biblioteca_invalida');
-    return value.map(parseProject);
+    let migrated = false;
+    const projects = value.map((item) => {
+      if (item && typeof item === 'object' && !('ownerProfileId' in item)) migrated = true;
+      return parseProject(item, defaultOwnerProfileId);
+    });
+    if (migrated) this.write(projects);
   }
 
-  create(projectName: string, boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): ProjectRecord {
+  list(ownerProfileId: string): ProjectRecord[] {
+    return this.readAll().filter((project) => project.ownerProfileId === ownerProfileId);
+  }
+
+  create(
+    projectName: string,
+    ownerProfileId: string,
+    boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
+  ): ProjectRecord {
     const name = projectName.trim();
     if (!name) throw new Error('nombre_requerido');
+    if (!ownerProfileId.trim()) throw new Error('perfil_requerido');
     const now = new Date().toISOString();
     const project: ProjectRecord = {
       format: 'aulabot-project',
       formatVersion: 1,
       projectId: crypto.randomUUID(),
+      ownerProfileId,
       projectName: name,
       createdAt: now,
       updatedAt: now,
       config: createEmptyConfig(name),
       boardProfileId,
     };
-    this.write([...this.list(), project]);
+    this.write([...this.readAll(), project]);
     return project;
   }
 
-  createFromConfig(config: Config, boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID): ProjectRecord {
-    const projects = this.list();
+  createFromConfig(
+    config: Config,
+    ownerProfileId: string,
+    boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
+  ): ProjectRecord {
+    if (!ownerProfileId.trim()) throw new Error('perfil_requerido');
+    const projects = this.readAll();
     const baseName = config.device.name.trim() || 'Proyecto del ESP32';
     const now = new Date().toISOString();
     const project = parseProject({
       format: 'aulabot-project',
       formatVersion: 1,
       projectId: crypto.randomUUID(),
-      projectName: uniqueProjectName(baseName, projects),
+      ownerProfileId,
+      projectName: uniqueProjectName(baseName, projects, ownerProfileId),
       createdAt: now,
       updatedAt: now,
       config,
@@ -176,40 +207,46 @@ export class ProjectStore {
   save(project: ProjectRecord): ProjectRecord {
     const validated = parseProject(project);
     const saved = { ...validated, updatedAt: new Date().toISOString() };
-    const projects = this.list();
-    const index = projects.findIndex((item) => item.projectId === saved.projectId);
+    const projects = this.readAll();
+    const index = projects.findIndex((item) =>
+      item.projectId === saved.projectId && item.ownerProfileId === saved.ownerProfileId
+    );
     if (index < 0) throw new Error('proyecto_no_encontrado');
     projects[index] = saved;
     this.write(projects);
     return saved;
   }
 
-  rename(projectId: string, projectName: string): ProjectRecord {
+  rename(projectId: string, projectName: string, ownerProfileId: string): ProjectRecord {
     const name = projectName.trim();
     if (!name) throw new Error('nombre_requerido');
-    const project = this.get(projectId);
+    const project = this.get(projectId, ownerProfileId);
     if (!project) throw new Error('proyecto_no_encontrado');
     return this.save({ ...project, projectName: name });
   }
 
-  get(projectId: string): ProjectRecord | undefined {
-    return this.list().find((project) => project.projectId === projectId);
+  get(projectId: string, ownerProfileId: string): ProjectRecord | undefined {
+    return this.list(ownerProfileId).find((project) => project.projectId === projectId);
   }
 
-  remove(projectId: string): void {
-    const projects = this.list();
-    this.write(projects.filter((project) => project.projectId !== projectId));
+  remove(projectId: string, ownerProfileId: string): void {
+    const projects = this.readAll();
+    this.write(projects.filter((project) =>
+      project.projectId !== projectId || project.ownerProfileId !== ownerProfileId
+    ));
   }
 
-  importProject(raw: string): ProjectRecord {
-    const incoming = parseProject(JSON.parse(raw) as unknown);
-    const projects = this.list();
+  importProject(raw: string, ownerProfileId: string): ProjectRecord {
+    if (!ownerProfileId.trim()) throw new Error('perfil_requerido');
+    const incoming = parseProject(JSON.parse(raw) as unknown, ownerProfileId);
+    const projects = this.readAll();
     const baseName = incoming.projectName;
     const now = new Date().toISOString();
     const imported: ProjectRecord = {
       ...incoming,
       projectId: crypto.randomUUID(),
-      projectName: uniqueProjectName(baseName, projects),
+      ownerProfileId,
+      projectName: uniqueProjectName(baseName, projects, ownerProfileId),
       createdAt: now,
       updatedAt: now,
     };
@@ -219,5 +256,13 @@ export class ProjectStore {
 
   private write(projects: ProjectRecord[]): void {
     this.storage.setItem(STORAGE_KEY, JSON.stringify(projects));
+  }
+
+  private readAll(): ProjectRecord[] {
+    const raw = this.storage.getItem(STORAGE_KEY);
+    if (raw === null) return [];
+    const value: unknown = JSON.parse(raw);
+    if (!Array.isArray(value)) throw new Error('biblioteca_invalida');
+    return value.map((item) => parseProject(item));
   }
 }

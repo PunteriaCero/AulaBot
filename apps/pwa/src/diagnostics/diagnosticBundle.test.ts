@@ -20,7 +20,7 @@ describe('diagnostic bundle', () => {
       timestamp: `2025-01-01T00:00:${String(index).padStart(2, '0')}.000Z`,
       direction: index % 2 === 0 ? 'sent' : 'received',
       message: index === 104
-        ? '{"cmd":"get_config","config":{"device":{"wifi":{"ssid":"private-network","password":"wifi-secret"}}},"token":"comm-secret"}'
+        ? '{"cmd":"get_config","config":{"device":{"wifi":{"ssid":"private-network","password":"wifi-secret"}}},"token":"comm-secret","pairingCode":"pairing-secret"}'
         : `event-${index}`,
     }));
 
@@ -41,6 +41,7 @@ describe('diagnostic bundle', () => {
     expect(JSON.stringify(bundle)).not.toContain('wifi-secret');
     expect(JSON.stringify(bundle)).not.toContain('private-network');
     expect(JSON.stringify(bundle)).not.toContain('comm-secret');
+    expect(JSON.stringify(bundle)).not.toContain('pairing-secret');
   });
 
   it('limits stored browser logs to the most recent entries', () => {

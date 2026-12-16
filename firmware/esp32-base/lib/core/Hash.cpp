@@ -83,3 +83,37 @@ std::string sha256Hex(const std::string& input) {
     for (uint32_t value : hash) result << std::setw(8) << value;
     return result.str();
 }
+
+std::string hmacSha256Hex(const std::string& key, const std::string& message) {
+    constexpr size_t blockSize = 64;
+    std::string normalizedKey = key.size() > blockSize
+        ? sha256Hex(key)
+        : key;
+    if (key.size() > blockSize) {
+        std::string decodedKey;
+        decodedKey.reserve(32);
+        for (size_t index = 0; index < normalizedKey.size(); index += 2) {
+            decodedKey.push_back(static_cast<char>(
+                std::stoul(normalizedKey.substr(index, 2), nullptr, 16)
+            ));
+        }
+        normalizedKey = decodedKey;
+    }
+
+    std::string innerPad(blockSize, '\x36');
+    std::string outerPad(blockSize, '\x5c');
+    for (size_t index = 0; index < normalizedKey.size(); ++index) {
+        innerPad[index] = static_cast<char>(innerPad[index] ^ normalizedKey[index]);
+        outerPad[index] = static_cast<char>(outerPad[index] ^ normalizedKey[index]);
+    }
+
+    const std::string innerHash = sha256Hex(innerPad + message);
+    std::string innerDigest;
+    innerDigest.reserve(32);
+    for (size_t index = 0; index < innerHash.size(); index += 2) {
+        innerDigest.push_back(static_cast<char>(
+            std::stoul(innerHash.substr(index, 2), nullptr, 16)
+        ));
+    }
+    return sha256Hex(outerPad + innerDigest);
+}

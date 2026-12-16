@@ -8,8 +8,9 @@ Este documento describe la arquitectura implementada para el MVP y distingue sus
 - El ESP32 no sirve páginas web: ejecuta el firmware único y la configuración almacenada en `/config.json` (LittleFS).
 - Formulario, bloques y código editan el mismo modelo `Config`; no hay tres formatos de automatización.
 - La configuración se valida en la PWA y en el firmware antes de aplicarse.
-- Toda comunicación serie de la PWA pasa por `SerialTransport`; la aplicación usa Web Serial y las pruebas automatizadas inyectan un transporte virtual.
-- La PWA mantiene una biblioteca local de proyectos, incluyendo borradores incompletos; enviar a la placa no modifica el proyecto local.
+- Toda comunicación de comandos de la PWA pasa por `DeviceTransport`: USB usa Web Serial y Wi-Fi local usa HTTP autenticado. `VirtualSerialTransport` permite probar los mismos casos de uso sin hardware.
+- La PWA mantiene perfiles locales y una biblioteca aislada por perfil, incluyendo borradores incompletos; esta separación no autentica a la persona ni protege los datos del navegador.
+- Los perfiles y sus avatares se guardan en el navegador; importar un proyecto lo asigna al perfil activo y exportarlo no incluye datos del perfil.
 - La prueba funcional del proyecto requiere una ESP32 compatible; la PWA no ofrece un modo simulador.
 - El flasheo web usa un binario versionado incluido en la PWA; requiere confirmación y no borra LittleFS por defecto.
 - La lógica de protocolo que pueda probarse sin hardware permanece en `firmware/esp32-base/lib/core`, sin depender de `Arduino.h`.
@@ -24,13 +25,14 @@ El diagrama muestra los componentes actuales y los previstos. Los nodos con **(o
 flowchart LR
     subgraph Browser["Navegador del alumno"]
         UI["PWA: biblioteca y flujo guiado"]
-        STORE["Biblioteca local: proyectos y borradores"]
+        STORE["Perfiles locales + bibliotecas de proyectos"]
         PERIPH["Tablero visual de circuito botón/LED"]
         EDITORS["Formulario MVP; bloques/código después"]
         APP["Casos de uso: validar, probar, sincronizar e iniciar"]
         SCHEMA["packages/schema: Config, validateConfig y checkPin"]
-        TRANSPORT["SerialTransport"]
+        TRANSPORT["DeviceTransport"]
         USB["WebSerialTransport (USB real)"]
+        WIFI["WifiTransport (HTTP + HMAC)"]
         FLASH["Flasher PWA + imágenes offline"]
         UI --> APP
         UI --> STORE
@@ -40,6 +42,7 @@ flowchart LR
         APP --> SCHEMA
         APP --> TRANSPORT
         TRANSPORT --> USB
+        TRANSPORT --> WIFI
         APP --> FLASH
         FLASH --> USB
     end
@@ -50,11 +53,13 @@ flowchart LR
 
     subgraph Device["ESP32"]
         LINE["Protocolo línea-JSON"]
+        HTTP["API HTTP local"]
         CORE["firmware/esp32-base/lib/core"]
         FS["LittleFS: /config.json"]
         ENGINE["Runtime de automatización botón/LED"]
         IO["GPIO: botón con 50 ms antirrebote y LED (MVP)"]
         HASH["SHA-256 de Config persistida"]
+        HTTP --> CORE
         LINE --> CORE
         CORE --> FS
         FS --> ENGINE
@@ -63,6 +68,7 @@ flowchart LR
     end
 
     USB <-->|"USB serie, 115200 baud"| LINE
+    WIFI <-->|"Wi-Fi local, HTTP + HMAC"| HTTP
     VIRTUAL -. "inyección de transporte" .-> TRANSPORT
     SCHEMA -. "contrato compartido" .-> CORE
 ```
@@ -72,15 +78,18 @@ flowchart LR
 | Componente | Responsabilidad |
 |---|---|
 | PWA | Presentar el flujo en pasos, explicar el cableado, gestionar proyectos y mostrar estado y errores comprensibles. |
-| Biblioteca local | Guardar automáticamente proyectos completos e incompletos, importarlos y exportarlos sin una nube. |
+| Biblioteca local | Guardar automáticamente proyectos completos e incompletos por perfil, importarlos y exportarlos sin una nube. |
+| Perfiles locales | Organizar proyectos y avatar en el navegador, sin autenticación, sincronización ni protección de acceso. |
 | Editores | El tablero visual configura periféricos; el formulario implementa la regla MVP. Bloques y código posteriores modificarán el mismo `Config`. |
 | `packages/schema` | Definir tipos y validaciones compartidas para configuración, referencias, límites y pines. |
-| `SerialTransport` | Abstraer la lectura y escritura de líneas para Web Serial y permitir que las pruebas automatizadas inyecten un transporte. |
+| `DeviceTransport` | Abstraer comandos y respuestas JSON para que los casos de uso sean independientes del medio de conexión. |
 | `WebSerialTransport` | Conectar con el puerto USB autorizado por el usuario desde un navegador compatible. |
+| `WifiTransport` | Enviar comandos HTTP firmados al ESP32 en la red local; valida IP y usa un código de emparejamiento individual. |
 | `VirtualSerialTransport` | Transporte en memoria usado solo por pruebas automatizadas; no se ofrece como placa o simulador en la PWA. |
 | Flasher PWA | Verificar integridad, escribir las imágenes ESP32 empaquetadas offline mediante Web Serial, reportar progreso y guiar el modo BOOT. |
-| Firmware | Recibir comandos, informar estado, validar/persistir el caso MVP, calcular la huella SHA-256, ejecutar la regla y operar GPIO. |
-| LittleFS | Mantener `/config.json` en la placa para que la configuración sobreviva al reinicio sin reflashear el firmware. |
+| Firmware | Recibir comandos por USB serie o por la API HTTP local, validar/persistir la configuración, calcular la huella SHA-256, ejecutar reglas y operar GPIO. |
+| API HTTP local | Exponer comandos JSON en la red Wi-Fi del ESP32 y autenticar solicitudes sin enviar el código de emparejamiento. |
+| LittleFS | Mantener `/config.json`, el código de emparejamiento y otros metadatos separados para que sobrevivan al reinicio sin reflashear firmware. |
 
 ## Configuración y editores
 
@@ -100,16 +109,16 @@ flowchart TB
     VALIDATE -->|válida| ENCODE["JSON UTF-8 terminado en salto de línea"]
     VALIDATE -->|errores| FEEDBACK["Errores asociados al campo o componente"]
     FEEDBACK --> Editing
-    ENCODE --> SERIAL["SerialTransport"]
-    SERIAL --> ESP["Firmware único"]
+    ENCODE --> TRANSPORT["DeviceTransport"]
+    TRANSPORT --> ESP["Firmware único"]
     ESP --> STORAGE["LittleFS /config.json"]
 ```
 
 La PWA debe bloquear la transferencia si la configuración es inválida y ofrecer una corrección accionable. La validación contempla, entre otros puntos, IDs duplicados, referencias a componentes inexistentes, conflictos de pines y límites del esquema. Las reglas de pines y advertencias deben mantenerse alineadas con `checkPin` y con [protocol-and-schema.md](./protocol-and-schema.md).
 
-La biblioteca local de la PWA y `/config.json` en LittleFS son dos copias con propósitos distintos. La primera es editable, guarda varios proyectos y admite borradores incompletos; la segunda es la configuración activa de una placa. El envío no modifica la biblioteca local.
+La biblioteca local de la PWA y `/config.json` en LittleFS son dos copias con propósitos distintos. La primera organiza proyectos editables e incompletos por perfil del navegador; la segunda es la configuración activa de una placa. Los proyectos preexistentes sin propietario se asignan al perfil anónimo inicial. Cambiar de perfil cierra el proyecto abierto, pero conserva la conexión y no modifica la placa.
 
-Los archivos de proyecto tienen un contenedor versionado con metadatos y un `Config`. El firmware recibe solo `Config`. `projectName` y `config.device.name` comienzan iguales, pero después pueden cambiar por separado.
+Los archivos de proyecto tienen un contenedor versionado con metadatos y un `Config`; no incluyen identidad o imagen del perfil. Al importar, se asignan al perfil activo. El firmware recibe solo `Config`. `projectName` y `config.device.name` comienzan iguales, pero después pueden cambiar por separado.
 
 ## Secuencia: validar y cargar una configuración
 
@@ -120,7 +129,7 @@ sequenceDiagram
     actor Alumno
     participant UI as PWA
     participant Schema as packages/schema
-    participant Transport as SerialTransport
+    participant Transport as DeviceTransport
     participant Firmware as Firmware ESP32
     participant FS as LittleFS
 
@@ -155,15 +164,45 @@ sequenceDiagram
 
 La escritura atómica usa `/config.tmp` y recuperación mediante `/config.bak`. El hash permite verificar la copia activa sin leer la configuración completa desde el ESP32.
 
-## Ciclo de vida y ejecución autónoma
+## Secuencia: conectar por Wi-Fi local
 
-`set_config` solo valida y persiste; deja el firmware pausado. La PWA muestra un botón separado para iniciar y otro para pausar mediante `safe_mode`. Una vez iniciado, el firmware opera sin mantener el USB conectado. Tras reiniciar, carga la última configuración válida y reanuda las automatizaciones habilitadas.
+La conexión Wi-Fi es directa en la red local y se habilita después de configurar la placa por USB. La PWA usa la IP indicada por el ESP32, sin escanear la red, y el navegador solicita permiso para acceder a la dirección local.
 
 ```mermaid
 sequenceDiagram
     actor Alumno
     participant UI as PWA
-    participant Transport as SerialTransport
+    participant USB as WebSerialTransport
+    participant Device as ESP32
+    participant API as API HTTP local
+
+    Alumno->>UI: Configura una red Wi-Fi por USB
+    UI->>USB: set_wifi_config
+    USB->>Device: Comando JSON
+    Device-->>USB: SSID e IP cuando conecte
+    Alumno->>UI: Obtiene código de emparejamiento por USB
+    UI->>USB: get_pairing_code
+    Device-->>UI: Código individual
+    Note over UI: Guarda IP y código en el perfil local del navegador
+    Alumno->>UI: Conecta por Wi-Fi
+    UI->>API: GET /api/hello
+    API-->>UI: bootId
+    UI->>API: POST /api/command + secuencia y firma HMAC-SHA256
+    API->>Device: Verifica firma y concesión del controlador
+    Device-->>UI: Respuesta JSON
+```
+
+USB y Wi-Fi usan una sola concesión de controlador de 30 segundos, renovada cada 10 segundos. El flasheo permanece exclusivamente en Web Serial. La conexión HTTP no cifra el tráfico; el código no se envía, y los historiales e informes lo redactan.
+
+## Ciclo de vida y ejecución autónoma
+
+`set_config` solo valida y persiste; deja el firmware pausado. La PWA muestra un botón separado para iniciar y otro para pausar mediante `safe_mode`. Una vez iniciado, el firmware opera sin mantener una conexión USB o Wi-Fi. Tras reiniciar, carga la última configuración válida y reanuda las automatizaciones habilitadas.
+
+```mermaid
+sequenceDiagram
+    actor Alumno
+    participant UI as PWA
+    participant Transport as DeviceTransport
     participant Firmware as Firmware ESP32
 
     Alumno->>UI: Elige Iniciar
@@ -172,7 +211,7 @@ sequenceDiagram
     Firmware-->>Transport: ok=true
     Transport-->>UI: Confirmación
     Note over Firmware: Ejecuta Config de forma autónoma
-    opt Se desconecta el USB
+    opt Se pierde el enlace USB o Wi-Fi
         UI-->>Alumno: Monitoreo no disponible
         Note over Firmware: La automatización continúa
     end
@@ -190,13 +229,13 @@ Después del flasheo la PWA reconecta y verifica versión/esquema. No envía ni 
 
 ## Secuencia: probar periféricos y observar el proyecto
 
-La PWA usa `SerialTransport` para las pruebas individuales y el control manual de componentes. El MVP consulta el estado del botón bajo demanda; el streaming queda para una etapa posterior.
+La PWA usa `DeviceTransport` para las pruebas individuales y el control manual de componentes. Las lecturas y los cambios de actuadores siguen el mismo contrato JSON tanto por USB como por Wi-Fi local.
 
 ```mermaid
 sequenceDiagram
     actor Alumno
     participant UI as PWA
-    participant Transport as SerialTransport
+    participant Transport as DeviceTransport
     participant Firmware as Firmware ESP32
     participant Peripheral as Sensor o actuador
 
@@ -223,6 +262,8 @@ sequenceDiagram
 ## Errores, seguridad y estado visible
 
 - La PWA distingue entre permiso denegado, navegador sin Web Serial, puerto no disponible, desconexión, timeout, respuesta inválida y error del firmware.
+- La conexión Wi-Fi local valida IPv4 privada, requiere el permiso del navegador y firma los comandos; no cifra el tráfico HTTP ni sustituye la configuración inicial USB.
+- Una única concesión de controlador evita escrituras simultáneas desde varias pestañas o conexiones; el takeover solo se admite de forma explícita por USB.
 - “Conectado” debe significar claramente si el puerto está abierto, si el firmware respondió y si el protocolo/esquema son compatibles; no conviene reducir esos estados a una sola etiqueta.
 - Los errores deben orientar al alumno con una acción posible, sin ocultar el código técnico útil para diagnóstico.
 - Los pines se recomiendan y validan desde el esquema común; no se prueban automáticamente. Los pines prohibidos, de solo entrada y de strapping se tratan según las reglas del contrato.
@@ -233,7 +274,9 @@ sequenceDiagram
 | Capacidad | Estado |
 |---|---|
 | PWA con conexión USB por Web Serial | Implementada; uso físico requiere prueba HIL |
+| Comunicación normal por Wi-Fi local con emparejamiento y control exclusivo | Implementada; validar en una red local y navegador compatible |
 | Biblioteca local, borradores, importación/exportación | Implementadas; guardado persistente en el navegador |
+| Perfiles locales, propiedad de proyectos y edición de avatar | Implementados; sin autenticación ni sincronización |
 | Tablero visual con arrastre, conexiones GPIO y validación de pines | Implementado para botón y LED |
 | Estado visual en vivo de botón y LED | Implementado mediante `get_runtime_state` por serie |
 | Pruebas de componentes en ESP32 | Implementadas en PWA; validar en hardware compatible |

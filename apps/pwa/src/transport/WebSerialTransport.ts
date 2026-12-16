@@ -1,4 +1,4 @@
-import type { SerialTransport } from './SerialTransport';
+import type { DeviceTransport } from './SerialTransport';
 
 export class PortSelectionCancelledError extends Error {
   constructor() {
@@ -8,7 +8,7 @@ export class PortSelectionCancelledError extends Error {
 }
 
 /** Transporte real sobre Web Serial API (Chrome/Edge). Debe iniciarse desde un gesto del usuario. */
-export class WebSerialTransport implements SerialTransport {
+export class WebSerialTransport implements DeviceTransport {
   private port?: SerialPort;
   private writer?: WritableStreamDefaultWriter<Uint8Array>;
   private reader?: ReadableStreamDefaultReader<string>;

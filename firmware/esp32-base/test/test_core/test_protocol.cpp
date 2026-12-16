@@ -1,5 +1,6 @@
 #include <ArduinoJson.h>
 #include <unity.h>
+#include "ControlLease.h"
 #include "Hash.h"
 #include "Protocol.h"
 
@@ -278,6 +279,34 @@ void test_unknown_and_unimplemented() {
 void test_sha256_known_vector() {
     TEST_ASSERT_EQUAL_STRING("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
                              sha256Hex("abc").c_str());
+}
+
+void test_hmac_sha256_matches_standard_vector() {
+    const std::string key(20, static_cast<char>(0x0b));
+    TEST_ASSERT_EQUAL_STRING(
+        "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
+        hmacSha256Hex(key, "Hi There").c_str()
+    );
+}
+
+void test_control_lease_rejects_competing_owner_until_expired() {
+    ControlLease lease;
+    TEST_ASSERT_TRUE(lease.acquire("wifi", 100));
+    TEST_ASSERT_FALSE(lease.acquire("serial", 200));
+    TEST_ASSERT_TRUE(lease.renew("wifi", 200));
+    TEST_ASSERT_FALSE(lease.acquire("serial", 30199));
+    TEST_ASSERT_TRUE(lease.acquire("serial", 30200));
+    TEST_ASSERT_EQUAL_STRING("serial", lease.activeOwner(30200).c_str());
+}
+
+void test_control_lease_allows_explicit_takeover_and_owner_release() {
+    ControlLease lease;
+    TEST_ASSERT_TRUE(lease.acquire("wifi", 100));
+    TEST_ASSERT_TRUE(lease.acquire("serial", 200, true));
+    lease.release("wifi");
+    TEST_ASSERT_EQUAL_STRING("serial", lease.activeOwner(200).c_str());
+    lease.release("serial");
+    TEST_ASSERT_EQUAL_STRING("", lease.activeOwner(201).c_str());
 }
 
 void test_set_config_persists_and_pauses() {
@@ -757,6 +786,9 @@ int main(int, char**) {
     RUN_TEST(test_bad_json);
     RUN_TEST(test_unknown_and_unimplemented);
     RUN_TEST(test_sha256_known_vector);
+    RUN_TEST(test_hmac_sha256_matches_standard_vector);
+    RUN_TEST(test_control_lease_rejects_competing_owner_until_expired);
+    RUN_TEST(test_control_lease_allows_explicit_takeover_and_owner_release);
     RUN_TEST(test_set_config_persists_and_pauses);
     RUN_TEST(test_configuration_uses_and_preserves_chip_family);
     RUN_TEST(test_failed_persist_does_not_replace_state);

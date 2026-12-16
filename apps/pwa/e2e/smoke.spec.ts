@@ -62,6 +62,8 @@ async function connectOutdatedBoard(page: Page, boardProfileId: string | undefin
     const outdatedBoard = new w.__aulabot.VirtualSerialTransport((line: string) => {
       const request = JSON.parse(line);
       if (request.cmd === 'ping') return '{"ok":true,"pong":true}';
+      if (request.cmd === 'claim_control' || request.cmd === 'heartbeat' ||
+          request.cmd === 'release_control') return '{"ok":true,"leaseMs":30000}';
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
@@ -229,6 +231,60 @@ test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async (
   const history = page.getByTestId('history-dialog');
   await expect(history).toContainText('[REDACTADA]');
   await expect(history).not.toContainText('wifi-secret-123');
+});
+
+test('conecta la PWA por Wi-Fi local con IP y código de emparejamiento', async ({ page }) => {
+  await page.addInitScript(() => {
+    const nativeFetch = window.fetch.bind(window);
+    const bootId = 'a'.repeat(32);
+    (window as any).__wifiCommands = [];
+    window.fetch = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (!url.startsWith('http://192.168.1.42/')) return nativeFetch(input, init);
+      if (url.endsWith('/api/hello')) {
+        return new Response(JSON.stringify({ ok: true, bootId }));
+      }
+      const command = JSON.parse(String(init?.body));
+      (window as any).__wifiCommands.push(command.cmd);
+      const replies: Record<string, unknown> = {
+        ping: { ok: true, pong: true },
+        claim_control: { ok: true, leaseMs: 30000 },
+        get_status: {
+          ok: true,
+          fw: '0.0.7',
+          schemaVersion: '1.0',
+          chipFamily: 'ESP32',
+          boardProfileId: 'esp32-devkitc-v4',
+          boardProfileStored: true,
+          configLoaded: false,
+          storageReady: true,
+          safeMode: true,
+          uptimeMs: 1000,
+        },
+        get_config_hash: { ok: true, configLoaded: false, configHash: null, projectConfigHash: null },
+        release_control: { ok: true },
+      };
+      return new Response(JSON.stringify(replies[command.cmd] ?? { ok: false, error: 'unknown_cmd' }));
+    };
+  });
+  await page.goto('/');
+  await openTool(page);
+  await page.getByTestId('connect-wifi').click();
+  await page.getByTestId('wifi-address').fill('192.168.1.42');
+  await page.getByTestId('wifi-pairing-input').fill('0123456789abcdef0123456789abcdef');
+  await page.getByTestId('wifi-connect-submit').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+  await expect(page.getByTestId('open-wifi')).toBeDisabled();
+  expect(await page.evaluate(() => localStorage.getItem('aulabot.wifi-pairing-code.v1')))
+    .toBe('0123456789abcdef0123456789abcdef');
+  expect(await page.evaluate(() => (window as any).__wifiCommands)).toEqual([
+    'ping',
+    'claim_control',
+    'get_status',
+    'get_config_hash',
+  ]);
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
 });
 
 test('actualiza el estado de conexión sin interrumpir la edición docente', async ({ page }) => {
@@ -434,7 +490,12 @@ test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus
   await page.locator('.project-menu summary').click();
   const downloadPromise = page.waitForEvent('download');
   await page.getByRole('menuitem', { name: 'Exportar JSON' }).click();
-  expect((await downloadPromise).suggestedFilename()).toMatch(/\.json$/);
+  const projectDownload = await downloadPromise;
+  expect(projectDownload.suggestedFilename()).toMatch(/\.json$/);
+  const projectPath = await projectDownload.path();
+  expect(projectPath).not.toBeNull();
+  const exportedProject = JSON.parse(await readFile(projectPath!, 'utf8'));
+  expect(exportedProject.ownerProfileId).toBeUndefined();
 
   await page.locator('.project-menu summary').click();
   page.once('dialog', async (dialog) => dialog.accept('Proyecto renombrado'));
@@ -452,6 +513,78 @@ test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus
   page.once('dialog', async (dialog) => dialog.accept());
   await page.getByRole('menuitem', { name: 'Eliminar' }).click();
   await expect(page.getByRole('heading', { name: 'Proyecto renombrado' })).toHaveCount(0);
+});
+
+test('separa proyectos por perfil local y permite editar el perfil con una imagen propia', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(async () => {
+    const w = window as any;
+    const device = w.__aulabot.createVirtualDevice();
+    const commands: string[] = [];
+    const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
+      commands.push(JSON.parse(line).cmd);
+      return device(line);
+    });
+    w.__profileSwitchCommands = commands;
+    await w.__aulabot.useVirtual(transport);
+  });
+  await expect(page.getByTestId('profile-menu')).toContainText('Anónimo');
+  await expect(page.getByTestId('profile-menu')).toHaveAttribute('data-clarity-mask', 'true');
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto anónimo'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+
+  const commandCountBeforeSwitch = await page.evaluate(() => (window as any).__profileSwitchCommands.length);
+  await page.getByTestId('profile-menu').click();
+  await expect(page.getByTestId('profile-dialog')).toHaveAttribute('data-clarity-mask', 'true');
+  await page.getByRole('button', { name: '＋ Crear perfil' }).click();
+  await page.getByTestId('profile-name').fill('Alma');
+  await page.getByTestId('profile-form').getByRole('button', { name: 'Crear perfil', exact: true }).click();
+  await expect.poll(() => page.evaluate(() => (window as any).__profileSwitchCommands.length))
+    .toBe(commandCountBeforeSwitch);
+  await expect(page.getByTestId('profile-menu')).toContainText('Alma');
+  await expect(page.locator('.empty-state')).toBeVisible();
+
+  page.once('dialog', async (dialog) => dialog.accept('Proyecto de Alma'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: 'Biblioteca' }).click();
+  await expect(page.getByRole('heading', { name: 'Proyecto de Alma' })).toBeVisible();
+
+  await page.getByTestId('profile-menu').click();
+  await page.locator('.profile-choice').filter({ hasText: 'Anónimo' }).click();
+  await expect(page.getByRole('heading', { name: 'Proyecto anónimo' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Proyecto de Alma' })).toHaveCount(0);
+
+  await page.getByTestId('profile-menu').click();
+  await page.locator('.profile-choice').filter({ hasText: 'Alma' }).click();
+  await page.getByTestId('profile-menu').click();
+  await page.getByRole('button', { name: 'Editar este perfil' }).click();
+  await expect(page.locator('.profile-avatar-choice')).toHaveCount(10);
+  await page.locator('[data-avatar-id="robot-03"]').click();
+  await page.getByTestId('profile-name').fill('Alma R.');
+  await page.locator('#profile-image-file').setInputFiles({
+    name: 'avatar.png',
+    mimeType: 'image/png',
+    buffer: Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAEElEQVR4nGPQqNgHRAwQCgAj/gV50lUz6gAAAABJRU5ErkJggg==',
+      'base64',
+    ),
+  });
+  await expect(page.locator('.profile-preview-image')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  await page.getByTestId('profile-form').getByRole('button', { name: 'Guardar cambios' }).click();
+  await expect(page.getByTestId('profile-menu')).toContainText('Alma R.');
+  await expect(page.getByRole('heading', { name: 'Proyecto de Alma' })).toBeVisible();
+
+  await page.reload();
+  await openTool(page);
+  await expect(page.getByTestId('profile-menu')).toContainText('Alma R.');
+  await expect(page.getByRole('heading', { name: 'Proyecto de Alma' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Proyecto anónimo' })).toHaveCount(0);
+  await page.getByTestId('profile-menu').click();
+  await page.getByRole('button', { name: 'Editar este perfil' }).click();
+  await expect(page.locator('.profile-preview-image')).toHaveAttribute('src', /^data:image\/jpeg;base64,/);
+  await page.getByRole('button', { name: 'Cerrar' }).click();
 });
 
 test('permite arrastrar componentes al tablero y conserva su ubicación', async ({ page }) => {
@@ -626,7 +759,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
   await expect(deviceInfo).toContainText('Firmware');
-  await expect(deviceInfo).toContainText('0.0.6');
+  await expect(deviceInfo).toContainText('0.0.7');
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
@@ -991,10 +1124,12 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
     const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
       if (request.cmd === 'ping') return '{"ok":true,"pong":true}';
+      if (request.cmd === 'claim_control' || request.cmd === 'heartbeat' ||
+          request.cmd === 'release_control') return '{"ok":true,"leaseMs":30000}';
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
-          fw: '0.0.6',
+          fw: '0.0.7',
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -1030,7 +1165,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   const response = await request.get('/firmware/manifest.json');
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
-  expect(manifest.firmwareVersion).toBe('0.0.6');
+  expect(manifest.firmwareVersion).toBe('0.0.7');
   expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
   expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);

@@ -21,7 +21,9 @@ function redactWifiPasswords(value: unknown): unknown {
 
   const result: Record<string, unknown> = {};
   for (const [key, child] of Object.entries(value)) {
-    if (key === 'wifi' && isRecord(child) && typeof child.password === 'string' && child.password) {
+    if (key === 'pairingCode' && typeof child === 'string' && child) {
+      result[key] = '[REDACTADA]';
+    } else if (key === 'wifi' && isRecord(child) && typeof child.password === 'string' && child.password) {
       result[key] = { ...child, password: '[REDACTADA]' };
     } else {
       result[key] = redactWifiPasswords(child);

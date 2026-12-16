@@ -1,10 +1,10 @@
-import type { SerialTransport } from './SerialTransport';
+import type { DeviceTransport } from './SerialTransport';
 import { DEFAULT_BOARD_PROFILE_ID } from '@aulabot/schema';
 
 type DeviceHandler = (line: string) => string | string[] | null | Promise<string | string[] | null>;
 
 /** Transporte en memoria exclusivo para automatizar tests sin hardware físico. */
-export class VirtualSerialTransport implements SerialTransport {
+export class VirtualSerialTransport implements DeviceTransport {
   private queue: string[] = [];
   private waiters: Array<(line: string) => void> = [];
   private disconnectCbs: Array<() => void> = [];
@@ -94,10 +94,15 @@ export function defaultDevice(line: string): string {
   switch (msg.cmd) {
     case 'ping':
       return JSON.stringify({ ok: true, pong: true });
+    case 'claim_control':
+      return JSON.stringify({ ok: true, leaseMs: 30000 });
+    case 'heartbeat':
+    case 'release_control':
+      return JSON.stringify({ ok: true });
     case 'get_status':
       return JSON.stringify({
         ok: true,
-        fw: '0.0.6',
+        fw: '0.0.7',
         schemaVersion: '1.0',
         chipFamily: 'ESP32',
         boardProfileId: DEFAULT_BOARD_PROFILE_ID,

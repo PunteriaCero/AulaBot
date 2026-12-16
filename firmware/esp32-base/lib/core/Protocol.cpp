@@ -863,6 +863,10 @@ std::string handleCommand(
         if (!state.wifiCurrentSsid.empty()) res["ssid"] = state.wifiCurrentSsid;
         if (!state.wifiIp.empty()) res["ip"] = state.wifiIp;
         if (!state.wifiError.empty()) res["error"] = state.wifiError;
+    } else if (std::string(cmd) == "get_pairing_code") {
+        if (state.pairingCode.empty()) return error("not_configured");
+        res["ok"] = true;
+        res["pairingCode"] = state.pairingCode;
     } else if (std::string(cmd) == "start_wifi_scan") {
         if (state.wifiScanStatus == "scanning") return error("busy");
         state.wifiScanStatus = "scanning";

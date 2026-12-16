@@ -16,10 +16,11 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 
 | Capacidad | Estado |
 |---|---|
-| Conexión Web Serial | Implementada; hardware real requiere prueba HIL |
+| Conexión USB por Web Serial y Wi-Fi local autenticada | Implementadas; hardware real requiere prueba HIL |
 | Biblioteca local, borradores e importación/exportación | Implementados |
+| Perfiles locales, proyectos por perfil y edición de avatar | Implementados; sin autenticación ni privacidad de acceso |
 | Tablero visual de circuito y editor de automatización | Implementados |
-| Estado de componentes por serie | Implementado en la pantalla Circuito cuando la placa está conectada y sincronizada |
+| Estado de componentes por USB o Wi-Fi local | Implementado en la pantalla Circuito cuando la placa está conectada y sincronizada |
 | `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
 | Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
 | Persistencia, hash, inicio/pausa y ejecución autónoma | Implementados; build y pruebas nativas |
@@ -27,6 +28,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 ### Incluido en el MVP
 
 - Biblioteca local con varios proyectos, guardado automático incluso de borradores incompletos, importación/exportación y operaciones básicas.
+- Perfiles locales para organizar proyectos en el mismo navegador: perfil anónimo inicial, creación por nombre, selección, cambio de nombre e imagen.
 - Tablero para agregar y arrastrar botón + LED, conectar terminales de señal a GPIO y guardar la distribución local.
 - Pines iniciales seguros (GPIO26 para botón, GPIO25 para LED), validación de seguridad y guía de cableado.
 - Estado automático del botón y LED en la pantalla Circuito cuando la placa está conectada y sincronizada.
@@ -35,6 +37,8 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Envío explícito de `Config`, indicador de sincronización y un control Iniciar/Pausar basado en el estado informado por el ESP32.
 - Instalación/actualización de firmware desde la PWA con un binario precompilado incluido y disponible offline.
 - Uso local sin cuentas, backend ni sincronización en la nube.
+- Configuración inicial de Wi-Fi por USB y control normal por Wi-Fi local con IP y código de emparejamiento; no se escanea la LAN.
+- Una concesión de control por dispositivo para evitar escrituras concurrentes entre conexiones USB y Wi-Fi.
 
 ### Fuera del MVP
 
@@ -42,7 +46,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Editor de bloques y editor de código; se planifican después del formulario.
 - Priorización de la incorporación de servo, ultrasonido, DHT, buzzer y pantalla I2C.
 - Lectura/importación de la configuración completa desde el ESP32.
-- Cuentas, roles diferenciados, nube o colaboración entre dispositivos.
+- Autenticación, cuentas sincronizadas, roles diferenciados, nube o colaboración entre dispositivos. Los perfiles locales no verifican identidad ni protegen los datos frente a otras personas que usan el mismo navegador.
 - Flasheo automático al detectar incompatibilidad; el flasheo siempre requiere una acción explícita.
 - Simulador funcional botón/LED y conexión de placa virtual como opciones para el usuario. `VirtualSerialTransport` se conserva únicamente para pruebas automatizadas.
 
@@ -51,6 +55,14 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 ### Alumno
 
 El alumno puede crear proyectos, seguir el asistente, conectar componentes a una ESP32 compatible, construir una automatización y ejecutar el circuito. La interfaz usa español sencillo, pasos visibles y errores accionables. No debe requerir terminal.
+
+### Perfil local
+
+El perfil local organiza proyectos dentro de un navegador sin autenticar a la persona. La primera visita crea **Anónimo** con un avatar predeterminado; se recuerda el último perfil usado, y desde el selector se puede cambiar de perfil o crear otro ingresando solo un nombre. Los perfiles nuevos también empiezan con un avatar predeterminado. Los nombres son únicos en ese navegador, sin distinguir mayúsculas/minúsculas ni espacios externos. Cambiar de perfil cierra el proyecto abierto y limpia su estado en pantalla, pero mantiene la conexión con la placa y no envía órdenes ni pausa la automatización que ya corre.
+
+Cada perfil puede editar su nombre y avatar en cualquier momento. Hay diez avatares originales de robótica, carga de imagen desde el equipo y captura opcional con cámara; una foto se muestra como vista previa antes de guardarse. Las imágenes se recortan a un cuadrado de hasta 256 × 256 px y permanecen locales, fuera de telemetría y de los archivos de proyecto. Si no hay cámara o se deniega permiso, siguen disponibles los avatares y la carga de archivos.
+
+Los perfiles y proyectos no se sincronizan entre dispositivos. La separación es organizativa, no una barrera de acceso: cualquiera que use el navegador puede cambiar de perfil. Los perfiles no se eliminan en esta versión. Los proyectos existentes sin propietario se asignan al perfil anónimo inicial; importar un archivo asigna el proyecto al perfil activo y exportar no incluye el perfil ni su imagen.
 
 ### Docente
 
@@ -63,7 +75,7 @@ Ayuda a preparar la placa y el circuito y acompaña al alumno. El MVP no tiene a
 - Guardar trabajo local aunque esté incompleto; bloquear solo las acciones que requieren un `Config` válido.
 - La prueba funcional requiere una ESP32 compatible; la aplicación no ofrece un simulador ni una opción de placa virtual.
 - Cargar una configuración y ejecutarla son acciones distintas.
-- La desconexión USB detiene el monitoreo de la PWA, no la automatización que ya corre en el ESP32.
+- La desconexión USB o Wi-Fi detiene el monitoreo de la PWA, no la automatización que ya corre en el ESP32.
 
 ## 4. Navegación y recorrido principal
 
@@ -96,13 +108,18 @@ flowchart TD
 
 ### 5.1 Biblioteca de proyectos
 
-- Muestra los proyectos locales por nombre y permite **crear**, **abrir** e **importar**.
+- La primera visita crea el perfil local **Anónimo** con un avatar predeterminado. Los proyectos guardados antes de introducir perfiles se asignan a ese perfil sin cambiar su contenido.
+- La app recuerda el último perfil activo. El selector muestra los perfiles locales y permite cambiar entre ellos o crear uno ingresando solo un nombre; al crearlo, queda activo. Los nombres no se pueden repetir en el mismo navegador aunque varíen mayúsculas o espacios externos.
+- Muestra solo los proyectos del perfil activo, por nombre, y permite **crear**, **abrir** e **importar**. La separación no constituye autenticación ni privacidad frente a otras personas con acceso al navegador.
 - Cada tarjeta tiene un menú de tres puntos con **renombrar proyecto**, **exportar JSON** y **eliminar**.
 - Un proyecto nuevo tiene nombre y comienza vacío; el nombre del proyecto se copia inicialmente a `config.device.name`, pero después son campos independientes.
+- El perfil permite editar nombre e imagen: diez avatares originales de robótica, imagen JPG/PNG/WebP del equipo o captura con cámara tras una vista previa explícita. Si la cámara no está disponible o se rechaza el permiso, se puede elegir un avatar o subir una imagen. Las imágenes se recortan al centro en formato cuadrado de hasta 256 × 256 px.
+- El cambio de perfil cierra el proyecto activo y limpia el estado del proyecto en la interfaz, sin cerrar la conexión del ESP32 ni enviar una orden; la placa puede continuar con la automatización que ya ejecutaba.
 - Los cambios se guardan automáticamente en el almacenamiento persistente del navegador, también cuando el borrador aún no pasa la validación del esquema.
 - Eliminar un proyecto requiere confirmación. Solo elimina la copia local; no borra ni modifica la configuración de una placa.
 - El nombre del dispositivo se edita dentro del proyecto porque forma parte de `config.json`; cambiarlo deja la configuración pendiente de sincronización.
-- La PWA funciona offline una vez instalada/cargados sus recursos. No hay cuentas ni nube.
+- Perfiles, imágenes y proyectos se guardan solo en este navegador; no se sincronizan y pueden perderse al borrar sus datos. Los perfiles no se pueden eliminar en esta versión.
+- La PWA funciona offline una vez instalada/cargados sus recursos. No hay cuentas, backend ni nube; los nombres de perfil no verifican identidad.
 
 ### 5.2 Importar y exportar
 
@@ -128,6 +145,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 ```
 
 - La exportación conserva el nombre, metadatos y `Config`; al ESP32 solo se envía `config`.
+- La exportación no incluye el propietario ni los datos del perfil. Al importar, el proyecto queda asociado al perfil activo; proyectos con el mismo nombre solo generan sufijos dentro de ese perfil.
 - La importación valida formato, versión y contenido. Los borradores incompletos se pueden importar y corregir, pero no enviar.
 - Si ya existe un proyecto con el mismo nombre, se conservan ambos y se solicita o propone un nombre diferente; no se sobrescribe silenciosamente.
 - El formato exacto del archivo de proyecto es independiente de `schemaVersion` del firmware.
@@ -168,9 +186,11 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 
 ### 5.6 Conexión y compatibilidad del ESP32
 
-- La conexión física usa Web Serial en un navegador compatible (Chrome/Edge de escritorio), mediante una acción explícita del usuario.
-- Tras abrir el puerto, la PWA verifica `ping` y consulta `get_status`. Un puerto abierto no prueba que el firmware sea AulaBot.
-- Si Web Serial no está disponible, se explica que se requiere un navegador compatible para conectar la placa.
+- La conexión inicial y la actualización de firmware usan Web Serial en un navegador compatible (Chrome/Edge de escritorio), mediante una acción explícita del usuario.
+- Tras abrir el puerto o conectarse a la IP local, la PWA verifica `ping` y consulta `get_status`. Un enlace de red o puerto abierto no prueba que el firmware sea AulaBot.
+- La PWA permite configurar por USB una red existente, leer el código de emparejamiento y usar la IP local para conectar por Wi-Fi; no escanea la red y no admite OTA.
+- La conexión Wi-Fi usa un código individual y firma HMAC-SHA256; el perfil del navegador guarda el código y la IP. HTTP local no cifra el tráfico, y los historiales/diagnósticos redactan el código.
+- Si Web Serial no está disponible, se explica que la configuración inicial y el flasheo requieren un navegador compatible y USB.
 - Si la placa no responde, se informa un error de conexión. Si informa firmware o esquema incompatible, se bloquea el envío del proyecto. Cuando la versión de firmware o esquema no coincide con lo requerido y la familia detectada coincide con el perfil seleccionado, se muestra un aviso no bloqueante con acceso a la pantalla de Firmware; el aviso puede cerrarse hasta la próxima conexión. No se muestra por un perfil reportado incompatible ni por un error de conexión.
 - `get_config_hash` compara la configuración activa sin transferir su contenido y sigue siendo el mecanismo para mostrar sincronización.
 - En la biblioteca, si hay un ESP32 compatible conectado, se resaltan con borde e insignia **En ESP32** los proyectos guardados cuya configuración coincide con el hash instalado. Si varios proyectos tienen la misma configuración, se resaltan todos; el dispositivo no conserva un ID o nombre de proyecto. Sin conexión compatible o sin coincidencia, no se marca ningún proyecto.
@@ -195,17 +215,17 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - La barra de estado del proyecto muestra conexión/sincronización y permite sincronizar cuando hay diferencias y la configuración es válida. Sin conexión, la acción queda deshabilitada y remite al botón global de conexión.
 - El control alterna entre **Iniciar** y **Pausar** usando `safeMode` consultado al conectar y tras cada comando. Solo se habilita con conexión compatible, configuración sincronizada y al menos una automatización habilitada.
 - Al reiniciar, el firmware reanuda la última configuración válida con automatizaciones habilitadas; la pantalla refleja el estado informado por la placa.
-- Si se desconecta el USB durante la ejecución, la placa continúa y la PWA marca que ya no recibe monitoreo.
+- Si se pierde USB o Wi-Fi durante la ejecución, la placa continúa y la PWA marca que ya no recibe monitoreo.
 
-### 5.9 Estado, información del dispositivo e historial serie
+### 5.9 Estado, información del dispositivo e historial de comunicación
 
 - El encabezado mantiene un indicador sin texto y el botón global Conectar/Desconectar. Dentro de un proyecto, un enlace persistente **Biblioteca** permite volver sin depender del botón Atrás del navegador.
 - La pantalla Firmware es accesible desde el encabezado para mantenimiento y recuperación del almacenamiento; no se duplica el botón global de conexión.
 - El encabezado muestra un indicador sin texto; su tooltip y nombre accesible describen el estado. Desconectado es gris, conectando azul, compatible conectado verde, e incompatibilidad de firmware/esquema o error de conexión ámbar.
-- El botón de conexión alterna entre **Conectar** y **Desconectar**. La información del dispositivo solo se ofrece con el puerto conectado e incluye versiones, almacenamiento, configuración cargada, estado de ejecución, tiempo encendido y configuración leída con `get_config`.
-- La configuración se muestra completa, incluidos los valores Wi-Fi. El usuario debe tener la placa bajo su control al consultar y mostrar esos datos.
-- El historial está disponible conectado o desconectado durante la sesión actual. Registra líneas serie enviadas/recibidas y progreso textual del flasheo, con fecha/hora y dirección; no registra el payload binario del firmware.
-- El historial redacta `device.wifi.password` tanto en pantalla como en la exportación JSON; permite limpiar y exportar y no se conserva al recargar la PWA.
+- El botón de conexión permite elegir USB o Wi-Fi y alterna entre **Conectar** y **Desconectar**. La información del dispositivo solo se ofrece conectado e incluye versiones, almacenamiento, configuración cargada, estado de ejecución, tiempo encendido y configuración leída con `get_config`.
+- La configuración se muestra con los valores Wi-Fi disponibles; la contraseña se oculta y `get_config` por Wi-Fi no la devuelve.
+- El historial está disponible conectado o desconectado durante la sesión actual. Registra mensajes JSON enviados/recibidos por ambos transportes y progreso textual del flasheo, con fecha/hora y dirección; no registra el payload binario del firmware.
+- El historial redacta `device.wifi.password` y el código de emparejamiento tanto en pantalla como en la exportación JSON; permite limpiar y exportar y no se conserva al recargar la PWA.
 
 ## 6. Modelo de datos y protocolo del MVP
 
@@ -224,11 +244,11 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 |---|---|
 | ESP32 desconectado, conectando o conectado compatible | El indicador del encabezado usa gris, azul o verde respectivamente y explica su estado mediante tooltip. |
 | Firmware/schema incompatible o error de conexión | El indicador usa ámbar; ante incompatibilidad se bloquea el envío y se ofrece la pantalla dedicada de actualización. |
-| Historial de comunicación con credenciales Wi-Fi | Se redacta `device.wifi.password` en pantalla y exportación; el historial no persiste tras recargar. |
+| Historial de comunicación con credenciales Wi-Fi | Se redactan la contraseña y el código de emparejamiento en pantalla y exportación; el historial no persiste tras recargar. |
 | Proyecto incompleto | Se guarda localmente; se indican pasos pendientes y se bloquean validación/envío. |
 | Pin prohibido, ocupado o incompatible | Se marca el componente/pin y se ofrece corregirlo; no se escanea ni fuerza otra opción. |
-| Navegador sin Web Serial o permiso denegado | Explicar que para probar el proyecto se requiere Web Serial y una ESP32 compatible. |
-| Puerto abierto sin `ping` o sin firmware esperado | Indicar que conexión serie no equivale a firmware listo y llevar a diagnóstico/preparación. |
+| Navegador sin Web Serial o permiso de red local denegado | Explicar qué operaciones requieren USB o permiso de acceso local y que se necesita una ESP32 compatible. |
+| Puerto abierto o IP local sin `ping` o sin firmware esperado | Indicar que tener un enlace no equivale a firmware listo y llevar a diagnóstico/preparación. |
 | Firmware/schema incompatible | Bloquear envío; ofrecer actualización explícita. |
 | Archivo importado malformado o de versión desconocida | No alterar biblioteca; indicar el problema. |
 | Colisión de nombre al importar | Conservar ambos proyectos y pedir/proponer un nuevo nombre. |

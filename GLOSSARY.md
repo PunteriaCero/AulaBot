@@ -21,6 +21,20 @@ Aprendizajes acordados federalmente que sirven de base común y se incorporan a 
 
 **Issue de GitHub**: Reporte de error o solicitud publicada en el seguimiento del proyecto; se distingue del informe de diagnóstico que puede adjuntarse como evidencia.
 
+## Perfiles y proyectos
+
+**Perfil local**: Nombre e imagen que organizan los proyectos de una persona dentro de un navegador. No es una cuenta, no verifica identidad ni protege el acceso frente a otras personas que usan ese navegador.
+_Avoid_: Cuenta, usuario (cuando se refiere a una identidad autenticada)
+
+**Perfil anónimo**: Perfil local que comienza sin un nombre personal ni identidad verificada y permite organizar proyectos antes de que alguien elija un nombre.
+_Avoid_: Cuenta de invitado
+
+**Imagen de perfil**: Avatar o imagen propia que representa visualmente un perfil local y se mantiene separada de los proyectos.
+_Avoid_: Imagen del proyecto
+
+**Proyecto local**: Proyecto editable asociado a un perfil local y organizado en su biblioteca dentro del navegador actual.
+_Avoid_: Proyecto compartido, proyecto en la nube
+
 ## Hardware y circuitos
 
 **Familia de chip**:
@@ -42,10 +56,19 @@ Nueva versión de la interfaz web de AulaBot publicada para la PWA. Es independi
 Autorización explícita de una persona adulta responsable para permitir que la aplicación comparta datos de interacción con un servicio de analítica. Puede retirarse posteriormente.
 
 **Conexión serie**:
-Enlace entre la PWA y la placa ESP32 para enviar comandos y recibir respuestas.
+Enlace USB entre la PWA y la placa ESP32 para enviar comandos y recibir respuestas. Se usa también para la configuración inicial de la red inalámbrica y para actualizar el firmware.
 
 **Conexión Wi-Fi**:
-Enlace inalámbrico que establece el ESP32 con una red local mediante un punto de acceso.
+Enlace inalámbrico que establece el ESP32 con una red local mediante un punto de acceso. No implica por sí sola que la PWA esté conectada a la placa.
+
+**Conexión Wi-Fi local PWA–ESP32**:
+Enlace directo por la red local entre la PWA y una placa ESP32 ya conectada a Wi-Fi. Permite controlar la placa sin USB; no usa nube ni servidor intermedio.
+
+**Código de emparejamiento**:
+Secreto individual de una placa que autoriza a la PWA a enviar comandos por la conexión Wi-Fi local.
+
+**Controlador activo**:
+Única conexión autorizada para modificar el estado de una placa en un momento dado. La autorización se libera al desconectarse o al vencer su concesión temporal.
 
 **Red disponible Wi-Fi**:
 Red inalámbrica anunciada que el ESP32 puede detectar y que puede seleccionarse para configurar la conexión.

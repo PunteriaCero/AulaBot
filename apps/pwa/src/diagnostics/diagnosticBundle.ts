@@ -23,8 +23,8 @@ export interface DiagnosticBundleMetadata {
   generatedAt?: string;
 }
 
-const sensitiveKeyPattern = /password|passwd|secret|token|authorization|api[_-]?key|access[_-]?key/i;
-const sensitiveTextPattern = /(["']?(?:password|passwd|secret|token|authorization|api[_-]?key|access[_-]?key)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi;
+const sensitiveKeyPattern = /password|passwd|secret|token|authorization|api[_-]?key|access[_-]?key|pairing[_-]?code/i;
+const sensitiveTextPattern = /(["']?(?:password|passwd|secret|token|authorization|api[_-]?key|access[_-]?key|pairing[_-]?code)["']?\s*[:=]\s*)(?:"[^"]*"|'[^']*'|[^\s,;&]+)/gi;
 const configTextPattern = /(\bconfig(?:uration)?\s*[:=]\s*)(?:\{.*|\[.*)$/i;
 
 function isRecord(value: unknown): value is Record<string, unknown> {

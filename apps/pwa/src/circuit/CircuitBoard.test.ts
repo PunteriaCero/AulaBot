@@ -14,6 +14,7 @@ function project(boardProfileId: BoardProfileId): ProjectRecord {
     format: 'aulabot-project',
     formatVersion: 1,
     projectId: 'project',
+    ownerProfileId: 'profile',
     projectName: 'Proyecto',
     createdAt: now,
     updatedAt: now,

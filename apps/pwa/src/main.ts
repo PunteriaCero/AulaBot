@@ -25,6 +25,15 @@ import './styles.css';
 import { registerSW } from 'virtual:pwa-register';
 import { FrontendUpdateNotice, registerFrontendUpdates } from './frontendUpdate';
 import {
+  DEFAULT_PROFILE_NAME,
+  PROFILE_AVATAR_IDS,
+  ProfileStore,
+  type LocalProfile,
+  type ProfileAvatarId,
+  type ProfileImage,
+} from './profiles/ProfileStore';
+import { profileAvatarDataUrl, profileAvatarName } from './profiles/avatars';
+import {
   applyClarityConsent,
   createBrowserClarityRuntime,
   readClarityConsent,
@@ -32,6 +41,7 @@ import {
   type ClarityConsentChoice,
 } from './clarityConsent';
 import { ProjectStore, type CircuitEditorLayout, type ProjectRecord } from './projects/ProjectStore';
+import { captureProfileImage, normalizeProfileImage } from './profiles/profileImage';
 import {
   clampCircuitPosition,
   componentTitle,
@@ -47,7 +57,7 @@ import {
 } from './circuit/CircuitBoard';
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
-import { sendCommand, type SerialTrafficDirection, type SerialTransport } from './transport/SerialTransport';
+import { sendCommand, type DeviceTransport, type SerialTrafficDirection } from './transport/SerialTransport';
 import { configTimeoutMessage, probeDeviceAfterTimeout } from './transport/commandRecovery';
 import {
   appendCommunicationHistoryEntry,
@@ -65,6 +75,7 @@ import { createGitHubIssueUrl } from './diagnostics/githubIssue';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
 import { PortSelectionCancelledError, WebSerialTransport } from './transport/WebSerialTransport';
+import { normalizeLocalIpv4, WifiTransport } from './transport/WifiTransport';
 import {
   createEmptyTeacherPlan,
   createEmptyTeacherPlanSequence,
@@ -77,17 +88,27 @@ import { initializeApplicationInsights } from './telemetry';
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
-const CURRENT_FIRMWARE_VERSION = '0.0.6';
+const CURRENT_FIRMWARE_VERSION = '0.0.7';
 const CURRENT_APP_VERSION = '0.0.1';
 const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
 let frontendUpdateError = '';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
+const WIFI_PAIRING_CODE_KEY = 'aulabot.wifi-pairing-code.v1';
+const WIFI_DEVICE_ADDRESS_KEY = 'aulabot.wifi-device-address.v1';
 const clarityProjectId = import.meta.env.VITE_CLARITY_PROJECT_ID?.trim() ?? '';
 const clarityRuntime = createBrowserClarityRuntime();
 let clarityConsent: ClarityConsentChoice | null = null;
 let clarityConsentError = '';
 let clarityAdultConfirmation = false;
+const profileStore = new ProfileStore();
 const store = new ProjectStore();
+let activeProfileId: string | undefined;
+let projectOwnershipMigrated = false;
+let profileDialogMode: 'switch' | 'create' | 'edit' = 'switch';
+let profileDraftName = '';
+let profileDraftImage: ProfileImage = { kind: 'avatar', avatarId: PROFILE_AVATAR_IDS[0] };
+let profileError = '';
+let profileCameraStream: MediaStream | undefined;
 const teacherPlanStore = new TeacherPlanStore();
 if (clarityProjectId) {
   try {
@@ -123,8 +144,8 @@ let teacherPrintUpdateTimer: ReturnType<typeof setTimeout> | undefined;
 let browserOnline = navigator.onLine;
 let teacherPlanError = '';
 let teacherPlanLoaded = false;
-let activeDialog: 'device-info' | 'history' | 'wifi' | 'clarity-consent' | undefined;
-let transport: SerialTransport | undefined;
+let activeDialog: 'device-info' | 'history' | 'wifi' | 'wifi-connect' | 'profile' | 'clarity-consent' | undefined;
+let transport: DeviceTransport | undefined;
 let connected = false;
 let detectedChipFamily: ChipFamily | undefined;
 let deviceBoardProfileId: BoardProfileId | undefined;
@@ -152,6 +173,7 @@ let flashInProgress = false;
 let flashProgress = 0;
 let flashPort: SerialPort | undefined;
 let commandQueue: Promise<void> = Promise.resolve();
+let controlHeartbeatTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingBusy = false;
 let sensorPollingFailed = false;
@@ -189,6 +211,9 @@ let wifiScanResultsLoaded = false;
 let wifiSaving = false;
 let wifiPollingTimer: ReturnType<typeof setInterval> | undefined;
 let wifiPollingBusy = false;
+let wifiPairingCode = window.localStorage.getItem(WIFI_PAIRING_CODE_KEY) ?? '';
+let wifiConnectAddress = window.localStorage.getItem(WIFI_DEVICE_ADDRESS_KEY) ?? '';
+let wifiConnectError = '';
 let communicationHistory: Array<{
   timestamp: string;
   direction: SerialTrafficDirection | 'firmware' | 'system';
@@ -208,7 +233,7 @@ let draggingComponent: {
 } | undefined;
 
 function sendToDevice(
-  target: SerialTransport,
+  target: DeviceTransport,
   command: Record<string, unknown>,
   timeoutMs = 2000,
 ): Promise<Record<string, unknown>> {
@@ -219,6 +244,27 @@ function enqueueDeviceOperation<T>(operation: () => Promise<T>): Promise<T> {
   const queuedOperation = commandQueue.then(operation);
   commandQueue = queuedOperation.then(() => undefined, () => undefined);
   return queuedOperation;
+}
+
+function stopControlHeartbeat(): void {
+  if (controlHeartbeatTimer) clearInterval(controlHeartbeatTimer);
+  controlHeartbeatTimer = undefined;
+}
+
+function startControlHeartbeat(target: DeviceTransport): void {
+  stopControlHeartbeat();
+  controlHeartbeatTimer = setInterval(() => {
+    void sendToDevice(target, { cmd: 'heartbeat' }).then((response) => {
+      if (response.ok !== true) throw new Error(String(response.error ?? 'control_lease_expired'));
+    }).catch((error: unknown) => {
+      recordDiagnosticError(error, 'control-heartbeat', false);
+      stopControlHeartbeat();
+      connectionStatus = 'error';
+      connectionText = 'Se perdió el control de la placa; volvé a conectar.';
+      refreshSensorPolling();
+      render();
+    });
+  }, 10_000);
 }
 
 const escapeHtml = (value: string) =>
@@ -427,8 +473,80 @@ function formatUptime(value: unknown): string {
       : `${remainingSeconds} s`;
 }
 
+function initializeProfileContext(): { active: LocalProfile; profiles: LocalProfile[] } {
+  const defaultProfile = profileStore.ensureAnonymousProfile();
+  const profiles = profileStore.list();
+  const savedProfileId = profileStore.getActiveProfileId();
+  const active = profiles.find((profile) => profile.profileId === savedProfileId) ?? defaultProfile;
+  activeProfileId = active.profileId;
+  if (!projectOwnershipMigrated) {
+    store.migrateUnownedProjects(defaultProfile.profileId);
+    projectOwnershipMigrated = true;
+  }
+  return { active, profiles };
+}
+
+function currentProfile(): LocalProfile {
+  const profile = activeProfileId ? profileStore.get(activeProfileId) : undefined;
+  if (!profile) throw new Error('perfil_no_encontrado');
+  return profile;
+}
+
 function currentProject(): ProjectRecord | undefined {
-  return currentProjectId ? store.get(currentProjectId) : undefined;
+  return currentProjectId && activeProfileId
+    ? store.get(currentProjectId, activeProfileId)
+    : undefined;
+}
+
+function stopProfileCamera(): void {
+  profileCameraStream?.getTracks().forEach((track) => track.stop());
+  profileCameraStream = undefined;
+}
+
+function profileErrorText(error: unknown): string {
+  const code = error instanceof DOMException
+    ? error.name
+    : error instanceof Error
+      ? error.message
+      : String(error);
+  switch (code) {
+    case 'nombre_requerido': return 'Escribí un nombre para el perfil.';
+    case 'nombre_demasiado_largo': return `El nombre no puede superar 40 caracteres.`;
+    case 'nombre_de_perfil_en_uso': return 'Ese nombre ya está en uso en este navegador.';
+    case 'perfil_no_encontrado': return 'No se encontró ese perfil local.';
+    case 'formato_imagen_invalido': return 'Elegí una imagen JPG, PNG o WebP.';
+    case 'imagen_no_disponible': return 'No se pudo procesar la imagen en este navegador.';
+    case 'imagen_demasiado_grande': return 'No se pudo reducir la imagen al tamaño permitido.';
+    case 'camara_no_lista': return 'La cámara todavía no está lista. Esperá un momento e intentá otra vez.';
+    case 'NotAllowedError': return 'No se concedió permiso para usar la cámara.';
+    case 'NotFoundError': return 'No se encontró una cámara disponible.';
+    default: return `No se pudo guardar el perfil: ${code}.`;
+  }
+}
+
+function activateProfile(profileId: string): void {
+  profileStore.setActiveProfile(profileId);
+  activeProfileId = profileId;
+  activeScreen = 'project';
+  currentProjectId = undefined;
+  tab = 'circuit';
+  selectedWirePeripheral = undefined;
+  runtimeStateAvailable = false;
+  sensorValues = {};
+  componentValues = {};
+  boardButtonPressed = false;
+  boardLedOn = false;
+  syncText = 'No verificable';
+  loadedProjectIds.clear();
+  stopSensorPolling();
+  stopProfileCamera();
+  activeDialog = undefined;
+  profileError = '';
+  feedback = '';
+  render();
+  void refreshLoadedProjectMatches().then(render).catch((error: unknown) => {
+    setFeedback(`No se pudo actualizar la biblioteca del perfil: ${errorText(error)}.`, 'error');
+  });
 }
 
 function saveBoardProfilePreference(profileId: BoardProfileId): void {
@@ -436,7 +554,7 @@ function saveBoardProfilePreference(profileId: BoardProfileId): void {
   window.localStorage.setItem(BOARD_PROFILE_PREFERENCE_KEY, profileId);
 }
 
-async function persistBoardProfileOnDevice(profileId: BoardProfileId, target: SerialTransport): Promise<void> {
+async function persistBoardProfileOnDevice(profileId: BoardProfileId, target: DeviceTransport): Promise<void> {
   const profile = getBoardProfile(profileId);
   if (detectedChipFamily && profile.family !== detectedChipFamily) {
     throw new Error(`El modelo ${profile.name} no coincide con la familia conectada (${detectedChipFamily}).`);
@@ -911,7 +1029,13 @@ function removeCircuitComponent(peripheralId: string): void {
   render();
 }
 
-function connect(t: SerialTransport): Promise<void> {
+function isSerialConfigurationTransport(
+  target: DeviceTransport | undefined,
+): target is WebSerialTransport | VirtualSerialTransport {
+  return target instanceof WebSerialTransport || target instanceof VirtualSerialTransport;
+}
+
+function connect(t: DeviceTransport): Promise<void> {
   return (async () => {
     try {
       loadedConfigHash = undefined;
@@ -941,9 +1065,13 @@ function connect(t: SerialTransport): Promise<void> {
       connected = true;
       compatible = false;
       connectionText = 'Conectado';
-      boardInfo = 'Puerto abierto. Verificando firmware AulaBot…';
+      boardInfo = t instanceof WifiTransport
+        ? 'Red local alcanzada. Verificando firmware AulaBot…'
+        : 'Puerto abierto. Verificando firmware AulaBot…';
       syncText = 'No verificable';
       t.onDisconnect(() => {
+        stopControlHeartbeat();
+        if (transport === t) transport = undefined;
         connected = false;
         detectedChipFamily = undefined;
         deviceBoardProfileId = undefined;
@@ -958,11 +1086,13 @@ function connect(t: SerialTransport): Promise<void> {
         runtimeStateAvailable = false;
         sensorValues = {};
         componentValues = {};
-        if (activeDialog === 'device-info' || activeDialog === 'wifi') {
+        if (activeDialog === 'device-info' || activeDialog === 'wifi' || activeDialog === 'wifi-connect') {
           if (activeDialog === 'wifi') stopWifiPolling();
           activeDialog = undefined;
         }
-        connectionText = 'Se desconectó el cable, revisá la conexión';
+        connectionText = t instanceof WifiTransport
+          ? 'Se perdió la conexión Wi-Fi local'
+          : 'Se desconectó el cable, revisá la conexión';
         boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
         syncText = 'No verificable';
         automationPaused = undefined;
@@ -971,13 +1101,34 @@ function connect(t: SerialTransport): Promise<void> {
       render();
       const ping = await sendToDevice(t, { cmd: 'ping' });
       if (ping.ok !== true || ping.pong !== true) {
+        if (typeof ping.error === 'string') {
+          throw new Error(ping.error === 'pairing_invalid'
+            ? 'El código de emparejamiento no es válido.'
+            : ping.error === 'pairing_required'
+              ? 'La placa todavía no tiene un código de emparejamiento. Conectala por USB para configurarla.'
+              : `No se pudo consultar la placa (${ping.error}).`);
+        }
         connectionStatus = 'error';
-        connectionText = 'Puerto abierto, sin respuesta';
-        boardInfo = 'La placa no respondió al ping. Podés intentar el flasheo de recuperación.';
+        connectionText = t instanceof WifiTransport ? 'La placa no respondió por Wi-Fi' : 'Puerto abierto, sin respuesta';
+        boardInfo = t instanceof WifiTransport
+          ? 'Verificá que la IP corresponda a la placa y que ambos equipos estén en la misma red.'
+          : 'La placa no respondió al ping. Podés intentar el flasheo de recuperación.';
         activeScreen = 'firmware';
         render();
         return;
       }
+      let control = await sendToDevice(t, { cmd: 'claim_control' });
+      if (control.ok !== true && control.error === 'control_busy' && t instanceof WebSerialTransport) {
+        if (window.confirm('Otra conexión está controlando la placa. ¿Tomar el control por USB?')) {
+          control = await sendToDevice(t, { cmd: 'claim_control', force: true });
+        }
+      }
+      if (control.ok !== true) {
+        throw new Error(control.error === 'control_busy'
+          ? 'La placa está ocupada por otro controlador. Esperá a que se desconecte o tomá el control por USB.'
+          : `No se pudo tomar el control de la placa (${String(control.error ?? 'error_desconocido')}).`);
+      }
+      startControlHeartbeat(t);
       const status = await sendToDevice(t, { cmd: 'get_status' });
       detectedChipFamily = isChipFamily(status.chipFamily) ? status.chipFamily : undefined;
       firmwareProtocolAvailable = status.fw === CURRENT_FIRMWARE_VERSION && status.schemaVersion === '1.0';
@@ -1024,11 +1175,21 @@ function connect(t: SerialTransport): Promise<void> {
         : ' · no se pudo detectar la familia; elegi la placa manualmente';
       boardInfo = compatible
         ? `Firmware AulaBot ${String(status.fw)} · esquema ${String(status.schemaVersion)}${storageReady ? '' : ' · almacenamiento sin inicializar'}${deviceBoardProfileStored ? '' : ' · perfil sin guardar'}${profilePersistenceError ? ` · ${profilePersistenceError}` : ''}${familyStatus}`
-        : `Puerto abierto, pero el firmware o el esquema no son compatibles.${familyStatus}`;
+        : `${t instanceof WifiTransport ? 'La placa respondió por Wi-Fi, pero' : 'Puerto abierto, pero'} el firmware o el esquema no son compatibles.${familyStatus}`;
       syncText = 'No verificable';
       if (compatible) await checkSync();
       render();
     } catch (error) {
+      stopControlHeartbeat();
+      if (t instanceof WifiTransport && connected) {
+        connected = false;
+        transport = undefined;
+        try {
+          await enqueueDeviceOperation(() => t.disconnect());
+        } catch (disconnectError) {
+          recordDiagnosticError(disconnectError, 'wifi-connect-cleanup', false);
+        }
+      }
       if (error instanceof PortSelectionCancelledError) {
         connected = false;
         compatible = false;
@@ -1054,12 +1215,16 @@ function connect(t: SerialTransport): Promise<void> {
         deviceBoardProfileId = undefined;
         deviceBoardProfileStored = false;
         firmwareProtocolAvailable = false;
-        connectionText = 'Puerto abierto, sin respuesta';
-        boardInfo = `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}`;
+        connectionText = t instanceof WifiTransport ? `No se pudo verificar la placa por Wi-Fi: ${errorText(error)}` : 'Puerto abierto, sin respuesta';
+        boardInfo = t instanceof WifiTransport
+          ? 'Revisá la dirección local, el código de emparejamiento y el permiso de red del navegador.'
+          : `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}`;
         activeScreen = 'firmware';
       } else {
         connectionText = `No se pudo conectar: ${errorText(error)}`;
-        boardInfo = 'Revisá el puerto, el cable y que la placa tenga firmware AulaBot.';
+        boardInfo = t instanceof WifiTransport
+          ? 'Revisá la dirección local, el código de emparejamiento y el permiso de red del navegador.'
+          : 'Revisá el puerto, el cable y que la placa tenga firmware AulaBot.';
       }
       render();
     }
@@ -1110,11 +1275,12 @@ async function checkSync(): Promise<void> {
 
 async function refreshLoadedProjectMatches(): Promise<void> {
   const expectedHash = loadedConfigHash;
-  if (!connected || !compatible || !expectedHash) {
+  const expectedProfileId = activeProfileId;
+  if (!connected || !compatible || !expectedHash || !expectedProfileId) {
     loadedProjectIds.clear();
     return;
   }
-  const matches = await Promise.all(store.list().map(async (project) => {
+  const matches = await Promise.all(store.list(expectedProfileId).map(async (project) => {
     const hash = await projectEquivalentHash(project.config);
     return deviceBoardProfileStored &&
       project.boardProfileId === deviceBoardProfileId &&
@@ -1122,7 +1288,12 @@ async function refreshLoadedProjectMatches(): Promise<void> {
       ? project.projectId
       : undefined;
   }));
-  if (!connected || !compatible || loadedConfigHash !== expectedHash) return;
+  if (
+    !connected ||
+    !compatible ||
+    activeProfileId !== expectedProfileId ||
+    loadedConfigHash !== expectedHash
+  ) return;
   loadedProjectIds = new Set(matches.filter((projectId): projectId is string => projectId !== undefined));
 }
 
@@ -1152,7 +1323,9 @@ async function downloadEspProject(): Promise<void> {
     if (loadedProjectIds.size > 0) {
       feedback = 'La configuración ya coincide con un proyecto de la biblioteca; no se creó un duplicado.';
     } else {
-      const project = store.createFromConfig(projectConfig, boardProfileId);
+      const ownerProfileId = activeProfileId;
+      if (!ownerProfileId) throw new Error('perfil_no_encontrado');
+      const project = store.createFromConfig(projectConfig, ownerProfileId, boardProfileId);
       await refreshLoadedProjectMatches();
       feedback = `Se descargó “${project.projectName}” desde el ESP32.`;
     }
@@ -1247,6 +1420,84 @@ async function sendProjectConfig(): Promise<void> {
   if (syncText !== 'Sincronizada') throw new Error('La configuración se guardó, pero no se pudo verificar el hash.');
   await refreshAutomationPaused();
   setFeedback(`Proyecto enviado y verificado (${String(response.configHash)}). Las automatizaciones quedaron pausadas y las lecturas siguen activas.`, 'hint');
+}
+
+function profileImageSource(image: ProfileImage): string {
+  return image.kind === 'avatar' ? profileAvatarDataUrl(image.avatarId) : image.dataUrl;
+}
+
+function profileImageMarkup(image: ProfileImage, className: string): string {
+  return `<img class="${className}" src="${escapeHtml(profileImageSource(image))}" alt="" aria-hidden="true">`;
+}
+
+function profileButtonMarkup(profile: LocalProfile): string {
+  return `<button class="secondary profile-button" data-clarity-mask="true" data-action="show-profiles" data-testid="profile-menu" aria-label="Perfil local">
+    ${profileImageMarkup(profile.image, 'profile-avatar')}
+    <span>${escapeHtml(profile.displayName)}</span>
+  </button>`;
+}
+
+function profileDialogMarkup(profiles: LocalProfile[], profile: LocalProfile): string {
+  if (profileDialogMode === 'switch') {
+    const choices = profiles.map((item) => `
+      <button class="profile-choice${item.profileId === profile.profileId ? ' active' : ''}" data-action="activate-profile" data-id="${escapeHtml(item.profileId)}" ${item.profileId === profile.profileId ? 'aria-current="true"' : ''}>
+        ${profileImageMarkup(item.image, 'profile-avatar')}
+        <span>${escapeHtml(item.displayName)}</span>
+        ${item.profileId === profile.profileId ? '<small>En uso</small>' : ''}
+      </button>`).join('');
+    return `
+      <dialog class="app-dialog profile-dialog" data-clarity-mask="true" aria-labelledby="profile-dialog-title" data-testid="profile-dialog">
+        <div class="dialog-head"><div><p class="eyebrow">Perfiles de este navegador</p><h2 id="profile-dialog-title">¿Quién está usando AulaBot?</h2></div><button class="ghost" data-action="close-profile-dialog" aria-label="Cerrar">✕</button></div>
+        <p class="profile-privacy-note">Los perfiles solo organizan proyectos. No hay contraseñas ni protección entre personas que usan este navegador.</p>
+        <div class="profile-choice-list">${choices}</div>
+        <div class="action-line">
+          <button class="primary" data-action="create-profile">＋ Crear perfil</button>
+          <button class="secondary" data-action="edit-profile">Editar este perfil</button>
+        </div>
+      </dialog>`;
+  }
+
+  const imageOptions = PROFILE_AVATAR_IDS.map((avatarId) => {
+    const selected = profileDraftImage.kind === 'avatar' && profileDraftImage.avatarId === avatarId;
+    return `<button type="button" class="profile-avatar-choice${selected ? ' selected' : ''}" data-action="choose-profile-avatar" data-avatar-id="${avatarId}" aria-pressed="${selected}">
+      <img src="${profileAvatarDataUrl(avatarId)}" alt="">
+      <span>${escapeHtml(profileAvatarName(avatarId))}</span>
+    </button>`;
+  }).join('');
+  const cameraAvailable = Boolean(navigator.mediaDevices?.getUserMedia);
+  const preview = profileImageMarkup(profileDraftImage, 'profile-preview-image');
+  const camera = profileCameraStream
+    ? `<div class="profile-camera-area"><video data-profile-camera autoplay muted playsinline aria-label="Vista previa de la cámara"></video><div class="action-line"><button class="primary" type="button" data-action="capture-profile-photo">Tomar esta foto</button><button class="secondary" type="button" data-action="stop-profile-camera">Cerrar cámara</button></div></div>`
+    : '';
+  const cameraButton = !cameraAvailable
+    ? '<button type="button" class="secondary" disabled title="Este navegador no ofrece acceso a una cámara">Cámara no disponible</button>'
+    : profileCameraStream
+      ? '<button type="button" class="secondary" disabled>Cámara activa</button>'
+      : '<button type="button" class="secondary" data-action="start-profile-camera">Tomar foto</button>';
+  return `
+    <dialog class="app-dialog profile-dialog" data-clarity-mask="true" aria-labelledby="profile-dialog-title" data-testid="profile-dialog">
+      <div class="dialog-head"><div><p class="eyebrow">${profileDialogMode === 'create' ? 'Nuevo perfil local' : 'Perfil local'}</p><h2 id="profile-dialog-title">${profileDialogMode === 'create' ? 'Crear perfil' : 'Editar perfil'}</h2></div><button class="ghost" data-action="close-profile-dialog" aria-label="Cerrar">✕</button></div>
+      <form id="profile-form" class="profile-form" data-testid="profile-form">
+        <label>Nombre<input name="profile-name" type="text" maxlength="40" required autocomplete="off" value="${escapeHtml(profileDraftName)}" data-testid="profile-name" data-profile-name></label>
+        <p class="muted profile-form-hint">El nombre solo te ayuda a reconocer el perfil en este navegador; no verifica quién sos.</p>
+        <fieldset class="profile-avatar-fieldset"><legend>Elegí un avatar</legend><div class="profile-avatar-grid">${imageOptions}</div></fieldset>
+        <div class="profile-photo-tools">
+          <div class="profile-image-preview">${preview}<span>${profileDraftImage.kind === 'avatar' ? escapeHtml(profileAvatarName(profileDraftImage.avatarId)) : 'Foto seleccionada'}</span></div>
+          <div class="action-line">
+            <button type="button" class="secondary" data-action="choose-profile-image">Subir imagen</button>
+            <input id="profile-image-file" class="hidden" type="file" accept="image/jpeg,image/png,image/webp">
+            ${cameraButton}
+          </div>
+          <p class="muted profile-form-hint">La imagen se recorta a un cuadrado de hasta 256 × 256 px y queda guardada solo en este navegador.</p>
+          ${camera}
+        </div>
+        ${profileError ? `<p class="error" role="alert" data-testid="profile-error">${escapeHtml(profileError)}</p>` : ''}
+        <div class="action-line">
+          <button class="primary" type="submit">${profileDialogMode === 'create' ? 'Crear perfil' : 'Guardar cambios'}</button>
+          <button class="secondary" type="button" data-action="cancel-profile-edit">Cancelar</button>
+        </div>
+      </form>
+    </dialog>`;
 }
 
 function libraryMarkup(projects: ProjectRecord[]): string {
@@ -2045,6 +2296,37 @@ function wifiDialogMarkup(): string {
           <button class="secondary" type="button" data-action="close-dialog">Cerrar</button>
         </div>
       </form>
+      <section class="wifi-pairing" aria-labelledby="wifi-pairing-title">
+        <h3 id="wifi-pairing-title">Código de emparejamiento</h3>
+        <p class="muted">Usalo para conectar esta placa por Wi-Fi desde otro navegador. Se guarda en este perfil y no se incluye en proyectos.</p>
+        <code data-testid="wifi-pairing-code">${escapeHtml(wifiPairingCode || 'Se genera al configurar Wi-Fi')}</code>
+      </section>
+    </dialog>`;
+}
+
+function wifiConnectDialogMarkup(): string {
+  return `
+    <dialog class="app-dialog wifi-connect-dialog" aria-labelledby="wifi-connect-title" data-testid="wifi-connect-dialog">
+      <div class="dialog-head">
+        <div><p class="eyebrow">Conexión Wi-Fi local</p><h2 id="wifi-connect-title">Conectar ESP32</h2></div>
+        <button class="ghost" data-action="close-dialog" aria-label="Cerrar conexión Wi-Fi">×</button>
+      </div>
+      <p class="muted">Conectá este equipo a la misma red Wi-Fi que la placa. La primera configuración y actualización del firmware se hacen por USB.</p>
+      ${wifiConnectError ? `<p class="error" role="alert">${escapeHtml(wifiConnectError)}</p>` : ''}
+      <form id="wifi-connect-form" class="wifi-connect-form">
+        <label>Dirección IPv4 local del ESP32
+          <input name="address" data-testid="wifi-address" value="${escapeHtml(wifiConnectAddress)}" inputmode="decimal" autocomplete="off" placeholder="192.168.1.42" required />
+        </label>
+        <label>Código de emparejamiento
+          <input name="pairingCode" data-testid="wifi-pairing-input" value="${escapeHtml(wifiPairingCode)}" maxlength="32" autocomplete="off" spellcheck="false" required />
+        </label>
+        <p class="muted">El navegador puede pedir permiso para acceder a la red local. La PWA no busca ni escanea otros dispositivos.</p>
+        <p class="muted">La IP y el código se guardan en este perfil del navegador. Evitá usar un perfil compartido; estos datos no se incluyen en proyectos.</p>
+        <div class="action-line">
+          <button class="primary" type="submit" data-testid="wifi-connect-submit">Conectar por Wi-Fi</button>
+          <button class="secondary" type="button" data-action="close-dialog">Cancelar</button>
+        </div>
+      </form>
     </dialog>`;
 }
 
@@ -2055,7 +2337,7 @@ function historyDialogMarkup(): string {
         <div><p class="eyebrow">Sesión actual</p><h2 id="history-title">Historial de comunicación</h2></div>
         <button class="ghost" data-action="close-dialog" aria-label="Cerrar historial">×</button>
       </div>
-      <p class="muted">Las contraseñas Wi‑Fi se redactan. El historial no se conserva al recargar la página.</p>
+      <p class="muted">Las contraseñas Wi‑Fi y los códigos de emparejamiento se redactan. El historial no se conserva al recargar la página.</p>
       ${communicationHistory.length
         ? `<pre class="log communication-history-log" id="communication-history-log">${escapeHtml(communicationHistoryMarkup())}</pre>`
         : '<p class="muted">Todavía no hay mensajes de comunicación en esta sesión.</p>'}
@@ -2536,7 +2818,7 @@ function landingMarkup(): string {
         </div>
         <aside class="landing-requirements">
           <strong>Para conectar una placa</strong>
-          <p>Necesitás un ESP32 compatible por USB y un navegador de escritorio con Web Serial.</p>
+          <p>Configurá la Wi-Fi inicial por USB; después conectá desde un navegador actualizado en la misma red local.</p>
         </aside>
       </section>
 
@@ -2557,14 +2839,17 @@ function readyClass(issue: string): string {
 
 function render(): void {
   let projects: ProjectRecord[];
+  let profileContext: { active: LocalProfile; profiles: LocalProfile[] };
   try {
-    projects = store.list();
+    profileContext = initializeProfileContext();
+    projects = store.list(profileContext.active.profileId);
   } catch (error) {
     recordDiagnosticError(error, 'project-library', false);
-    root!.innerHTML = `<main class="shell"><h1>AulaBot</h1><div class="error">No se pudo leer la biblioteca local: ${escapeHtml(errorText(error))}</div><div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div></main>`;
+    root!.innerHTML = `<main class="shell"><h1>AulaBot</h1><div class="error">No se pudieron leer los datos locales: ${escapeHtml(errorText(error))}</div><div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div></main>`;
     return;
   }
 
+  const { active: profile, profiles } = profileContext;
   const project = currentProject();
   if (currentProjectId && !project) currentProjectId = undefined;
   const statusLabel = connectionStatusLabel();
@@ -2574,6 +2859,8 @@ function render(): void {
     ? 'Conectá la placa por USB para configurar Wi-Fi'
     : !compatible
       ? 'Actualizá el firmware para configurar Wi-Fi'
+      : !isSerialConfigurationTransport(transport)
+        ? 'Conectá por USB para configurar la red Wi-Fi'
       : 'Configurar Wi-Fi';
   const screenActionMarkup = activeScreen === 'landing'
     ? `<nav class="topbar-navigation" aria-label="Navegación principal">
@@ -2582,6 +2869,7 @@ function render(): void {
         <button class="secondary" data-action="open-tool" data-testid="nav-open-tool">Abrir herramienta</button>
       </nav>`
     : '';
+  const profileActionMarkup = activeScreen === 'project' ? profileButtonMarkup(profile) : '';
   const backToAppActionMarkup = activeScreen === 'firmware'
     ? `<button class="secondary icon-button responsive-label" data-action="show-project" data-testid="back-to-app" aria-label="Volver a la aplicación" title="Volver a la aplicación">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m0 0 7 7m-7-7 7-7"/></svg>
@@ -2594,16 +2882,20 @@ function render(): void {
         <span class="icon-button-label">Firmware</span>
       </button>`
     : '';
-  const wifiActionMarkup = `<button class="secondary icon-button responsive-label" data-action="show-wifi" data-testid="open-wifi" aria-label="${wifiActionLabel}" title="${wifiActionLabel}" ${connected && compatible ? '' : 'disabled'}>
+  const wifiActionMarkup = `<button class="secondary icon-button responsive-label" data-action="show-wifi" data-testid="open-wifi" aria-label="${wifiActionLabel}" title="${wifiActionLabel}" ${connected && compatible && isSerialConfigurationTransport(transport) ? '' : 'disabled'}>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 8.8a15 15 0 0 1 19 0M5.7 12a10 10 0 0 1 12.6 0m-9.4 3.2a5 5 0 0 1 6.2 0M12 19h.01"/></svg>
         <span class="icon-button-label">Wi-Fi</span>
       </button>`;
+  const wifiConnectMarkup = !connected
+    ? '<button class="secondary" data-action="connect-wifi" data-testid="connect-wifi">Conectar por Wi-Fi</button>'
+    : '';
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
         <a class="brand brand-link" href="/" data-action="show-landing" data-testid="brand-home" aria-label="AulaBot, inicio"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></a>
         <div class="topbar-controls">
           ${screenActionMarkup}
+          ${profileActionMarkup}
           ${activeScreen === 'landing' ? '' : `
         <div class="connection">
           ${backToAppActionMarkup}
@@ -2612,6 +2904,7 @@ function render(): void {
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
             <span class="icon-button-label">${connectLabel}</span>
           </button>
+          ${wifiConnectMarkup}
           ${connected ? `<button class="secondary icon-button responsive-label" data-action="show-device-info" data-testid="device-info" aria-label="Información del dispositivo" title="Información del dispositivo">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 11v5m0-9h.01"/></svg>
             <span class="icon-button-label">Info</span>
@@ -2639,7 +2932,17 @@ function render(): void {
           : project
             ? workspaceMarkup(project)
             : libraryMarkup(projects)}
-      ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : activeDialog === 'wifi' ? wifiDialogMarkup() : clarityConsentDialogMarkup()}
+      ${activeDialog === 'device-info'
+        ? deviceInfoMarkup()
+        : activeDialog === 'history'
+          ? historyDialogMarkup()
+          : activeDialog === 'wifi'
+            ? wifiDialogMarkup()
+            : activeDialog === 'wifi-connect'
+              ? wifiConnectDialogMarkup()
+              : activeDialog === 'profile'
+                ? profileDialogMarkup(profiles, profile)
+              : clarityConsentDialogMarkup()}
       <div class="feedback" aria-live="polite"></div>
       <p class="footer-note">Sin cuentas ni nube · Tus proyectos quedan guardados en este navegador.
         ${clarityProjectId ? '<button class="ghost clarity-settings-button" data-action="open-clarity-consent">Privacidad y analítica</button>' : ''}
@@ -2647,6 +2950,15 @@ function render(): void {
     </main>`;
   const dialog = root!.querySelector<HTMLDialogElement>('dialog.app-dialog');
   if (dialog && !dialog.open) dialog.showModal();
+  const cameraPreview = root!.querySelector<HTMLVideoElement>('[data-profile-camera]');
+  if (cameraPreview && profileCameraStream && cameraPreview.srcObject !== profileCameraStream) {
+    cameraPreview.srcObject = profileCameraStream;
+    void cameraPreview.play().catch((error: unknown) => {
+      stopProfileCamera();
+      profileError = `No se pudo iniciar la vista previa de la cámara: ${errorText(error)}.`;
+      render();
+    });
+  }
   refreshSensorPolling();
 }
 
@@ -2662,6 +2974,7 @@ function refreshSensorPolling(): void {
     compatible &&
     storageReady &&
     activeDialog !== 'wifi' &&
+    activeDialog !== 'profile' &&
     syncText === 'Sincronizada' &&
     project?.config.peripherals.length &&
     !sensorPollingFailed,
@@ -2703,7 +3016,9 @@ function refreshSensorPolling(): void {
 }
 
 function downloadProject(project: ProjectRecord): void {
-  const blob = new Blob([JSON.stringify(project, null, 2)], { type: 'application/json' });
+  const blob = new Blob([JSON.stringify({ ...project, ownerProfileId: undefined }, null, 2)], {
+    type: 'application/json',
+  });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
   link.href = url;
@@ -2765,7 +3080,7 @@ function isWifiScanStatus(value: unknown): value is typeof wifiScanStatus {
   return value === 'idle' || value === 'scanning' || value === 'complete' || value === 'error';
 }
 
-async function readWifiStatus(target: SerialTransport): Promise<WifiStatus> {
+async function readWifiStatus(target: DeviceTransport): Promise<WifiStatus> {
   const response = await sendToDevice(target, { cmd: 'get_wifi_status' });
   if (response.ok !== true || !isWifiConnectionStatus(response.status) ||
       typeof response.enabled !== 'boolean' || typeof response.configuredSsid !== 'string' ||
@@ -2782,11 +3097,15 @@ async function readWifiStatus(target: SerialTransport): Promise<WifiStatus> {
     ...(typeof response.ip === 'string' ? { ip: response.ip } : {}),
     ...(typeof response.error === 'string' ? { error: response.error } : {}),
   };
+  if (status.ip) {
+    wifiConnectAddress = status.ip;
+    window.localStorage.setItem(WIFI_DEVICE_ADDRESS_KEY, status.ip);
+  }
   wifiStatus = status;
   return status;
 }
 
-async function readWifiScanResults(target: SerialTransport, total: number): Promise<void> {
+async function readWifiScanResults(target: DeviceTransport, total: number): Promise<void> {
   const results: WifiScanNetwork[] = [];
   for (let offset = 0; offset < total; offset += 10) {
     const response = await sendToDevice(target, {
@@ -2813,7 +3132,7 @@ async function readWifiScanResults(target: SerialTransport, total: number): Prom
   wifiScanResultsLoaded = true;
 }
 
-async function refreshWifiScanStatus(target: SerialTransport): Promise<void> {
+async function refreshWifiScanStatus(target: DeviceTransport): Promise<void> {
   const response = await sendToDevice(target, { cmd: 'get_wifi_scan_status' });
   if (response.ok !== true || !isWifiScanStatus(response.status)) {
     throw new Error(`No se pudo consultar la búsqueda de redes (${String(response.error ?? 'respuesta_invalida')}).`);
@@ -2851,7 +3170,7 @@ async function pollWifiDialog(): Promise<void> {
 }
 
 async function openWifiDialog(): Promise<void> {
-  if (!transport || !connected || !compatible) {
+  if (!isSerialConfigurationTransport(transport) || !connected || !compatible) {
     throw new Error('Conectá por USB una placa con el firmware AulaBot actualizado.');
   }
   stopWifiPolling();
@@ -2868,6 +3187,13 @@ async function openWifiDialog(): Promise<void> {
   render();
   try {
     const status = await readWifiStatus(transport);
+    const pairing = await sendToDevice(transport, { cmd: 'get_pairing_code' });
+    if (pairing.ok !== true || typeof pairing.pairingCode !== 'string' ||
+        !/^[0-9a-f]{32}$/.test(pairing.pairingCode)) {
+      throw new Error(`No se pudo obtener el código de emparejamiento (${String(pairing.error ?? 'respuesta_invalida')}).`);
+    }
+    wifiPairingCode = pairing.pairingCode;
+    window.localStorage.setItem(WIFI_PAIRING_CODE_KEY, wifiPairingCode);
     if (!wifiFormEdited) {
       wifiSsid = status.configuredSsid;
       wifiOpenNetwork = status.openNetwork;
@@ -2882,6 +3208,42 @@ async function openWifiDialog(): Promise<void> {
       refreshWifiFields();
       wifiPollingTimer = setInterval(() => void pollWifiDialog(), 3000);
     }
+  }
+}
+
+function openWifiConnectDialog(): void {
+  wifiConnectAddress = window.localStorage.getItem(WIFI_DEVICE_ADDRESS_KEY) ?? wifiConnectAddress;
+  wifiPairingCode = window.localStorage.getItem(WIFI_PAIRING_CODE_KEY) ?? wifiPairingCode;
+  wifiConnectError = '';
+  activeDialog = 'wifi-connect';
+  render();
+}
+
+async function connectWifiFromForm(form: HTMLFormElement): Promise<void> {
+  const formData = new FormData(form);
+  const addressValue = formData.get('address');
+  const pairingValue = formData.get('pairingCode');
+  if (typeof addressValue !== 'string' || typeof pairingValue !== 'string') {
+    throw new Error('Completá la dirección IP y el código de emparejamiento.');
+  }
+  const address = normalizeLocalIpv4(addressValue);
+  const pairingCode = pairingValue.trim().toLowerCase();
+  if (!/^[0-9a-f]{32}$/.test(pairingCode)) {
+    throw new Error('El código de emparejamiento debe tener 32 caracteres hexadecimales.');
+  }
+
+  wifiConnectAddress = address;
+  wifiPairingCode = pairingCode;
+  window.localStorage.setItem(WIFI_DEVICE_ADDRESS_KEY, address);
+  window.localStorage.setItem(WIFI_PAIRING_CODE_KEY, pairingCode);
+  wifiConnectError = '';
+  activeDialog = undefined;
+  render();
+  await connect(new WifiTransport(address, pairingCode));
+  if (!connected && connectionStatus === 'error') {
+    wifiConnectError = connectionText;
+    activeDialog = 'wifi-connect';
+    render();
   }
 }
 
@@ -2906,7 +3268,7 @@ async function startWifiScan(): Promise<void> {
 }
 
 async function saveWifiConfiguration(): Promise<void> {
-  if (!transport || !connected || !compatible) {
+  if (!isSerialConfigurationTransport(transport) || !connected || !compatible) {
     wifiStatusError = 'Conectá una placa con firmware actualizado antes de guardar.';
     refreshWifiDialogStatus(false);
     return;
@@ -2948,6 +3310,15 @@ async function saveWifiConfiguration(): Promise<void> {
     if (response.ok !== true) {
       throw new Error(wifiErrorLabel(String(response.error ?? 'No se pudo guardar la configuración Wi-Fi.')));
     }
+    const pairing = await sendToDevice(transport, { cmd: 'get_pairing_code' });
+    if (pairing.ok !== true || typeof pairing.pairingCode !== 'string' ||
+        !/^[0-9a-f]{32}$/.test(pairing.pairingCode)) {
+      throw new Error(`La red se guardó, pero no se pudo obtener el código de emparejamiento (${String(pairing.error ?? 'respuesta_invalida')}).`);
+    }
+    wifiPairingCode = pairing.pairingCode;
+    window.localStorage.setItem(WIFI_PAIRING_CODE_KEY, wifiPairingCode);
+    wifiConnectAddress = '';
+    window.localStorage.removeItem(WIFI_DEVICE_ADDRESS_KEY);
     wifiSsid = ssid;
     wifiPassword = '';
     wifiStatus = {
@@ -3101,7 +3472,74 @@ async function handleAction(button: HTMLElement): Promise<void> {
   button.closest<HTMLDetailsElement>('details.project-menu')?.removeAttribute('open');
   stopSensorPolling();
   try {
-    if (action === 'open-tool') {
+    if (action === 'show-profiles') {
+      profileDialogMode = 'switch';
+      profileError = '';
+      activeDialog = 'profile';
+      render();
+    } else if (action === 'activate-profile') {
+      const profileId = button.dataset.id;
+      if (!profileId) throw new Error('perfil_no_encontrado');
+      if (profileId === activeProfileId) {
+        stopProfileCamera();
+        activeDialog = undefined;
+        render();
+      } else {
+        activateProfile(profileId);
+      }
+    } else if (action === 'create-profile') {
+      profileDialogMode = 'create';
+      profileDraftName = '';
+      profileDraftImage = { kind: 'avatar', avatarId: PROFILE_AVATAR_IDS[0] };
+      profileError = '';
+      render();
+    } else if (action === 'edit-profile') {
+      const profile = currentProfile();
+      profileDialogMode = 'edit';
+      profileDraftName = profile.displayName;
+      profileDraftImage = profile.image;
+      profileError = '';
+      render();
+    } else if (action === 'choose-profile-avatar') {
+      const avatarId = button.dataset.avatarId;
+      if (!PROFILE_AVATAR_IDS.includes(avatarId as ProfileAvatarId)) {
+        throw new Error('El avatar seleccionado no es válido.');
+      }
+      stopProfileCamera();
+      profileDraftImage = { kind: 'avatar', avatarId: avatarId as ProfileAvatarId };
+      profileError = '';
+      render();
+    } else if (action === 'choose-profile-image') {
+      stopProfileCamera();
+      render();
+      root!.querySelector<HTMLInputElement>('#profile-image-file')?.click();
+    } else if (action === 'start-profile-camera') {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error('La cámara no está disponible en este navegador.');
+      profileCameraStream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: 'user' }, audio: false });
+      profileError = '';
+      render();
+    } else if (action === 'capture-profile-photo') {
+      const video = root!.querySelector<HTMLVideoElement>('[data-profile-camera]');
+      if (!video) throw new Error('camara_no_lista');
+      profileDraftImage = captureProfileImage(video);
+      profileError = '';
+      stopProfileCamera();
+      render();
+    } else if (action === 'stop-profile-camera') {
+      stopProfileCamera();
+      profileError = '';
+      render();
+    } else if (action === 'cancel-profile-edit') {
+      stopProfileCamera();
+      profileDialogMode = 'switch';
+      profileError = '';
+      render();
+    } else if (action === 'close-profile-dialog') {
+      stopProfileCamera();
+      activeDialog = undefined;
+      profileError = '';
+      render();
+    } else if (action === 'open-tool') {
       activeScreen = 'project';
       currentProjectId = undefined;
       feedback = '';
@@ -3119,7 +3557,9 @@ async function handleAction(button: HTMLElement): Promise<void> {
       if (!projectBoardProfileId) throw new Error('No se pudo determinar el perfil de placa del proyecto.');
       const name = window.prompt('¿Cómo se va a llamar tu proyecto?', 'Mi primer robot');
       if (name === null) return;
-      const project = store.create(name, projectBoardProfileId);
+      const ownerProfileId = activeProfileId;
+      if (!ownerProfileId) throw new Error('perfil_no_encontrado');
+      const project = store.create(name, ownerProfileId, projectBoardProfileId);
       currentProjectId = project.projectId;
       tab = 'circuit';
       circuitZoom = 1;
@@ -3148,23 +3588,23 @@ async function handleAction(button: HTMLElement): Promise<void> {
       await refreshLoadedProjectMatches();
       render();
     } else if (action === 'delete-project') {
-      const project = store.get(button.dataset.id ?? '');
+      const project = store.get(button.dataset.id ?? '', activeProfileId ?? '');
       if (project && window.confirm(`¿Eliminar “${project.projectName}” de este navegador? La placa no se modifica.`)) {
-        store.remove(project.projectId);
+        store.remove(project.projectId, activeProfileId ?? '');
         loadedProjectIds.delete(project.projectId);
         currentProjectId = undefined;
         render();
       }
     } else if (action === 'rename-project') {
-      const project = store.get(button.dataset.id ?? '');
+      const project = store.get(button.dataset.id ?? '', activeProfileId ?? '');
       if (project) {
         const name = window.prompt('¿Cómo se va a llamar tu proyecto?', project.projectName);
         if (name === null) return;
-        store.rename(project.projectId, name);
+        store.rename(project.projectId, name, activeProfileId ?? '');
         render();
       }
     } else if (action === 'export-project') {
-      const project = store.get(button.dataset.id ?? '') ?? currentProject();
+      const project = store.get(button.dataset.id ?? '', activeProfileId ?? '') ?? currentProject();
       if (project) downloadProject(project);
     } else if (action === 'download-esp-project') {
       await downloadEspProject();
@@ -3231,6 +3671,8 @@ async function handleAction(button: HTMLElement): Promise<void> {
       await openDeviceInfo();
     } else if (action === 'show-wifi') {
       await openWifiDialog();
+    } else if (action === 'connect-wifi') {
+      openWifiConnectDialog();
     } else if (action === 'scan-wifi') {
       await startWifiScan();
     } else if (action === 'select-wifi-network') {
@@ -3284,6 +3726,7 @@ async function handleAction(button: HTMLElement): Promise<void> {
       updateClarityConsent('rejected');
     } else if (action === 'close-dialog') {
       if (activeDialog === 'wifi') stopWifiPolling();
+      if (activeDialog === 'profile') stopProfileCamera();
       activeDialog = undefined;
       render();
     } else if (action === 'clear-history') {
@@ -3395,27 +3838,35 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'connect-usb') {
       flashPort = undefined;
       if (connected) {
-        await transport?.disconnect();
-        transport = undefined;
-        connected = false;
-        detectedChipFamily = undefined;
-        deviceBoardProfileId = undefined;
-        deviceBoardProfileStored = false;
-        firmwareProtocolAvailable = false;
-        compatible = false;
-        connectionStatus = 'disconnected';
-        loadedConfigHash = undefined;
-        loadedProjectIds.clear();
-        connectionText = 'Desconectado';
-        boardInfo = 'Conectá una placa ESP32 por USB.';
-        syncText = 'No verificable';
-        automationPaused = undefined;
-        runtimeStateAvailable = false;
-        sensorValues = {};
-        componentValues = {};
-        stopWifiPolling();
-        activeDialog = undefined;
-        render();
+        const currentTransport = transport;
+        stopControlHeartbeat();
+        try {
+          if (currentTransport) await enqueueDeviceOperation(() => currentTransport.disconnect());
+        } catch (error) {
+          recordDiagnosticError(error, 'disconnect');
+          setFeedback(`Se cerró la conexión local, pero no se pudo confirmar la liberación del control: ${errorText(error)}`, 'error');
+        } finally {
+          transport = undefined;
+          connected = false;
+          detectedChipFamily = undefined;
+          deviceBoardProfileId = undefined;
+          deviceBoardProfileStored = false;
+          firmwareProtocolAvailable = false;
+          compatible = false;
+          connectionStatus = 'disconnected';
+          loadedConfigHash = undefined;
+          loadedProjectIds.clear();
+          connectionText = 'Desconectado';
+          boardInfo = 'Conectá una placa ESP32 por USB o por Wi-Fi.';
+          syncText = 'No verificable';
+          automationPaused = undefined;
+          runtimeStateAvailable = false;
+          sensorValues = {};
+          componentValues = {};
+          stopWifiPolling();
+          activeDialog = undefined;
+          render();
+        }
       } else {
         await connect(new WebSerialTransport());
       }
@@ -3576,7 +4027,12 @@ async function handleAction(button: HTMLElement): Promise<void> {
       setFeedback(`Señal breve enviada a ${buzzer.name}.`, 'hint');
     }
   } catch (error) {
-    setFeedback(errorText(error), 'error');
+    if (activeDialog === 'profile') {
+      profileError = profileErrorText(error);
+      render();
+    } else {
+      setFeedback(errorText(error), 'error');
+    }
   } finally {
     refreshSensorPolling();
   }
@@ -3586,16 +4042,45 @@ root.addEventListener('cancel', (event) => {
   if (!(event.target instanceof HTMLDialogElement)) return;
   event.preventDefault();
   if (activeDialog === 'wifi') stopWifiPolling();
+  if (activeDialog === 'profile') stopProfileCamera();
   activeDialog = undefined;
   render();
 }, true);
 
 root.addEventListener('submit', (event) => {
-  if (event.target instanceof HTMLFormElement && event.target.id === 'teacher-plan-form') {
+  if (event.target instanceof HTMLFormElement && event.target.id === 'profile-form') {
+    event.preventDefault();
+    const formData = new FormData(event.target);
+    const name = formData.get('profile-name');
+    try {
+      if (typeof name !== 'string') throw new Error('nombre_requerido');
+      if (profileDialogMode === 'create') {
+        const profile = profileStore.create(name, profileDraftImage);
+        activateProfile(profile.profileId);
+      } else {
+        const profile = currentProfile();
+        profileStore.update(profile.profileId, name, profileDraftImage);
+        stopProfileCamera();
+        profileDialogMode = 'switch';
+        profileError = '';
+        render();
+      }
+    } catch (error) {
+      profileError = profileErrorText(error);
+      render();
+    }
+  } else if (event.target instanceof HTMLFormElement && event.target.id === 'teacher-plan-form') {
     event.preventDefault();
   } else if (event.target instanceof HTMLFormElement && event.target.id === 'wifi-config-form') {
     event.preventDefault();
     void saveWifiConfiguration();
+  } else if (event.target instanceof HTMLFormElement && event.target.id === 'wifi-connect-form') {
+    event.preventDefault();
+    void connectWifiFromForm(event.target).catch((error: unknown) => {
+      wifiConnectError = errorText(error);
+      activeDialog = 'wifi-connect';
+      render();
+    });
   }
 });
 
@@ -3636,6 +4121,10 @@ async function setServoAngle(id: string, angle: number): Promise<void> {
 
 root.addEventListener('input', (event) => {
   const target = event.target;
+  if (target instanceof HTMLInputElement && target.dataset.profileName !== undefined) {
+    profileDraftName = target.value;
+    return;
+  }
   if (target instanceof HTMLTextAreaElement && target.dataset.automationField === 'action-rtttl') {
     const hint = target.closest('label')?.querySelector<HTMLElement>('.rtttl-validation');
     let message = '';
@@ -3830,7 +4319,7 @@ root.addEventListener('pointerdown', (event) => {
 
 root.addEventListener('pointermove', (event) => {
   if (!draggingComponent || event.pointerId !== draggingComponent.pointerId) return;
-  const project = store.get(draggingComponent.projectId);
+  const project = store.get(draggingComponent.projectId, activeProfileId ?? '');
   const svg = root!.querySelector<SVGSVGElement>('svg.circuit-canvas');
   if (!project || !svg) return;
   const pointer = pointInCircuitSvg(svg, event.clientX, event.clientY);
@@ -3863,7 +4352,7 @@ root.addEventListener('pointerup', (event) => {
   if (!draggingComponent || event.pointerId !== draggingComponent.pointerId) return;
   const drag = draggingComponent;
   draggingComponent = undefined;
-  const project = store.get(drag.projectId);
+  const project = store.get(drag.projectId, activeProfileId ?? '');
   if (project) {
     const peripheral = project.config.peripherals.find((item) => item.id === drag.peripheralId);
     const isFirstOfType = peripheral && project.config.peripherals.find((item) => item.type === peripheral.type)?.id === peripheral.id;
@@ -3890,6 +4379,18 @@ root.addEventListener('pointercancel', () => {
 root.addEventListener('change', async (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
+  if (target instanceof HTMLInputElement && target.id === 'profile-image-file' && target.files?.[0]) {
+    try {
+      profileDraftImage = await normalizeProfileImage(target.files[0]);
+      profileError = '';
+    } catch (error) {
+      profileError = profileErrorText(error);
+    } finally {
+      target.value = '';
+      render();
+    }
+    return;
+  }
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'open-network') {
     wifiOpenNetwork = target.checked;
     wifiFormEdited = true;
@@ -3938,7 +4439,9 @@ root.addEventListener('change', async (event) => {
         render();
       }
     } else if (target instanceof HTMLInputElement && target.id === 'import-file' && target.files?.[0]) {
-      const imported = store.importProject(await target.files[0].text());
+      const ownerProfileId = activeProfileId;
+      if (!ownerProfileId) throw new Error('perfil_no_encontrado');
+      const imported = store.importProject(await target.files[0].text(), ownerProfileId);
       currentProjectId = imported.projectId;
       tab = 'circuit';
       runtimeStateAvailable = false;
