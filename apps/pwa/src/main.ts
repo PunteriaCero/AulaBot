@@ -130,7 +130,7 @@ const updateServiceWorker = registerFrontendUpdates(registerSW, () => {
   frontendUpdateError = '';
   frontendUpdateNotice.markAvailable();
   refreshFrontendUpdateArea();
-});
+}, () => window.location.reload());
 function readBoardProfilePreference(): BoardProfileId {
   const savedProfileId = window.localStorage.getItem(BOARD_PROFILE_PREFERENCE_KEY);
   return isBoardProfileId(savedProfileId) ? savedProfileId : DEFAULT_BOARD_PROFILE_ID;
@@ -3701,7 +3701,6 @@ async function handleAction(button: HTMLElement): Promise<void> {
       frontendUpdateError = '';
       try {
         await updateServiceWorker();
-        window.location.reload();
       } catch (error) {
         console.error('frontend_update_apply_failed', error);
         frontendUpdateError = 'No se pudo actualizar. Comprueba tu conexión e inténtalo de nuevo.';

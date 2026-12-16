@@ -49,11 +49,12 @@ export function startFrontendUpdateChecks(registration: Pick<ServiceWorkerRegist
 export function registerFrontendUpdates(
   registerSW: FrontendUpdateRegistrar,
   onUpdateAvailable: () => void,
+  onNeedReload: () => void,
 ): (reloadPage?: boolean) => Promise<void> {
   return registerSW({
     immediate: true,
     onNeedRefresh: onUpdateAvailable,
-    onNeedReload: onUpdateAvailable,
+    onNeedReload,
     onRegisteredSW: (_scriptUrl, registration) => {
       if (!registration) return;
       startFrontendUpdateChecks(registration);

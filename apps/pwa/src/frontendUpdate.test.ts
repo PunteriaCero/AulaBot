@@ -60,7 +60,7 @@ describe('registerFrontendUpdates', () => {
       registerOptions = options;
       return updateWorker;
     };
-    const applyUpdate = registerFrontendUpdates(registrar, onUpdateAvailable);
+    const applyUpdate = registerFrontendUpdates(registrar, onUpdateAvailable, vi.fn());
     const options = registerOptions;
 
     expect(options?.immediate).toBe(true);
@@ -70,6 +70,28 @@ describe('registerFrontendUpdates', () => {
 
     await applyUpdate();
     expect(updateWorkerCalls).toBe(1);
+  });
+
+  it('reloads only after the updated service worker takes control', async () => {
+    const onUpdateAvailable = vi.fn();
+    const onNeedReload = vi.fn();
+    const registrar: FrontendUpdateRegistrar = (options) => {
+      registerOptions = options;
+      return updateWorker;
+    };
+    const applyUpdate = registerFrontendUpdates(registrar, onUpdateAvailable, onNeedReload);
+    const options = registerOptions;
+
+    options?.onNeedRefresh?.();
+    await applyUpdate();
+
+    expect(onUpdateAvailable).toHaveBeenCalledTimes(1);
+    expect(onNeedReload).not.toHaveBeenCalled();
+
+    options?.onNeedReload?.();
+
+    expect(onUpdateAvailable).toHaveBeenCalledTimes(1);
+    expect(onNeedReload).toHaveBeenCalledTimes(1);
   });
 
   it('checks for updates immediately and every five minutes', () => {
