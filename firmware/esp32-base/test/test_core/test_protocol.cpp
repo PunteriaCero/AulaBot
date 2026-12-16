@@ -126,6 +126,12 @@ void test_wifi_config_persists_and_preserves_saved_password() {
     TEST_ASSERT_EQUAL_STRING("secret123", config["device"]["wifi"]["password"] | "");
 }
 
+void test_wifi_ssid_sanitizes_invalid_bytes() {
+    TEST_ASSERT_EQUAL_STRING("Red Aula", sanitizeWifiSsid("Red Aula").c_str());
+    TEST_ASSERT_EQUAL_STRING("Aula?", sanitizeWifiSsid(std::string("Aula\xef\xbf\xbd", 7)).c_str());
+    TEST_ASSERT_EQUAL_STRING("Red?", sanitizeWifiSsid(std::string("Red\n\xff", 5)).c_str());
+}
+
 void test_wifi_scan_results_are_paginated() {
     DeviceState st;
     st.wifiScanStatus = "complete";
@@ -741,6 +747,7 @@ int main(int, char**) {
     RUN_TEST(test_wifi_status_never_returns_credentials);
     RUN_TEST(test_wifi_config_persists_and_preserves_saved_password);
     RUN_TEST(test_wifi_scan_results_are_paginated);
+    RUN_TEST(test_wifi_ssid_sanitizes_invalid_bytes);
     RUN_TEST(test_wifi_config_requires_password_or_explicit_open_network);
     RUN_TEST(test_board_profile_is_family_checked_and_persisted);
     RUN_TEST(test_get_runtime_state_reports_debounced_button_and_led);

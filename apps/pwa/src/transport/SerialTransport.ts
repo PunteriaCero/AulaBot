@@ -18,14 +18,27 @@ export async function sendCommand(
   cmd: Record<string, unknown>,
   timeoutMs = 2000,
 ): Promise<Record<string, unknown>> {
-  await t.write(JSON.stringify(cmd));
+  const line = JSON.stringify(cmd);
+  await t.write(line);
   const deadline = Date.now() + timeoutMs;
+  let malformedResponses = 0;
   for (;;) {
     const remaining = deadline - Date.now();
     if (remaining <= 0) throw new Error('timeout');
-    const line = (await t.readLine(remaining)).trim();
-    if (!line.startsWith('{')) continue;
-    const msg = JSON.parse(line) as Record<string, unknown>;
+    const received = (await t.readLine(remaining)).trim();
+    if (!received.startsWith('{')) continue;
+    let msg: Record<string, unknown>;
+    try {
+      const parsed: unknown = JSON.parse(received);
+      if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) continue;
+      msg = parsed as Record<string, unknown>;
+    } catch {
+      if (malformedResponses < 2) {
+        malformedResponses += 1;
+        await t.write(line);
+      }
+      continue;
+    }
     if ('event' in msg) continue;
     return msg;
   }

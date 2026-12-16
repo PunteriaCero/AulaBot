@@ -25,6 +25,20 @@ describe('VirtualSerialTransport + sendCommand', () => {
     expect(await sendCommand(t, { cmd: 'ping' })).toEqual({ ok: true, pong: true });
   });
 
+  it('reintenta cuando una respuesta JSON contiene bytes o claves corruptas', async () => {
+    let attempts = 0;
+    const t = new VirtualSerialTransport(() => {
+      attempts += 1;
+      return attempts === 1
+        ? '{"ok":true,"networks":[{"ssid":"TeleCentro Wifi","�...":-90,"secured":false}]'
+        : '{"ok":true,"networks":[{"ssid":"TeleCentro Wifi","rssi":-90,"secured":false}]}';
+    });
+    await t.connect();
+
+    await expect(sendCommand(t, { cmd: 'get_wifi_scan_results', offset: 40, limit: 10 }))
+      .resolves.toEqual({ ok: true, networks: [{ ssid: 'TeleCentro Wifi', rssi: -90, secured: false }] });
+  });
+
   it('registra líneas enviadas y recibidas, incluidos logs de arranque', async () => {
     const t = new VirtualSerialTransport(() => ['ets boot', '{"ok":true,"pong":true}']);
     const traffic: Array<[string, string]> = [];

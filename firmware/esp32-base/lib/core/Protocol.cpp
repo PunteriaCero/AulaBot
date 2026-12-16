@@ -6,6 +6,59 @@
 #include <cmath>
 #include <set>
 
+std::string sanitizeWifiSsid(const std::string& raw) {
+    std::string result;
+    result.reserve(raw.size());
+    for (size_t index = 0; index < raw.size() && result.size() < 32;) {
+        const unsigned char first = static_cast<unsigned char>(raw[index]);
+        if (first < 0x20 || first == 0x7f) {
+            ++index;
+            continue;
+        }
+        if (first < 0x80) {
+            result.push_back(static_cast<char>(first));
+            ++index;
+            continue;
+        }
+
+        size_t length = 0;
+        if (first >= 0xc2 && first <= 0xdf) length = 2;
+        else if (first >= 0xe0 && first <= 0xef) length = 3;
+        else if (first >= 0xf0 && first <= 0xf4) length = 4;
+
+        if (length == 0 || index + length > raw.size()) {
+            result.push_back('?');
+            ++index;
+            continue;
+        }
+
+        bool valid = true;
+        for (size_t offset = 1; offset < length; ++offset) {
+            const unsigned char continuation = static_cast<unsigned char>(raw[index + offset]);
+            if (continuation < 0x80 || continuation > 0xbf) valid = false;
+        }
+        if (length >= 3) {
+            const unsigned char second = static_cast<unsigned char>(raw[index + 1]);
+            if (first == 0xe0 && second < 0xa0) valid = false;
+            if (first == 0xed && second >= 0xa0) valid = false;
+            if (first == 0xf0 && second < 0x90) valid = false;
+            if (first == 0xf4 && second >= 0x90) valid = false;
+        }
+        if (!valid || (length == 3 && raw[index] == static_cast<char>(0xef) &&
+                       raw[index + 1] == static_cast<char>(0xbf) &&
+                       raw[index + 2] == static_cast<char>(0xbd))) {
+            result.push_back('?');
+            index += length;
+            continue;
+        }
+
+        if (result.size() + length > 32) break;
+        result.append(raw, index, length);
+        index += length;
+    }
+    return result;
+}
+
 namespace {
 constexpr size_t kMaxConfigBytes = 16 * 1024;
 constexpr int kMaxGpio = 39;

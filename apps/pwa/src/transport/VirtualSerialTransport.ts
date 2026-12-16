@@ -70,7 +70,7 @@ export class VirtualSerialTransport implements SerialTransport {
         const message = JSON.parse(line) as Record<string, unknown>;
         if ('event' in message) this.eventCbs.forEach((callback) => callback(message));
       } catch {
-        return;
+        // El lector de línea debe recibirla para que sendCommand pueda detectarla y reintentar.
       }
     }
     const w = this.waiters.shift();

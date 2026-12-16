@@ -94,6 +94,7 @@ using PersistBoardProfile = bool (*)(const std::string& boardProfileId);
 using FormatStorage = bool (*)();
 
 bool boardProfileMatchesFamily(const std::string& boardProfileId, const std::string& chipFamily);
+std::string sanitizeWifiSsid(const std::string& raw);
 
 // Lógica pura (sin hardware, sin Arduino.h) del protocolo línea-JSON,
 // para poder testearla en el PC. Ver docs/protocol-and-schema.md.

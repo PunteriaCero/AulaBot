@@ -348,7 +348,7 @@ static void finishWifiScan(int networkCount) {
     for (int index = 0; index < networkCount; ++index) {
         const String ssid = WiFi.SSID(index);
         WifiNetwork network;
-        network.ssid.assign(ssid.c_str(), ssid.length());
+        network.ssid = sanitizeWifiSsid(std::string(ssid.c_str(), ssid.length()));
         network.rssi = WiFi.RSSI(index);
         network.secured = WiFi.encryptionType(index) != WIFI_AUTH_OPEN;
         state.wifiNetworks.push_back(network);
