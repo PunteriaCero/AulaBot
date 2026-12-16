@@ -9,6 +9,7 @@ async function connectTestBoard(
   makeServoBusyOnce = false,
   returnServoBusyOnce = false,
   delayWifiScanMs = 0,
+  delayServoWritesMs = 0,
 ): Promise<void> {
   await page.evaluate(async ({
     failRuntimeReads,
@@ -17,6 +18,7 @@ async function connectTestBoard(
     makeServoBusyOnce,
     returnServoBusyOnce,
     delayWifiScanMs,
+    delayServoWritesMs,
   }) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice(boardProfileId);
@@ -27,6 +29,7 @@ async function connectTestBoard(
       openNetwork: false,
     }));
     let controlClaimCount = 0;
+    const servoWriteValues: number[] = [];
     w.__aulabot.expireVirtualControlLease = device.expireControlLease;
     w.__aulabot.getControlClaimCount = () => controlClaimCount;
     let servoBusyReturned = false;
@@ -38,6 +41,12 @@ async function connectTestBoard(
     const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
       if (request.cmd === 'claim_control') controlClaimCount += 1;
+      if (request.cmd === 'set_actuator_state' && request.id === 'servo') {
+        servoWriteValues.push(request.value);
+        if (delayServoWritesMs > 0 && servoWriteValues.length === 1) {
+          await new Promise((resolve) => setTimeout(resolve, delayServoWritesMs));
+        }
+      }
       if (runtimeReadsFailing && request.cmd === 'get_runtime_state') {
         return JSON.stringify({ ok: false, error: 'test_runtime_unavailable' });
       }
@@ -60,10 +69,20 @@ async function connectTestBoard(
       }
       return device(line);
     });
+    w.__aulabot.getServoWriteValues = () => [...servoWriteValues];
+    w.__aulabot.unplugVirtual = () => transport.unplug();
     w.__aulabot.emitTestSensorEvent = (values: Record<string, unknown>) =>
       transport.push(JSON.stringify({ event: 'sensors', values }));
     await w.__aulabot.useVirtual(transport);
-  }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce, delayWifiScanMs });
+  }, {
+    failRuntimeReads,
+    boardProfileId,
+    failServoWrites,
+    makeServoBusyOnce,
+    returnServoBusyOnce,
+    delayWifiScanMs,
+    delayServoWritesMs,
+  });
 }
 
 async function connectOutdatedBoard(
@@ -1155,6 +1174,49 @@ test('recupera el control del servo cuando el firmware responde busy', async ({ 
   await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":135');
   await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":150');
   await expect(history).toContainText('"ok":true');
+});
+
+test('agrupa cambios rápidos del servo y conserva la última posición solicitada', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, undefined, false, false, false, 0, 350);
+  page.once('dialog', async (dialog) => dialog.accept('Servo con cambios rápidos'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ Servo SG90', exact: true }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  await page.getByTestId('servo-angle-servo').evaluate((element: HTMLInputElement) => {
+    for (const value of ['100', '110', '120', '150', '175']) {
+      element.value = value;
+      element.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  });
+  await expect.poll(
+    () => page.evaluate(() => (window as any).__aulabot.getServoWriteValues()),
+  ).toEqual([100, 175]);
+});
+
+test('descarta sondeos en cola después de perder la conexión', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, undefined, false, false, false, 0, 1200);
+  page.once('dialog', async (dialog) => dialog.accept('Servo durante desconexión'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ Servo SG90', exact: true }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  await page.getByTestId('servo-angle-servo').evaluate((element: HTMLInputElement) => {
+    element.value = '120';
+    element.dispatchEvent(new Event('input', { bubbles: true }));
+    setTimeout(() => (window as any).__aulabot.unplugVirtual(), 500);
+  });
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+  await page.waitForTimeout(1300);
+  await expect(page.getByTestId('diagnostic-download')).toHaveCount(0);
 });
 
 test('la cola serie sigue operativa después de una respuesta busy aislada', async ({ page }) => {
