@@ -8,6 +8,7 @@ async function connectTestBoard(
   failServoWrites = false,
   makeServoBusyOnce = false,
   returnServoBusyOnce = false,
+  delayWifiScanMs = 0,
 ): Promise<void> {
   await page.evaluate(async ({
     failRuntimeReads,
@@ -15,14 +16,19 @@ async function connectTestBoard(
     failServoWrites,
     makeServoBusyOnce,
     returnServoBusyOnce,
+    delayWifiScanMs,
   }) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice(boardProfileId);
     let servoBusyReturned = false;
+    let runtimeReadsFailing = failRuntimeReads;
     w.__aulabot.setButtonPressed = device.setButtonPressed;
+    w.__aulabot.setRuntimeReadsFailing = (fail: boolean) => {
+      runtimeReadsFailing = fail;
+    };
     const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
-      if (failRuntimeReads && request.cmd === 'get_runtime_state') {
+      if (runtimeReadsFailing && request.cmd === 'get_runtime_state') {
         return JSON.stringify({ ok: false, error: 'test_runtime_unavailable' });
       }
       if (failServoWrites && request.cmd === 'set_actuator_state' && request.id === 'servo') {
@@ -39,12 +45,15 @@ async function connectTestBoard(
         servoBusyReturned = true;
         return JSON.stringify({ ok: false, error: 'busy' });
       }
+      if (delayWifiScanMs > 0 && request.cmd === 'start_wifi_scan') {
+        await new Promise((resolve) => setTimeout(resolve, delayWifiScanMs));
+      }
       return device(line);
     });
     w.__aulabot.emitTestSensorEvent = (values: Record<string, unknown>) =>
       transport.push(JSON.stringify({ event: 'sensors', values }));
     await w.__aulabot.useVirtual(transport);
-  }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce });
+  }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce, delayWifiScanMs });
 }
 
 async function connectOutdatedBoard(page: Page, boardProfileId: string | undefined = 'esp32-devkitc-v4'): Promise<void> {
@@ -169,7 +178,7 @@ test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async (
   await expect(wifiButton).toBeDisabled();
   await expect(wifiButton).toHaveAttribute('title', 'Conectá la placa por USB para configurar Wi-Fi');
 
-  await connectTestBoard(page);
+  await connectTestBoard(page, false, undefined, false, false, false, 700);
   await expect(wifiButton).toBeEnabled();
   await wifiButton.click();
   const dialog = page.getByTestId('wifi-dialog');
@@ -183,6 +192,8 @@ test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async (
   await expect(dialog.getByLabel('Nombre de red (SSID)')).toHaveValue('Red laboratorio');
   await expect(dialog.getByLabel('Red abierta (sin contraseña)')).not.toBeChecked();
   const passwordField = dialog.getByRole('textbox', { name: 'Contraseña' });
+  await dialog.getByRole('button', { name: 'Buscar redes' }).click();
+  await expect(dialog.getByRole('button', { name: 'Buscando…' })).toBeDisabled();
   await passwordField.fill('wifi-secret-123');
   await passwordField.focus();
   await passwordField.evaluate((element) => {
@@ -202,6 +213,9 @@ test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async (
     focused: true,
     value: 'wifi-secret-123',
   });
+  await expect(dialog.getByTestId('wifi-network-list').getByRole('button')).toHaveCount(3);
+  await page.waitForTimeout(3200);
+  await expect(passwordField).toBeFocused();
   await dialog.getByTestId('wifi-save').click();
   await expect(page.getByTestId('wifi-connection-status')).toHaveText('Conectado');
 
@@ -215,6 +229,30 @@ test('configura Wi-Fi, lista redes y redacta la clave de comunicación', async (
   const history = page.getByTestId('history-dialog');
   await expect(history).toContainText('[REDACTADA]');
   await expect(history).not.toContainText('wifi-secret-123');
+});
+
+test('actualiza el estado de conexión sin interrumpir la edición docente', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('teacher-open').click();
+  const field = page.getByLabel('Fundamentación');
+  await field.fill('Plan en edición');
+  await field.focus();
+  await field.evaluate((element) => {
+    element.setAttribute('data-regression-target', 'true');
+    (window as any).__regressionOfflineField = element;
+  });
+
+  await page.context().setOffline(true);
+  await expect(page.getByTestId('offline-notice')).toBeVisible();
+  expect(await page.evaluate(() => ({
+    sameNode: (window as any).__regressionOfflineField === document.querySelector('[data-regression-target="true"]'),
+    focused: document.activeElement === (window as any).__regressionOfflineField,
+    value: (window as any).__regressionOfflineField.value,
+  }))).toEqual({ sameNode: true, focused: true, value: 'Plan en edición' });
+
+  await page.context().setOffline(false);
+  await expect(page.getByTestId('offline-notice')).toHaveCount(0);
+  await expect(field).toBeFocused();
 });
 
 test('deshabilita la configuración Wi-Fi si el firmware está desactualizado', async ({ page }) => {
@@ -744,6 +782,7 @@ test('actualiza lecturas seriales sin reemplazar el formulario de pines enfocado
 });
 
 test('lee sensores y permite controlar actuadores en pausa', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
   await openTool(page);
   await connectTestBoard(page);
@@ -771,6 +810,10 @@ test('lee sensores y permite controlar actuadores en pausa', async ({ page }) =>
     element.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await expect(page.getByTestId('component-widget-servo')).toContainText('Ángulo 135°');
+  const servoPinPicker = page.getByTestId('mobile-pin-picker-servo-signal');
+  await servoSlider.focus();
+  await servoPinPicker.focus();
+  await expect(servoPinPicker).toBeFocused();
   await page.getByTestId('buzzer-test-buzzer').click();
   await expect(page.getByText('Señal breve enviada a Zumbador pasivo.')).toBeVisible();
 
@@ -785,6 +828,33 @@ test('lee sensores y permite controlar actuadores en pausa', async ({ page }) =>
   await expect(page.locator('[data-testid="component-ultrasonic"] .component-state')).toContainText('24.5 cm');
   await page.getByTestId('automation-toggle').click();
   await expect(page.getByTestId('automation-toggle')).toContainText('Iniciar circuito');
+});
+
+test('muestra errores de sondeo sin reemplazar el formulario de pines enfocado', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Error de lectura'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const pinPicker = page.getByTestId('mobile-pin-picker-button-signal');
+  await pinPicker.focus();
+  await pinPicker.evaluate((element) => {
+    element.setAttribute('data-regression-target', 'true');
+    (window as any).__regressionSensorErrorField = element;
+  });
+  await page.evaluate(() => (window as any).__aulabot.setRuntimeReadsFailing(true));
+  await expect(page.getByTestId('sensor-polling-status')).toContainText('Se detuvo la lectura automática');
+  expect(await page.evaluate(() => ({
+    sameNode: (window as any).__regressionSensorErrorField === document.querySelector('[data-regression-target="true"]'),
+    focused: document.activeElement === (window as any).__regressionSensorErrorField,
+    value: (window as any).__regressionSensorErrorField.value,
+  }))).toEqual({ sameNode: true, focused: true, value: '26' });
 });
 
 test('descarga diagnósticos tras un error e incluye comunicación reciente', async ({ page }) => {

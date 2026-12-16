@@ -107,7 +107,7 @@ if (clarityProjectId) {
 const updateServiceWorker = registerFrontendUpdates(registerSW, () => {
   frontendUpdateError = '';
   frontendUpdateNotice.markAvailable();
-  render();
+  refreshFrontendUpdateArea();
 });
 function readBoardProfilePreference(): BoardProfileId {
   const savedProfileId = window.localStorage.getItem(BOARD_PROFILE_PREFERENCE_KEY);
@@ -118,6 +118,8 @@ let currentProjectId: string | undefined;
 let tab: 'circuit' | 'automation' = 'circuit';
 let activeScreen: 'landing' | 'project' | 'firmware' | 'teacher' = 'landing';
 let teacherPlanDraft: TeacherPlanDraft | undefined;
+let teacherPrintUpdateTimer: ReturnType<typeof setTimeout> | undefined;
+let browserOnline = navigator.onLine;
 let teacherPlanError = '';
 let teacherPlanLoaded = false;
 let activeDialog: 'device-info' | 'history' | 'wifi' | 'clarity-consent' | undefined;
@@ -152,6 +154,7 @@ let commandQueue: Promise<void> = Promise.resolve();
 let sensorPollingTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingBusy = false;
 let sensorPollingFailed = false;
+let sensorPollingError = '';
 let deviceInfoLoading = false;
 let deviceInfoError = '';
 let deviceStatus: Record<string, unknown> | undefined;
@@ -177,6 +180,7 @@ let wifiStatusError = '';
 let wifiSsid = '';
 let wifiPassword = '';
 let wifiOpenNetwork = false;
+let wifiFormEdited = false;
 let wifiNetworks: WifiScanNetwork[] = [];
 let wifiScanStatus: 'idle' | 'scanning' | 'complete' | 'error' = 'idle';
 let wifiScanError = '';
@@ -764,6 +768,7 @@ function updateProject(
   sensorValues = {};
   componentValues = {};
   sensorPollingFailed = false;
+  sensorPollingError = '';
   if (connected) syncText = 'Pendiente de envío';
   return saved;
 }
@@ -919,6 +924,8 @@ function connect(t: SerialTransport): Promise<void> {
       connectionStatus = 'connecting';
       connectionText = 'Conectando';
       automationPaused = undefined;
+      sensorPollingFailed = false;
+      sensorPollingError = '';
       t.onTraffic((direction, line) => recordCommunication(direction, line));
       t.onEvent(handleDeviceEvent);
       render();
@@ -928,6 +935,8 @@ function connect(t: SerialTransport): Promise<void> {
       runtimeStateAvailable = false;
       sensorValues = {};
       componentValues = {};
+      sensorPollingFailed = false;
+      sensorPollingError = '';
       connected = true;
       compatible = false;
       connectionText = 'Conectado';
@@ -959,7 +968,6 @@ function connect(t: SerialTransport): Promise<void> {
         render();
       });
       render();
-      sensorPollingFailed = false;
       const ping = await sendToDevice(t, { cmd: 'ping' });
       if (ping.ok !== true || ping.pong !== true) {
         connectionStatus = 'error';
@@ -1393,6 +1401,17 @@ function mobilePinConnectionsMarkup(project: ProjectRecord): string {
     </section>`;
 }
 
+function sensorPollingStatusMarkup(): string {
+  return sensorPollingError
+    ? `<p class="warning" role="status" aria-live="polite">${escapeHtml(sensorPollingError)}</p>`
+    : '';
+}
+
+function refreshSensorPollingStatus(): void {
+  const area = root!.querySelector<HTMLElement>('[data-testid="sensor-polling-status"]');
+  if (area) area.innerHTML = sensorPollingStatusMarkup();
+}
+
 function circuitMarkup(project: ProjectRecord): string {
   const hasButton = project.config.peripherals.some((item) => item.type === 'button');
   const hasLed = project.config.peripherals.some((item) => item.type === 'led');
@@ -1400,6 +1419,7 @@ function circuitMarkup(project: ProjectRecord): string {
     <p class="eyebrow">Circuito</p>
     <h2>Armá tu circuito</h2>
     <p class="muted">Agregá uno o varios componentes, arrastralos al tablero y conectá sus terminales a GPIO compatibles. No hace falta combinar botón y LED.</p>
+    <div data-testid="sensor-polling-status">${sensorPollingStatusMarkup()}</div>
     <div class="board-profile-setting circuit-board-profile" data-testid="project-board-profile" data-board-profile="${project.boardProfileId}">
       <label for="project-board-profile-select">Modelo de ESP32</label>
       <select id="project-board-profile-select" data-field="project-board-profile" data-testid="project-board-profile-select">
@@ -1949,9 +1969,33 @@ function wifiScanContentMarkup(): string {
 function refreshWifiDialogStatus(refreshScan: boolean): void {
   const currentStatus = root!.querySelector<HTMLElement>('[data-testid="wifi-current"]');
   if (currentStatus) currentStatus.innerHTML = wifiCurrentContentMarkup();
-  if (!refreshScan) return;
-  const scanArea = root!.querySelector<HTMLElement>('[data-testid="wifi-scan"]');
-  if (scanArea) scanArea.innerHTML = wifiScanContentMarkup();
+  if (refreshScan) {
+    const scanArea = root!.querySelector<HTMLElement>('[data-testid="wifi-scan"]');
+    if (scanArea) scanArea.innerHTML = wifiScanContentMarkup();
+  }
+  const saveButton = root!.querySelector<HTMLButtonElement>('[data-testid="wifi-save"]');
+  if (saveButton) {
+    saveButton.disabled = wifiSaving || !storageReady || wifiScanStatus === 'scanning';
+    saveButton.textContent = wifiSaving ? 'Guardando…' : 'Guardar y conectar';
+  }
+}
+
+function refreshWifiFields(): void {
+  const ssidInput = root!.querySelector<HTMLInputElement>('[data-wifi-field="ssid"]');
+  const passwordInput = root!.querySelector<HTMLInputElement>('[data-wifi-field="password"]');
+  const openNetworkInput = root!.querySelector<HTMLInputElement>('[data-wifi-field="open-network"]');
+  if (ssidInput) ssidInput.value = wifiSsid;
+  if (passwordInput) {
+    passwordInput.value = wifiPassword;
+    passwordInput.disabled = wifiOpenNetwork;
+  }
+  if (openNetworkInput) openNetworkInput.checked = wifiOpenNetwork;
+  const secretHint = root!.querySelector<HTMLElement>('[data-testid="wifi-secret-hint"]');
+  if (secretHint) {
+    secretHint.innerHTML = wifiStatus?.hasPassword && wifiSsid === wifiStatus.configuredSsid && !wifiOpenNetwork
+      ? '<p class="muted">La clave guardada se conserva si dejás este campo vacío.</p>'
+      : '';
+  }
 }
 
 function wifiDialogMarkup(): string {
@@ -1974,9 +2018,9 @@ function wifiDialogMarkup(): string {
         <label>Contraseña
           <input name="password" data-wifi-field="password" type="password" value="${escapeHtml(wifiPassword)}" maxlength="64" autocomplete="new-password" ${wifiOpenNetwork ? 'disabled' : ''} />
         </label>
-        ${wifiStatus?.hasPassword && wifiSsid === wifiStatus.configuredSsid && !wifiOpenNetwork
+        <div data-testid="wifi-secret-hint">${wifiStatus?.hasPassword && wifiSsid === wifiStatus.configuredSsid && !wifiOpenNetwork
           ? '<p class="muted wifi-secret-hint">La clave guardada se conserva si dejás este campo vacío.</p>'
-          : ''}
+          : ''}</div>
         <label class="wifi-open-toggle">
           <input type="checkbox" data-wifi-field="open-network" ${wifiOpenNetwork ? 'checked' : ''} />
           Red abierta (sin contraseña)
@@ -2022,6 +2066,22 @@ function frontendUpdateAlertMarkup(): string {
       <button class="secondary" data-action="dismiss-frontend-update" data-testid="dismiss-frontend-update" aria-label="Posponer actualización de AulaBot">Ahora no</button>
     </div>
   </section>`;
+}
+
+function refreshFrontendUpdateArea(): void {
+  const area = root!.querySelector<HTMLElement>('#frontend-update-area');
+  if (area) area.innerHTML = frontendUpdateAlertMarkup();
+}
+
+function networkNoticeMarkup(): string {
+  return browserOnline
+    ? ''
+    : '<p class="warning" data-testid="offline-notice" role="status" aria-live="polite">Sin internet. Tus proyectos siguen disponibles localmente.</p>';
+}
+
+function refreshNetworkNotice(): void {
+  const area = root!.querySelector<HTMLElement>('#network-status-area');
+  if (area) area.innerHTML = networkNoticeMarkup();
 }
 
 function clarityConsentDetailsMarkup(): string {
@@ -2552,7 +2612,8 @@ function render(): void {
         </div>
       </header>
       <div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div>
-      ${frontendUpdateAlertMarkup()}
+      <div id="frontend-update-area">${frontendUpdateAlertMarkup()}</div>
+      <div id="network-status-area">${networkNoticeMarkup()}</div>
       ${clarityConsentBannerMarkup()}
       ${firmwareUpdateAlertMarkup()}
       ${activeScreen === 'firmware'
@@ -2618,8 +2679,9 @@ function refreshSensorPolling(): void {
       sensorPollingFailed = true;
       runtimeStateAvailable = false;
       recordDiagnosticError(error, 'sensor-polling', false);
-      boardInfo = `Se detuvo la lectura automática de los componentes: ${errorText(error)}.`;
-      render();
+      sensorPollingError = `Se detuvo la lectura automática de los componentes: ${errorText(error)}.`;
+      refreshVisibleCircuitRuntime();
+      refreshSensorPollingStatus();
     } finally {
       sensorPollingBusy = false;
     }
@@ -2784,6 +2846,7 @@ async function openWifiDialog(): Promise<void> {
   wifiStatusError = '';
   wifiSsid = '';
   wifiOpenNetwork = false;
+  wifiFormEdited = false;
   wifiNetworks = [];
   wifiScanStatus = 'idle';
   wifiScanError = '';
@@ -2791,15 +2854,18 @@ async function openWifiDialog(): Promise<void> {
   render();
   try {
     const status = await readWifiStatus(transport);
-    wifiSsid = status.configuredSsid;
-    wifiOpenNetwork = status.openNetwork;
+    if (!wifiFormEdited) {
+      wifiSsid = status.configuredSsid;
+      wifiOpenNetwork = status.openNetwork;
+    }
     await refreshWifiScanStatus(transport);
   } catch (error) {
     wifiStatusError = errorText(error);
     recordDiagnosticError(error, 'wifi-status', false);
   } finally {
     if (activeDialog === 'wifi') {
-      render();
+      refreshWifiDialogStatus(true);
+      refreshWifiFields();
       wifiPollingTimer = setInterval(() => void pollWifiDialog(), 3000);
     }
   }
@@ -2811,7 +2877,7 @@ async function startWifiScan(): Promise<void> {
   wifiScanError = '';
   wifiScanResultsLoaded = false;
   wifiNetworks = [];
-  render();
+  refreshWifiDialogStatus(true);
   try {
     const response = await sendToDevice(transport, { cmd: 'start_wifi_scan' });
     if (response.ok !== true) throw new Error(`No se pudo iniciar la búsqueda (${String(response.error ?? 'error_desconocido')}).`);
@@ -2821,43 +2887,43 @@ async function startWifiScan(): Promise<void> {
     wifiScanError = errorText(error);
     recordDiagnosticError(error, 'wifi-scan', false);
   } finally {
-    if (activeDialog === 'wifi') render();
+    if (activeDialog === 'wifi') refreshWifiDialogStatus(true);
   }
 }
 
 async function saveWifiConfiguration(): Promise<void> {
   if (!transport || !connected || !compatible) {
     wifiStatusError = 'Conectá una placa con firmware actualizado antes de guardar.';
-    render();
+    refreshWifiDialogStatus(false);
     return;
   }
   const ssid = wifiSsid.trim();
   if (!ssid || new TextEncoder().encode(ssid).length > 32) {
     wifiStatusError = 'El SSID debe tener entre 1 y 32 bytes UTF-8.';
-    render();
+    refreshWifiDialogStatus(false);
     return;
   }
   const passwordBytes = new TextEncoder().encode(wifiPassword).length;
   if (!wifiOpenNetwork && passwordBytes > 0 && passwordBytes < 8) {
     wifiStatusError = 'La contraseña debe tener entre 8 y 64 bytes UTF-8.';
-    render();
+    refreshWifiDialogStatus(false);
     return;
   }
   if (passwordBytes > 64) {
     wifiStatusError = 'La contraseña no puede superar 64 bytes UTF-8.';
-    render();
+    refreshWifiDialogStatus(false);
     return;
   }
   if (!wifiOpenNetwork && !wifiPassword &&
       (!wifiStatus?.hasPassword || ssid !== wifiStatus.configuredSsid)) {
     wifiStatusError = 'Ingresá la contraseña de esta red protegida.';
-    render();
+    refreshWifiDialogStatus(false);
     return;
   }
 
   wifiSaving = true;
   wifiStatusError = '';
-  render();
+  refreshWifiDialogStatus(false);
   try {
     const response = await sendToDevice(transport, {
       cmd: 'set_wifi_config',
@@ -2896,7 +2962,10 @@ async function saveWifiConfiguration(): Promise<void> {
     recordDiagnosticError(error, 'wifi-config', false);
   } finally {
     wifiSaving = false;
-    if (activeDialog === 'wifi') render();
+    if (activeDialog === 'wifi') {
+      refreshWifiDialogStatus(false);
+      refreshWifiFields();
+    }
   }
 }
 
@@ -2999,6 +3068,16 @@ function saveTeacherPlanDraft(draft: TeacherPlanDraft): void {
     status.textContent = teacherPlanError || 'Borrador guardado en este navegador.';
     status.setAttribute('role', teacherPlanError ? 'alert' : 'status');
   }
+  if (teacherPrintUpdateTimer) clearTimeout(teacherPrintUpdateTimer);
+  teacherPrintUpdateTimer = setTimeout(() => {
+    teacherPrintUpdateTimer = undefined;
+    refreshTeacherPrintDocument(draft);
+  }, 250);
+}
+
+function refreshTeacherPrintDocument(draft: TeacherPlanDraft): void {
+  if (teacherPrintUpdateTimer) clearTimeout(teacherPrintUpdateTimer);
+  teacherPrintUpdateTimer = undefined;
   const printDocument = root!.querySelector<HTMLElement>('.teacher-print-document');
   if (printDocument) printDocument.outerHTML = teacherPrintDocumentMarkup(draft);
 }
@@ -3126,6 +3205,7 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'print-teacher-plan') {
       const draft = collectTeacherPlanForm();
       saveTeacherPlanDraft(draft);
+      refreshTeacherPrintDocument(draft);
       window.print();
     } else if (action === 'clear-teacher-plan') {
       if (!window.confirm('Se borrará el borrador de planificación guardado en este navegador. ¿Continuar?')) return;
@@ -3146,8 +3226,10 @@ async function handleAction(button: HTMLElement): Promise<void> {
       wifiSsid = network.ssid;
       wifiPassword = '';
       wifiOpenNetwork = !network.secured;
+      wifiFormEdited = true;
       wifiStatusError = '';
-      render();
+      refreshWifiFields();
+      refreshWifiDialogStatus(false);
     } else if (action === 'show-history') {
       activeDialog = 'history';
       render();
@@ -3161,11 +3243,11 @@ async function handleAction(button: HTMLElement): Promise<void> {
       } catch (error) {
         console.error('frontend_update_apply_failed', error);
         frontendUpdateError = 'No se pudo actualizar. Comprueba tu conexión e inténtalo de nuevo.';
-        render();
+        refreshFrontendUpdateArea();
       }
     } else if (action === 'dismiss-frontend-update') {
       frontendUpdateNotice.dismiss();
-      render();
+      refreshFrontendUpdateArea();
     } else if (action === 'dismiss-firmware-alert') {
       firmwareUpdateAlertDismissed = true;
       render();
@@ -3446,6 +3528,7 @@ async function handleAction(button: HTMLElement): Promise<void> {
       if (response.ok !== true) throw new Error(`No se pudo leer el botón (${String(response.error ?? 'error_desconocido')}).`);
       boardButtonPressed = response.value === true;
       sensorPollingFailed = false;
+      sensorPollingError = '';
       render();
     } else if (action === 'set-actuator-state') {
       const value = button.dataset.value;
@@ -3558,14 +3641,17 @@ root.addEventListener('input', (event) => {
   }
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'ssid') {
     wifiSsid = target.value;
+    wifiFormEdited = true;
     return;
   }
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'password') {
     wifiPassword = target.value;
+    wifiFormEdited = true;
     return;
   }
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'open-network') {
     wifiOpenNetwork = target.checked;
+    wifiFormEdited = true;
     if (wifiOpenNetwork) wifiPassword = '';
     return;
   }
@@ -3601,7 +3687,7 @@ root.addEventListener('input', (event) => {
 root.addEventListener('focusout', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement) || !target.matches('[data-servo-angle]')) return;
-  if (activeScreen === 'project' && tab === 'circuit') render();
+  if (activeScreen === 'project' && tab === 'circuit') refreshVisibleCircuitRuntime();
 });
 
 root.addEventListener('change', (event) => {
@@ -3792,8 +3878,10 @@ root.addEventListener('change', async (event) => {
   if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
   if (target instanceof HTMLInputElement && target.dataset.wifiField === 'open-network') {
     wifiOpenNetwork = target.checked;
+    wifiFormEdited = true;
     if (wifiOpenNetwork) wifiPassword = '';
-    render();
+    refreshWifiFields();
+    refreshWifiDialogStatus(false);
     return;
   }
   try {
@@ -3852,10 +3940,13 @@ root.addEventListener('change', async (event) => {
   }
 });
 
-window.addEventListener('online', render);
+window.addEventListener('online', () => {
+  browserOnline = true;
+  refreshNetworkNotice();
+});
 window.addEventListener('offline', () => {
-  boardInfo = 'Sin internet. Tus proyectos siguen disponibles localmente.';
-  render();
+  browserOnline = false;
+  refreshNetworkNotice();
 });
 
 installDiagnosticCapture();
