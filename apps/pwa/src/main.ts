@@ -1123,15 +1123,18 @@ function connect(t: DeviceTransport): Promise<void> {
           control = await sendToDevice(t, { cmd: 'claim_control', force: true });
         }
       }
-      if (control.ok !== true) {
+      // Un firmware anterior al protocolo de control responde ping pero no conoce claim_control.
+      const legacyFirmware = control.ok !== true && control.error === 'unknown_cmd';
+      if (control.ok !== true && !legacyFirmware) {
         throw new Error(control.error === 'control_busy'
           ? 'La placa está ocupada por otro controlador. Esperá a que se desconecte o tomá el control por USB.'
           : `No se pudo tomar el control de la placa (${String(control.error ?? 'error_desconocido')}).`);
       }
-      startControlHeartbeat(t);
+      if (!legacyFirmware) startControlHeartbeat(t);
       const status = await sendToDevice(t, { cmd: 'get_status' });
       detectedChipFamily = isChipFamily(status.chipFamily) ? status.chipFamily : undefined;
-      firmwareProtocolAvailable = status.fw === CURRENT_FIRMWARE_VERSION && status.schemaVersion === '1.0';
+      firmwareProtocolAvailable = !legacyFirmware &&
+        status.fw === CURRENT_FIRMWARE_VERSION && status.schemaVersion === '1.0';
       storageReady = status.storageReady === true;
       const reportedBoardProfileId = isBoardProfileId(status.boardProfileId) &&
         detectedChipFamily &&

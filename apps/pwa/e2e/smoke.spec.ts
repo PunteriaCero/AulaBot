@@ -56,14 +56,18 @@ async function connectTestBoard(
   }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce, delayWifiScanMs });
 }
 
-async function connectOutdatedBoard(page: Page, boardProfileId: string | undefined = 'esp32-devkitc-v4'): Promise<void> {
-  await page.evaluate(async (reportedBoardProfileId) => {
+async function connectOutdatedBoard(
+  page: Page,
+  boardProfileId: string | undefined = 'esp32-devkitc-v4',
+  supportsClaimControl = true,
+): Promise<void> {
+  await page.evaluate(async ({ reportedBoardProfileId, supportsClaimControl }) => {
     const w = window as any;
     const outdatedBoard = new w.__aulabot.VirtualSerialTransport((line: string) => {
       const request = JSON.parse(line);
       if (request.cmd === 'ping') return '{"ok":true,"pong":true}';
-      if (request.cmd === 'claim_control' || request.cmd === 'heartbeat' ||
-          request.cmd === 'release_control') return '{"ok":true,"leaseMs":30000}';
+      if (supportsClaimControl && (request.cmd === 'claim_control' || request.cmd === 'heartbeat' ||
+          request.cmd === 'release_control')) return '{"ok":true,"leaseMs":30000}';
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
@@ -80,7 +84,7 @@ async function connectOutdatedBoard(page: Page, boardProfileId: string | undefin
       return '{"ok":false,"error":"unknown_cmd"}';
     });
     await w.__aulabot.useVirtual(outdatedBoard);
-  }, boardProfileId);
+  }, { reportedBoardProfileId: boardProfileId, supportsClaimControl });
 }
 
 async function addButtonAndLed(page: Page): Promise<void> {
@@ -1335,6 +1339,17 @@ test('marca como incompatible el firmware que no coincide con la PWA', async ({ 
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Firmware o esquema desactualizado/incompatible');
   await expect(page.getByTestId('status')).toHaveClass(/outdated/);
   await expect(page.getByTestId('open-firmware')).toBeVisible();
+});
+
+test('trata un firmware sin claim_control como desactualizado y ofrece actualizarlo', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectOutdatedBoard(page, undefined, false);
+
+  await expect(page.getByTestId('status')).toHaveClass(/outdated/);
+  await expect(page.getByTestId('firmware-update-alert')).toBeVisible();
+  await page.getByTestId('open-firmware').click();
+  await expect(page.getByTestId('flash-firmware')).toBeVisible();
 });
 
 test('guía docente permite armar, guardar y preparar para imprimir un plan anual', async ({ page }) => {
