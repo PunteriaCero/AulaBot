@@ -1,6 +1,7 @@
 #include <Arduino.h>
 #include <LittleFS.h>
 #include <WiFi.h>
+#include <esp_system.h>
 #include "Protocol.h"
 #include <algorithm>
 
@@ -24,6 +25,21 @@ static constexpr unsigned long WIFI_SCAN_TIMEOUT_MS = 20000;
 static bool wifiConnectionStarted = false;
 static unsigned long nextWifiReconnectMs = 0;
 static unsigned long wifiScanStartedAtMs = 0;
+
+static const char* resetReasonName(esp_reset_reason_t reason) {
+    switch (reason) {
+        case ESP_RST_POWERON: return "power_on";
+        case ESP_RST_EXT: return "external";
+        case ESP_RST_SW: return "software";
+        case ESP_RST_PANIC: return "panic";
+        case ESP_RST_INT_WDT: return "interrupt_watchdog";
+        case ESP_RST_TASK_WDT: return "task_watchdog";
+        case ESP_RST_WDT: return "watchdog";
+        case ESP_RST_DEEPSLEEP: return "deep_sleep";
+        case ESP_RST_BROWNOUT: return "brownout";
+        default: return "unknown";
+    }
+}
 
 static bool persistBoardProfile(const std::string& boardProfileId) {
     if (!fsReady || boardProfileId.size() > MAX_BOARD_PROFILE_BYTES) return false;
@@ -401,6 +417,7 @@ static void updateWifiScan() {
 
 void setup() {
     Serial.begin(115200);
+    state.resetReason = resetReasonName(esp_reset_reason());
     fsReady = LittleFS.begin(false);
     if (fsReady) {
         recoverConfigTransaction();
@@ -456,6 +473,12 @@ void loop() {
                     std::string reply = handleCommand(
                         rx.c_str(), state, millis(), persistConfig, formatStorage, persistBoardProfile
                     );
+                    const bool replySent = configCommand &&
+                        reply.find("\"ok\":true") != std::string::npos;
+                    if (replySent) Serial.println(reply.c_str());
+                    if (configCommand && reply.find("\"ok\":true") != std::string::npos) {
+                        Serial.flush();
+                    }
                     const bool wifiChanged = previousWifiEnabled != state.wifiEnabled ||
                         previousWifiSsid != state.wifiSsid || previousWifiPassword != state.wifiPassword;
                     if (configCommand || (state.configJson != previousConfig && !wifiConfigCommand)) {
@@ -464,7 +487,7 @@ void loop() {
                     }
                     if (wifiChanged) beginWifiConnection();
                     writeOutputs();
-                    Serial.println(reply.c_str());
+                    if (!replySent) Serial.println(reply.c_str());
                 }
             }
             rx = "";

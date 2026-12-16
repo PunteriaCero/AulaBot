@@ -18,10 +18,10 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 | cmd | Parámetros | Respuesta |
 |---|---|---|
 | `ping` | – | `{"ok":true,"pong":true}` |
-| `get_status` | – | Incluye `fw`, `schemaVersion`, `chipFamily`, `boardProfileId`, `boardProfileStored`, `configLoaded`, `storageReady`, `safeMode` y `uptimeMs`. |
+| `get_status` | – | Incluye `fw`, `schemaVersion`, `chipFamily`, `boardProfileId`, `boardProfileStored`, `configLoaded`, `storageReady`, `safeMode`, `resetReason` (motivo del último arranque, por ejemplo `brownout`) y `uptimeMs`. |
 | `set_board_profile` | `boardProfileId` | Valida que el perfil pertenezca a la familia compilada y lo persiste fuera de `/config.json`; responde `{"ok":true,"boardProfileId":"..."}` o un error explícito. |
 | `get_runtime_state` | – | Incluye `buttonPressed`, `ledOn` y `components`, un mapa de ID a valor actual: entradas físicas, lecturas de sensores, LED/zumbador booleanos y posición del servo en grados. Requiere una configuración cargada. |
-| `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio, pero mantiene las lecturas físicas disponibles y conserva la configuración Wi-Fi de la placa. Responde con `configHash` y `projectConfigHash`. |
+| `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio, pero mantiene las lecturas físicas disponibles y conserva la configuración Wi-Fi de la placa. Responde con `configHash` y `projectConfigHash` antes de reconfigurar los pines. |
 | `set_wifi_config` | `ssid`, `password`, `openNetwork` | guarda la red propia del dispositivo dentro de `/config.json`, devuelve ambas huellas e inicia la conexión; una clave vacía conserva la ya guardada solo si el SSID no cambia. Para otra red protegida se requiere una clave; `openNetwork:true` admite redes abiertas. No devuelve la clave. |
 | `get_wifi_status` | – | informa `status` (`disabled`, `connecting`, `connected`, `disconnected` o `error`), `enabled`, `configuredSsid`, `hasPassword` y `openNetwork`; cuando está conectado incluye `ssid` e `ip`. Nunca devuelve la contraseña. |
 | `start_wifi_scan` | – | inicia una búsqueda no bloqueante y responde `{"ok":true,"status":"scanning"}`. Si ya hay una búsqueda activa, responde `busy`. |

@@ -730,6 +730,7 @@ std::string handleCommand(
         res["configLoaded"] = state.configLoaded;
         res["storageReady"] = state.storageReady;
         res["safeMode"] = state.safeMode;
+        res["resetReason"] = state.resetReason;
         res["uptimeMs"] = nowMs;
     } else if (std::string(cmd) == "set_board_profile") {
         std::string boardProfileId;

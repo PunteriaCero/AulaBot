@@ -187,6 +187,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           configLoaded: Boolean(config),
           storageReady,
           safeMode,
+          resetReason: 'power_on',
           uptimeMs: 0,
         });
       case 'get_config':

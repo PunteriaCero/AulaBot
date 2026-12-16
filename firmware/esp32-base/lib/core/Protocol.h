@@ -54,6 +54,7 @@ struct DeviceState {
     bool configLoaded = false;
     bool storageReady = false;
     bool safeMode = false;
+    std::string resetReason = "unknown";
     bool automationEnabled = false;
     std::vector<AutomationRule> automationRules;
     bool ledOn = false;

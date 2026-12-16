@@ -48,6 +48,7 @@ import {
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
 import { sendCommand, type SerialTrafficDirection, type SerialTransport } from './transport/SerialTransport';
+import { configTimeoutMessage, probeDeviceAfterTimeout } from './transport/commandRecovery';
 import {
   appendCommunicationHistoryEntry,
   newestCommunicationHistoryFirst,
@@ -1214,6 +1215,7 @@ async function selectFirmwareBoardProfile(profileId: BoardProfileId): Promise<vo
 async function sendProjectConfig(): Promise<void> {
   const project = currentProject();
   if (!project || !transport || !compatible) throw new Error('Conectá una placa compatible antes de enviar.');
+  const target = transport;
   if (!deviceBoardProfileId || !deviceBoardProfileStored) {
     throw new Error('Guardá primero el perfil de placa del ESP32 desde la pantalla Firmware.');
   }
@@ -1224,7 +1226,19 @@ async function sendProjectConfig(): Promise<void> {
   const issue = configValidationMessage(project.config, project.boardProfileId);
   if (issue) throw new Error(issue);
   if (!window.confirm(`Se reemplazará la configuración de la placa con “${project.projectName}”. La placa quedará pausada. ¿Continuar?`)) return;
-  const response = await sendToDevice(transport, { cmd: 'set_config', config: project.config });
+  let response: Record<string, unknown>;
+  try {
+    response = await sendToDevice(target, { cmd: 'set_config', config: project.config });
+  } catch (error) {
+    if (!(error instanceof Error && error.message === 'timeout')) throw error;
+    let status: Record<string, unknown> | undefined;
+    try {
+      status = await enqueueDeviceOperation(() => probeDeviceAfterTimeout(target));
+    } catch (probeError) {
+      throw new Error(`No se recibió confirmación al guardar y tampoco se pudo diagnosticar la placa: ${errorText(probeError)}`);
+    }
+    throw new Error(configTimeoutMessage(status));
+  }
   if (response.ok !== true) throw new Error(`La placa rechazó el proyecto (${String(response.error ?? 'error_desconocido')}).`);
   runtimeStateAvailable = false;
   sensorValues = {};

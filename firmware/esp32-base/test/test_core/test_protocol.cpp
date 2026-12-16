@@ -59,6 +59,7 @@ void test_get_status() {
     st.boardProfileId = "esp32-s3-devkitc-1-v1-1-n16r8";
     st.boardProfileStored = true;
     st.safeMode = true;
+    st.resetReason = "brownout";
     auto r = parse(handleCommand("{\"cmd\":\"get_status\"}", st, 1234));
     TEST_ASSERT_TRUE(r["ok"].as<bool>());
     TEST_ASSERT_EQUAL_STRING("1.0", r["schemaVersion"] | "");
@@ -66,6 +67,7 @@ void test_get_status() {
     TEST_ASSERT_EQUAL_STRING("esp32-s3-devkitc-1-v1-1-n16r8", r["boardProfileId"] | "");
     TEST_ASSERT_TRUE(r["boardProfileStored"].as<bool>());
     TEST_ASSERT_TRUE(r["safeMode"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("brownout", r["resetReason"] | "");
     TEST_ASSERT_EQUAL_UINT32(1234, r["uptimeMs"].as<uint32_t>());
 }
 

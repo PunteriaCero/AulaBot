@@ -105,6 +105,7 @@ export function defaultDevice(line: string): string {
         configLoaded: false,
         storageReady: true,
         safeMode: false,
+        resetReason: 'power_on',
         uptimeMs: 0,
       });
     default:
