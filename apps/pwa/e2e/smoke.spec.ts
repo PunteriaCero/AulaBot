@@ -686,6 +686,7 @@ test('descarga diagnósticos tras un error e incluye comunicación reciente', as
   const reportDownload = await reportDownloadPromise;
   const issueUrl = new URL(reportPopup.url());
   expect(issueUrl.pathname).toBe('/PunteriaCero/AulaBot/issues/new');
+  expect(issueUrl.searchParams.get('labels')).toBe('bug');
   expect(issueUrl.searchParams.get('body')).toContain('busy');
   expect(issueUrl.searchParams.get('body')).toContain('Adjunta ese archivo');
   expect(reportDownload.suggestedFilename()).toMatch(/^aulabot-diagnostico-.*\.json$/);

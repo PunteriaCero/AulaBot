@@ -18,6 +18,7 @@ describe('createGitHubIssueUrl', () => {
     expect(url.searchParams.get('title')).toBe(
       'Error en AulaBot: Error al conectar con el dispositivo',
     );
+    expect(url.searchParams.get('labels')).toBe('bug');
     const body = url.searchParams.get('body') ?? '';
     expect(body).toContain('Error al conectar con el dispositivo');
     expect(body).toContain('2026-12-15T20:00:00.000Z');

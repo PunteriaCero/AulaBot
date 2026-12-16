@@ -41,5 +41,6 @@ export function createGitHubIssueUrl(summary: GitHubIssueSummary): string {
   const url = new URL('https://github.com/PunteriaCero/AulaBot/issues/new');
   url.searchParams.set('title', title);
   url.searchParams.set('body', body);
+  url.searchParams.set('labels', 'bug');
   return url.toString();
 }
