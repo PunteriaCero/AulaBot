@@ -256,7 +256,13 @@ function startControlHeartbeat(target: DeviceTransport): void {
   stopControlHeartbeat();
   controlHeartbeatTimer = setInterval(() => {
     void sendToDevice(target, { cmd: 'heartbeat' }).then((response) => {
-      if (response.ok !== true) throw new Error(String(response.error ?? 'control_lease_expired'));
+      if (response.ok === true) return;
+      if (response.error === 'control_lease_expired') {
+        return sendToDevice(target, { cmd: 'claim_control' }).then((claim) => {
+          if (claim.ok !== true) throw new Error(String(claim.error ?? 'control_lease_expired'));
+        });
+      }
+      throw new Error(String(response.error ?? 'control_lease_expired'));
     }).catch((error: unknown) => {
       recordDiagnosticError(error, 'control-heartbeat', false);
       stopControlHeartbeat();

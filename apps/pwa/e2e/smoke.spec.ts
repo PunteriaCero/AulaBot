@@ -26,6 +26,9 @@ async function connectTestBoard(
       password: 'clave-de-prueba',
       openNetwork: false,
     }));
+    let controlClaimCount = 0;
+    w.__aulabot.expireVirtualControlLease = device.expireControlLease;
+    w.__aulabot.getControlClaimCount = () => controlClaimCount;
     let servoBusyReturned = false;
     let runtimeReadsFailing = failRuntimeReads;
     w.__aulabot.setButtonPressed = device.setButtonPressed;
@@ -34,6 +37,7 @@ async function connectTestBoard(
     };
     const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
+      if (request.cmd === 'claim_control') controlClaimCount += 1;
       if (runtimeReadsFailing && request.cmd === 'get_runtime_state') {
         return JSON.stringify({ ok: false, error: 'test_runtime_unavailable' });
       }
@@ -319,6 +323,19 @@ test('actualiza el estado de conexión sin interrumpir la edición docente', asy
   await page.context().setOffline(false);
   await expect(page.getByTestId('offline-notice')).toHaveCount(0);
   await expect(field).toBeFocused();
+});
+
+test('recupera el control si el ESP32 reinicia y pierde la concesión', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  await page.evaluate(() => (window as any).__aulabot.expireVirtualControlLease());
+
+  await expect.poll(
+    () => page.evaluate(() => (window as any).__aulabot.getControlClaimCount()),
+    { timeout: 15000 },
+  ).toBe(2);
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
 });
 
 test('deshabilita la configuración Wi-Fi si el firmware está desactualizado', async ({ page }) => {

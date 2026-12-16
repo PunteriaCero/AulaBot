@@ -22,6 +22,7 @@ function projectEquivalentConfig(config: Config): Config {
 
 export interface VirtualDeviceHandler {
   (line: string): Promise<string | string[]>;
+  expireControlLease(): void;
   setButtonPressed(pressed: boolean): void;
   setSensorValue(id: string, value: unknown): void;
 }
@@ -426,6 +427,10 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
     const previousValue = getSensorReading(id);
     sensorOverrides.set(id, value);
     if (JSON.stringify(previousValue) !== JSON.stringify(value)) runMatchingAutomations(id);
+  };
+  handle.expireControlLease = () => {
+    controlOwner = '';
+    controlExpiresAt = 0;
   };
   return handle;
 }
