@@ -193,6 +193,9 @@ importers:
       '@microsoft/applicationinsights-web':
         specifier: ^3.4.8
         version: 3.4.8(tslib@2.9.1)
+      driver.js:
+        specifier: ^1.14.0
+        version: 1.14.0
       esptool-js:
         specifier: ^0.5.0
         version: 0.5.7
@@ -1465,6 +1468,9 @@ packages:
   define-properties@1.2.1:
     resolution: {integrity: sha512-8QmQKqEASLd5nx0U1B1okLElbUuuttJ/AnYmRXbbbGDWh6uS208EjD4Xqq/I9wK7u0v6O08XhTWnt5XtEbR6Dg==}
     engines: {node: '>= 0.4'}
+
+  driver.js@1.14.0:
+    resolution: {integrity: sha512-BnCFuNU8QO2rrYiDra43Ortx6D6chqMvEMF1q3fWQfsC3xNyCX4T1P1vZDTXTxGdtcXh2v5r11hxSpNLF3DJVw==}
 
   dunder-proto@1.0.1:
     resolution: {integrity: sha512-KIN/nDJBQRcXw0MLVhZE9iQHmG68qAVIBg9CqmUYjmQIhgij9U5MFvrqkUL5FbtyyzZuOeOt0zdeRe4UY7ct+A==}
@@ -3656,6 +3662,8 @@ snapshots:
       define-data-property: 1.1.4
       has-property-descriptors: 1.0.2
       object-keys: 1.1.1
+
+  driver.js@1.14.0: {}
 
   dunder-proto@1.0.1:
     dependencies:

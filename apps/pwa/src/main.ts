@@ -22,6 +22,8 @@ import {
   type Peripheral,
 } from '@aulabot/schema';
 import './styles.css';
+import 'driver.js/dist/driver.css';
+import { driver, type Config as DriverConfig, type DriveStep } from 'driver.js';
 import { registerSW } from 'virtual:pwa-register';
 import { FrontendUpdateNotice, registerFrontendUpdates } from './frontendUpdate';
 import {
@@ -82,6 +84,7 @@ const CURRENT_APP_VERSION = '0.0.1';
 const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
 let frontendUpdateError = '';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
+const GUIDED_TOUR_PROGRESS_KEY = 'aulabot.guided-tour.v1';
 const clarityProjectId = import.meta.env.VITE_CLARITY_PROJECT_ID?.trim() ?? '';
 const clarityRuntime = createBrowserClarityRuntime();
 let clarityConsent: ClarityConsentChoice | null = null;
@@ -118,6 +121,145 @@ function readBoardProfilePreference(): BoardProfileId {
 let currentProjectId: string | undefined;
 let tab: 'circuit' | 'automation' = 'circuit';
 let activeScreen: 'landing' | 'project' | 'firmware' | 'teacher' = 'landing';
+type GuidedTourProgress = 'not-started' | 'awaiting-project' | 'dismissed' | 'completed';
+
+function readGuidedTourProgress(): GuidedTourProgress {
+  const progress = window.localStorage.getItem(GUIDED_TOUR_PROGRESS_KEY);
+  return progress === 'awaiting-project' || progress === 'dismissed' || progress === 'completed'
+    ? progress
+    : 'not-started';
+}
+
+function saveGuidedTourProgress(progress: Exclude<GuidedTourProgress, 'not-started'>): void {
+  window.localStorage.setItem(GUIDED_TOUR_PROGRESS_KEY, progress);
+}
+
+function guidedTourOptions(steps: DriveStep[], section: 'library' | 'project'): DriverConfig {
+  return {
+    steps,
+    animate: !window.matchMedia('(prefers-reduced-motion: reduce)').matches,
+    allowClose: true,
+    allowKeyboardControl: true,
+    closeBtnLabel: 'Cerrar tour',
+    doneBtnText: 'Listo',
+    nextBtnText: 'Siguiente',
+    prevBtnText: 'Anterior',
+    overlayClickBehavior: 'close',
+    popoverClass: 'aulabot-guided-tour',
+    progressText: '{{current}} de {{total}}',
+    showProgress: true,
+    onDestroyStarted: (_element, _step, { reason, driver: activeDriver }) => {
+      saveGuidedTourProgress(reason === 'done'
+        ? section === 'library' ? 'awaiting-project' : 'completed'
+        : 'dismissed');
+      activeDriver.destroy();
+    },
+  };
+}
+
+function startLibraryTour(): void {
+  driver(guidedTourOptions([
+    {
+      element: '[data-tour="library-intro"]',
+      popover: {
+        title: 'Tu espacio de proyectos',
+        description: 'Desde acá empezás una actividad con ESP32. Podés crear un proyecto sin conectar una placa.',
+      },
+    },
+    {
+      element: '[data-tour="project-list"]',
+      popover: {
+        title: 'Tus proyectos',
+        description: 'Los proyectos se guardan en este navegador. Cuando quieras, podés volver a abrirlos o continuar uno anterior.',
+      },
+    },
+    {
+      element: '[data-tour="project-import"]',
+      popover: {
+        title: 'Importar un proyecto',
+        description: 'También podés recuperar un proyecto desde un archivo JSON.',
+      },
+    },
+    {
+      element: '[data-tour="connection-controls"]',
+      popover: {
+        title: 'Controles de la herramienta',
+        description: 'Desde la cabecera conectás la placa y consultás el historial de comunicación. No necesitás conectar una placa para diseñar.',
+      },
+    },
+    {
+      element: '[data-tour="library-create"]',
+      popover: {
+        title: 'Empezá cuando quieras',
+        description: 'Creá o abrí un proyecto para recorrer el editor de Circuito y Automatizaciones. El tour continuará después de esa elección.',
+      },
+    },
+  ], 'library')).drive();
+}
+
+function startProjectTour(): void {
+  driver(guidedTourOptions([
+    {
+      element: '[data-tour="workspace-title"]',
+      popover: {
+        title: 'Tu proyecto',
+        description: 'Acá ves el nombre del proyecto y podés volver a la biblioteca.',
+      },
+    },
+    {
+      element: '[data-testid="project-guidance"]',
+      popover: {
+        title: 'Tu siguiente paso',
+        description: 'Esta guía se adapta al proyecto y sugiere qué podés hacer a continuación.',
+      },
+    },
+    {
+      element: '[data-tour="circuit-editor"]',
+      popover: {
+        title: 'Diseñá el circuito',
+        description: 'Elegí componentes, ubicálos en el tablero y conectá sus terminales a GPIO compatibles. No hace falta conectar el ESP32 para diseñar.',
+      },
+    },
+    {
+      element: '[data-tour="automation-tab"]',
+      popover: {
+        title: 'Automatizaciones',
+        description: 'Las reglas son opcionales. Al continuar, abriremos esta sección para mostrarte cómo se definen.',
+        onNextClick: (_element, _step, { driver: activeDriver }) => {
+          tab = 'automation';
+          render();
+          activeDriver.moveNext();
+        },
+        onPrevClick: (_element, _step, { driver: activeDriver }) => {
+          tab = 'circuit';
+          render();
+          activeDriver.movePrevious();
+        },
+      },
+    },
+    {
+      element: '[data-tour="automation-editor"]',
+      popover: {
+        title: 'Reglas del circuito',
+        description: 'Elegí cuándo se activa una regla y qué acciones ejecuta. Podés usar una propuesta sencilla o personalizarla; ninguna regla se agrega sin que la elijas.',
+      },
+    },
+    {
+      element: '[data-tour="connection-controls"]',
+      popover: {
+        title: 'Probá tu proyecto',
+        description: 'Cuando quieras, conectá la placa desde la cabecera para verificar y sincronizar el proyecto. El envío y el inicio del circuito siempre requieren una acción explícita.',
+      },
+    },
+  ], 'project')).drive();
+}
+
+function continueGuidedTourForProject(): void {
+  if (readGuidedTourProgress() !== 'awaiting-project') return;
+  saveGuidedTourProgress('dismissed');
+  startProjectTour();
+}
+
 let teacherPlanDraft: TeacherPlanDraft | undefined;
 let teacherPrintUpdateTimer: ReturnType<typeof setTimeout> | undefined;
 let browserOnline = navigator.onLine;
@@ -1281,23 +1423,23 @@ function libraryMarkup(projects: ProjectRecord[]): string {
       </article>`
     : '';
   const cards = projects.length || canDownloadEspProject
-    ? `<div class="project-grid">${projectCards}${downloadCard}</div>`
-    : `<div class="empty-state"><div style="font-size:2.4rem">🛠️</div><h3>Tu primer invento empieza acá</h3><p>Creá un proyecto y armá una actividad con botón y LED.</p></div>`;
+    ? `<div class="project-grid" data-tour="project-list">${projectCards}${downloadCard}</div>`
+    : `<div class="empty-state" data-tour="project-list"><div style="font-size:2.4rem">🛠️</div><h3>Tu primer invento empieza acá</h3><p>Creá un proyecto y armá una actividad con botón y LED.</p></div>`;
 
   return `
-    <section class="hero">
+    <section class="hero" data-tour="library-intro">
       <div class="hero-copy">
         <p class="eyebrow">Laboratorio creativo</p>
         <h1>Aprendé robótica, paso a paso.</h1>
         <p>Diseñá un circuito, inventá una regla y probala en tu placa ESP32. Tus proyectos se guardan en este dispositivo.</p>
-        <button class="primary" data-action="new-project">＋ Crear proyecto</button>
+        <button class="primary" data-action="new-project" data-tour="library-create">＋ Crear proyecto</button>
       </div>
       <div class="hero-art" aria-hidden="true">🤖</div>
     </section>
     <div class="section-head">
       <div><h2>Mis proyectos</h2><p>Guardados localmente en este navegador.</p></div>
       <div class="action-line">
-        <button class="secondary" data-action="import-project">Importar archivo</button>
+        <button class="secondary" data-action="import-project" data-tour="project-import">Importar archivo</button>
         <input id="import-file" class="hidden" type="file" accept="application/json,.json" />
       </div>
     </div>
@@ -1832,16 +1974,16 @@ function projectGuidanceMarkup(project: ProjectRecord): string {
 function workspaceMarkup(project: ProjectRecord): string {
   const validationIssue = configValidationMessage(project.config, project.boardProfileId);
   const tabMarkup = `
-    <nav class="tabs" aria-label="Secciones del proyecto">
+    <nav class="tabs" data-tour="project-tabs" aria-label="Secciones del proyecto">
       <button class="${tab === 'circuit' ? 'active' : ''}" data-action="navigate" data-tab="circuit">Circuito</button>
-      <button class="${tab === 'automation' ? 'active' : ''}" data-action="navigate" data-tab="automation">Automatizaciones</button>
+      <button class="${tab === 'automation' ? 'active' : ''}" data-action="navigate" data-tab="automation" data-tour="automation-tab">Automatizaciones</button>
     </nav>`;
   const content = tab === 'circuit'
     ? circuitMarkup(project)
     : automationMarkup(project);
   return `
     <div class="workspace-head">
-      <div class="workspace-title">
+      <div class="workspace-title" data-tour="workspace-title">
         <button class="ghost library-link" data-action="back-library"><span aria-hidden="true">←</span> Biblioteca</button>
         <div>
           <p class="eyebrow">Proyecto</p>
@@ -1856,7 +1998,7 @@ function workspaceMarkup(project: ProjectRecord): string {
       <span class="status ${readyClass(validationIssue)}">${validationIssue ? 'Borrador' : 'Listo'}</span>
     </div>
     <section class="step-panel">
-      ${content}
+      <div data-tour="${tab === 'circuit' ? 'circuit-editor' : 'automation-editor'}">${content}</div>
       ${tab === 'circuit' ? `
         <div class="device-name-setting">
           <label>Nombre del dispositivo
@@ -2594,6 +2736,9 @@ function render(): void {
         <span class="icon-button-label">Firmware</span>
       </button>`
     : '';
+  const guidedTourActionMarkup = activeScreen === 'project'
+    ? '<button class="ghost guided-tour-restart" data-action="restart-tour" data-testid="restart-tour">Tour guiado</button>'
+    : '';
   const wifiActionMarkup = `<button class="secondary icon-button responsive-label" data-action="show-wifi" data-testid="open-wifi" aria-label="${wifiActionLabel}" title="${wifiActionLabel}" ${connected && compatible ? '' : 'disabled'}>
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 8.8a15 15 0 0 1 19 0M5.7 12a10 10 0 0 1 12.6 0m-9.4 3.2a5 5 0 0 1 6.2 0M12 19h.01"/></svg>
         <span class="icon-button-label">Wi-Fi</span>
@@ -2605,9 +2750,10 @@ function render(): void {
         <div class="topbar-controls">
           ${screenActionMarkup}
           ${activeScreen === 'landing' ? '' : `
-        <div class="connection">
+        <div class="connection" data-tour="connection-controls">
           ${backToAppActionMarkup}
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
+          ${guidedTourActionMarkup}
           <button class="secondary icon-button responsive-label ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
             <span class="icon-button-label">${connectLabel}</span>
@@ -3106,6 +3252,10 @@ async function handleAction(button: HTMLElement): Promise<void> {
       currentProjectId = undefined;
       feedback = '';
       render();
+      if (readGuidedTourProgress() === 'not-started') {
+        saveGuidedTourProgress('dismissed');
+        startLibraryTour();
+      }
     } else if (action === 'show-landing') {
       activeScreen = 'landing';
       currentProjectId = undefined;
@@ -3131,6 +3281,7 @@ async function handleAction(button: HTMLElement): Promise<void> {
       feedback = '';
       if (connected) await checkSync();
       render();
+      continueGuidedTourForProject();
     } else if (action === 'open-project') {
       currentProjectId = button.dataset.id;
       tab = 'circuit';
@@ -3143,10 +3294,19 @@ async function handleAction(button: HTMLElement): Promise<void> {
       feedback = '';
       if (connected) await checkSync();
       render();
+      continueGuidedTourForProject();
     } else if (action === 'back-library') {
       currentProjectId = undefined;
       await refreshLoadedProjectMatches();
       render();
+    } else if (action === 'restart-tour') {
+      if (currentProject()) {
+        tab = 'circuit';
+        render();
+        startProjectTour();
+      } else {
+        startLibraryTour();
+      }
     } else if (action === 'delete-project') {
       const project = store.get(button.dataset.id ?? '');
       if (project && window.confirm(`¿Eliminar “${project.projectName}” de este navegador? La placa no se modifica.`)) {

@@ -38,6 +38,9 @@ Firmware que no cumple las versiones de firmware o esquema requeridas por la PWA
 **Actualización del frontend**:
 Nueva versión de la interfaz web de AulaBot publicada para la PWA. Es independiente del firmware de la placa y se aplica al actualizar la página.
 
+**Tour guiado**:
+Recorrido interactivo, paso a paso, que explica las partes principales de la herramienta y puede cerrarse cuando la persona quiera.
+
 **Consentimiento de analítica**:
 Autorización explícita de una persona adulta responsable para permitir que la aplicación comparta datos de interacción con un servicio de analítica. Puede retirarse posteriormente.
 

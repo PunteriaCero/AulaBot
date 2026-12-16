@@ -89,6 +89,8 @@ async function addButtonAndLed(page: Page): Promise<void> {
 async function openTool(page: Page): Promise<void> {
   await page.getByTestId('landing-open-tool').click();
   await expect(page.getByRole('heading', { name: 'Mis proyectos' })).toBeVisible();
+  const closeTour = page.getByRole('button', { name: 'Cerrar tour' });
+  if (await closeTour.count()) await closeTour.click();
 }
 
 test('mantiene la landing limpia y abre la herramienta y los recursos docentes', async ({ page }) => {
@@ -116,6 +118,54 @@ test('mantiene la landing limpia y abre la herramienta y los recursos docentes',
   await page.getByTestId('brand-home').click();
   await page.getByTestId('teacher-resources').click();
   await expect(page.getByTestId('teacher-screen')).toBeVisible();
+});
+
+test('inicia el tour una vez, permite salir y ofrece reiniciarlo desde la cabecera', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('landing-open-tool').click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('Tu espacio de proyectos');
+
+  await page.keyboard.press('Escape');
+  await expect(page.locator('.driver-popover')).toHaveCount(0);
+  await expect(page.getByTestId('restart-tour')).toBeVisible();
+  await expect(page.evaluate(() => localStorage.getItem('aulabot.guided-tour.v1'))).resolves.toBe('dismissed');
+
+  await page.getByTestId('restart-tour').click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('Tu espacio de proyectos');
+  await page.getByRole('button', { name: 'Cerrar tour' }).click();
+  await page.getByTestId('brand-home').click();
+  await page.getByTestId('landing-open-tool').click();
+  await expect(page.locator('.driver-popover')).toHaveCount(0);
+});
+
+test('continúa el tour al proyecto real y explica Circuito y Automatizaciones', async ({ page }) => {
+  await page.goto('/');
+  await page.getByTestId('landing-open-tool').click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('Tu espacio de proyectos');
+
+  for (let step = 0; step < 4; step += 1) {
+    await page.getByRole('button', { name: 'Siguiente' }).click();
+  }
+  await expect(page.getByText('5 de 5')).toBeVisible();
+  await page.getByRole('button', { name: 'Listo' }).click();
+
+  page.once('dialog', async (dialog) => dialog.accept('Tour real'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await expect(page.locator('.driver-popover-title')).toHaveText('Tu proyecto');
+  await expect(page.evaluate(() => localStorage.getItem('aulabot.guided-tour.v1'))).resolves.toBe('dismissed');
+
+  for (let step = 0; step < 3; step += 1) {
+    await page.getByRole('button', { name: 'Siguiente' }).click();
+  }
+  await expect(page.getByRole('button', { name: 'Automatizaciones' })).toBeVisible();
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(page.locator('[data-tour="automation-editor"]')).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Reglas del circuito' })).toBeVisible();
+  await page.getByRole('button', { name: 'Siguiente' }).click();
+  await expect(page.getByText('6 de 6')).toBeVisible();
+  await page.getByRole('button', { name: 'Listo' }).click();
+  await expect(page.locator('.driver-popover')).toHaveCount(0);
+  await expect(page.evaluate(() => localStorage.getItem('aulabot.guided-tour.v1'))).resolves.toBe('completed');
 });
 
 test('orienta el primer paso de un proyecto sin requerir una placa conectada', async ({ page }) => {

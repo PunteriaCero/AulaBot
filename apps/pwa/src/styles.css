@@ -65,6 +65,15 @@ p { line-height: 1.55; }
 .topbar-navigation a { padding: 9px 10px; border-radius: 10px; color: var(--teal-dark); font-size: .9rem; font-weight: 700; text-decoration: none; }
 .topbar-navigation a:hover, .topbar-navigation a:focus-visible { background: #edf3f4; }
 .connection { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.guided-tour-restart { white-space: nowrap; }
+.driver-popover.aulabot-guided-tour { color: var(--ink); background: var(--paper); border-radius: 14px; font-family: 'DM Sans', 'Segoe UI', sans-serif; box-shadow: var(--shadow); }
+.driver-popover.aulabot-guided-tour .driver-popover-title { color: var(--ink); font-family: 'Space Grotesk', 'Segoe UI', sans-serif; }
+.driver-popover.aulabot-guided-tour .driver-popover-description { color: #496574; }
+.driver-popover.aulabot-guided-tour .driver-popover-progress-text { color: var(--muted); }
+.driver-popover.aulabot-guided-tour .driver-popover-footer-btn { border-color: var(--line); border-radius: 8px; color: var(--ink); font: inherit; font-weight: 700; }
+.driver-popover.aulabot-guided-tour .driver-popover-next-btn { border-color: var(--teal); background: var(--teal); color: white; }
+.driver-popover.aulabot-guided-tour .driver-popover-next-btn:hover,
+.driver-popover.aulabot-guided-tour .driver-popover-next-btn:focus-visible { background: var(--teal-dark); }
 .connection .icon-button { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
 .connection .icon-button.with-label { display: inline-flex; width: auto; gap: 8px; padding: 0 12px; }
 .icon-button-label { display: none; }
