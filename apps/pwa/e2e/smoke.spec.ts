@@ -632,6 +632,22 @@ test('descarga diagnósticos tras un error e incluye comunicación reciente', as
   await expect(page.getByText('No se pudo mover el servo (busy).')).toBeVisible();
   await expect(page.getByTestId('download-diagnostics')).toBeVisible();
 
+  const reportPopupPromise = page.waitForEvent('popup');
+  const reportDownloadPromise = page.waitForEvent('download');
+  await page.context().route('https://github.com/**', (route) =>
+    route.fulfill({ status: 200, contentType: 'text/html', body: '' }),
+  );
+  await page.getByTestId('report-diagnostics').click();
+  const reportPopup = await reportPopupPromise;
+  const reportDownload = await reportDownloadPromise;
+  const issueUrl = new URL(reportPopup.url());
+  expect(issueUrl.pathname).toBe('/PunteriaCero/AulaBot/issues/new');
+  expect(issueUrl.searchParams.get('body')).toContain('busy');
+  expect(issueUrl.searchParams.get('body')).toContain('Adjunta ese archivo');
+  expect(reportDownload.suggestedFilename()).toMatch(/^aulabot-diagnostico-.*\.json$/);
+  await reportPopup.close();
+  await page.context().unroute('https://github.com/**');
+
   const downloadPromise = page.waitForEvent('download');
   await page.getByTestId('download-diagnostics').click();
   const download = await downloadPromise;

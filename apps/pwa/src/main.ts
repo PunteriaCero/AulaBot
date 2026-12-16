@@ -48,6 +48,7 @@ import {
   type DiagnosticLogEntry,
   type DiagnosticSeverity,
 } from './diagnostics/diagnosticBundle';
+import { createGitHubIssueUrl } from './diagnostics/githubIssue';
 import { VirtualSerialTransport } from './transport/VirtualSerialTransport';
 import { createVirtualDevice } from './transport/VirtualDevice';
 import { PortSelectionCancelledError, WebSerialTransport } from './transport/WebSerialTransport';
@@ -239,6 +240,7 @@ function diagnosticDownloadMarkup(): string {
   return `<section class="diagnostic-download" data-testid="diagnostic-download" role="alert">
     <p>Se registraron ${errorCount} errores. Descargá el informe con los últimos 100 eventos de comunicación; las credenciales se redactan.</p>
     <button class="secondary" type="button" data-action="download-diagnostics" data-testid="download-diagnostics" aria-label="Descargar informe de diagnóstico">Descargar informe</button>
+    <button class="secondary" type="button" data-action="report-diagnostics" data-testid="report-diagnostics" aria-label="Reportar error en GitHub">Reportar error</button>
   </section>`;
 }
 
@@ -2182,6 +2184,27 @@ function downloadDiagnosticBundle(): void {
   window.setTimeout(() => URL.revokeObjectURL(url), 0);
 }
 
+function reportDiagnosticError(issueUrl: string): void {
+  downloadDiagnosticBundle();
+  const issueWindow = window.open(issueUrl, '_blank');
+  if (issueWindow) {
+    issueWindow.opener = null;
+    return;
+  }
+
+  window.location.assign(issueUrl);
+}
+
+function currentDiagnosticIssueUrl(): string {
+  const latestError = [...diagnosticLog].reverse().find((entry) => entry.severity === 'error');
+  return createGitHubIssueUrl({
+    latestError: latestError?.message ?? '',
+    errorTimestamp: latestError?.timestamp ?? '',
+    appVersion: CURRENT_APP_VERSION,
+    userAgent: navigator.userAgent,
+  });
+}
+
 function stopWifiPolling(): void {
   if (wifiPollingTimer) clearInterval(wifiPollingTimer);
   wifiPollingTimer = undefined;
@@ -2654,6 +2677,8 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       render();
     } else if (action === 'download-diagnostics') {
       downloadDiagnosticBundle();
+    } else if (action === 'report-diagnostics') {
+      reportDiagnosticError(currentDiagnosticIssueUrl());
     } else if (action === 'close-dialog') {
       if (activeDialog === 'wifi') stopWifiPolling();
       activeDialog = undefined;

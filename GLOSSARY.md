@@ -15,6 +15,12 @@ _Avoid_: Planificación anual, cuando se refiere al currículo oficial.
 **Núcleos de Aprendizajes Prioritarios (NAP)**:
 Aprendizajes acordados federalmente que sirven de base común y se incorporan a los documentos curriculares jurisdiccionales. Los NAP de Educación Digital, Programación y Robótica se organizan por ciclos, no como una secuencia nacional fija para cada año.
 
+## Informes y soporte
+
+**Informe de diagnóstico**: Archivo con información técnica registrada por AulaBot para ayudar a identificar un error; la persona usuaria puede revisarlo antes de compartirlo.
+
+**Issue de GitHub**: Reporte de error o solicitud publicada en el seguimiento del proyecto; se distingue del informe de diagnóstico que puede adjuntarse como evidencia.
+
 ## Hardware y circuitos
 
 **Familia de chip**:
