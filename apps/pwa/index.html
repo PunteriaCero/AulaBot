@@ -9,6 +9,11 @@
   </head>
   <body>
     <div id="app"></div>
+    <aside class="audio-control" aria-label="Música ambiental">
+      <span class="audio-control-status" data-testid="audio-status" role="status" aria-live="polite" hidden></span>
+      <button class="secondary" type="button" data-testid="audio-toggle" aria-label="Reproducir música ambiental" aria-pressed="false">▶ Música</button>
+    </aside>
     <script type="module" src="/src/main.ts"></script>
+    <script type="module" src="/src/audioPlayer.ts"></script>
   </body>
 </html>

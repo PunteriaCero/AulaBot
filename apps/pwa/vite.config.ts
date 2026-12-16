@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => ({
     VitePWA({
       registerType: 'prompt',
       workbox: {
-        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,bin,json}'],
+        globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,bin,json,mp3}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       manifest: {

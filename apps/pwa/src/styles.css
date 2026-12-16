@@ -17,6 +17,9 @@
 
 * { box-sizing: border-box; }
 body { margin: 0; min-width: 320px; min-height: 100vh; }
+.audio-control { position: fixed; right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); z-index: 20; display: grid; justify-items: end; gap: 8px; }
+.audio-control button { box-shadow: var(--shadow); }
+.audio-control-status { max-width: min(320px, calc(100vw - 32px)); padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--paper); box-shadow: var(--shadow); color: var(--muted); font-size: .84rem; }
 button, input { font: inherit; }
 button {
   border: 0;
