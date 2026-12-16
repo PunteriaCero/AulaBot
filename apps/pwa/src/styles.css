@@ -369,7 +369,7 @@ p { line-height: 1.55; }
 .clarity-consent-notice h2,
 .clarity-consent-notice p { margin: 0; }
 .clarity-adult-confirmation { display: flex; align-items: flex-start; gap: 10px; line-height: 1.5; }
-.clarity-adult-confirmation input { flex: 0 0 auto; margin-top: 4px; }
+.clarity-adult-confirmation input { flex: 0 0 auto; width: 1rem; height: 1rem; margin-top: 4px; }
 .clarity-consent-dialog .action-line { flex-wrap: wrap; }
 button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; font-size: inherit; vertical-align: baseline; }
 .hidden { display: none !important; }

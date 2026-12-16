@@ -16,7 +16,18 @@ test('requires adult confirmation before loading Clarity and allows withdrawing 
   await expect(acceptButton).toBeDisabled();
   await expect(page.locator('script[src*="clarity.ms/tag"]')).toHaveCount(0);
 
-  await notice.getByRole('checkbox', { name: /Confirmo que soy una persona adulta responsable/ }).check();
+  const adultConfirmation = notice.getByRole('checkbox', { name: /Confirmo que soy una persona adulta responsable/ });
+  const noticeBounds = await notice.boundingBox();
+  const checkboxBounds = await adultConfirmation.boundingBox();
+  const confirmationTextBounds = await notice.getByText(/Confirmo que soy una persona adulta responsable/).boundingBox();
+  if (!noticeBounds || !checkboxBounds || !confirmationTextBounds) {
+    throw new Error('No se pudieron medir los elementos del consentimiento adulto.');
+  }
+  expect(confirmationTextBounds.x).toBeGreaterThan(checkboxBounds.x);
+  expect(confirmationTextBounds.x - checkboxBounds.x).toBeLessThan(40);
+  expect(confirmationTextBounds.x + confirmationTextBounds.width).toBeLessThanOrEqual(noticeBounds.x + noticeBounds.width);
+
+  await adultConfirmation.check();
   await expect(acceptButton).toBeEnabled();
   await acceptButton.click();
 
