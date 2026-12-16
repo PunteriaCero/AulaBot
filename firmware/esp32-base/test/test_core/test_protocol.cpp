@@ -270,6 +270,18 @@ void test_bad_json() {
     TEST_ASSERT_EQUAL_STRING("bad_json", r["error"] | "");
 }
 
+void test_handle_command_reuses_parsed_request() {
+    JsonDocument request;
+    const std::string line = std::string("{\"cmd\":\"set_config\",\"config\":") + validConfig + "}";
+    TEST_ASSERT_FALSE(deserializeJson(request, line));
+    DeviceState st;
+
+    const auto response = parse(handleCommand(request, st, 0, persistConfig, nullptr, nullptr));
+
+    TEST_ASSERT_TRUE(response["ok"].as<bool>());
+    TEST_ASSERT_TRUE(st.configLoaded);
+}
+
 void test_unknown_and_unimplemented() {
     DeviceState st;
     TEST_ASSERT_EQUAL_STRING("unknown_cmd", parse(handleCommand("{\"cmd\":\"x\"}", st, 0))["error"] | "");
@@ -784,6 +796,7 @@ int main(int, char**) {
     RUN_TEST(test_get_runtime_state_reports_debounced_button_and_led);
     RUN_TEST(test_get_runtime_state_requires_configuration);
     RUN_TEST(test_bad_json);
+    RUN_TEST(test_handle_command_reuses_parsed_request);
     RUN_TEST(test_unknown_and_unimplemented);
     RUN_TEST(test_sha256_known_vector);
     RUN_TEST(test_hmac_sha256_matches_standard_vector);

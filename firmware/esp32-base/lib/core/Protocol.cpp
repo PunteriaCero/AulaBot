@@ -704,16 +704,13 @@ void expireActuatorTests(DeviceState& state, unsigned long nowMs) {
 }
 
 std::string handleCommand(
-    const std::string& line,
+    const JsonDocument& req,
     DeviceState& state,
     unsigned long nowMs,
     PersistConfig persistConfig,
     FormatStorage formatStorage,
     PersistBoardProfile persistBoardProfile
 ) {
-    JsonDocument req;
-    if (deserializeJson(req, line)) return error("bad_json");
-
     const char* cmd = req["cmd"] | "";
     JsonDocument res;
 
@@ -1043,4 +1040,17 @@ std::string handleCommand(
         return error("unknown_cmd");
     }
     return serialize(res);
+}
+
+std::string handleCommand(
+    const std::string& line,
+    DeviceState& state,
+    unsigned long nowMs,
+    PersistConfig persistConfig,
+    FormatStorage formatStorage,
+    PersistBoardProfile persistBoardProfile
+) {
+    JsonDocument request;
+    if (deserializeJson(request, line)) return error("bad_json");
+    return handleCommand(request, state, nowMs, persistConfig, formatStorage, persistBoardProfile);
 }

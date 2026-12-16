@@ -1,4 +1,5 @@
 #pragma once
+#include <ArduinoJson.h>
 #include "Automation.h"
 #include <string>
 #include <vector>
@@ -107,6 +108,14 @@ std::string sensorEventJson(const DeviceState& state);
 void expireActuatorTests(DeviceState& state, unsigned long nowMs);
 
 // Procesa una línea de comando y devuelve la línea de respuesta (sin '\n').
+std::string handleCommand(
+    const JsonDocument& request,
+    DeviceState& state,
+    unsigned long nowMs,
+    PersistConfig persistConfig,
+    FormatStorage formatStorage,
+    PersistBoardProfile persistBoardProfile
+);
 std::string handleCommand(
     const std::string& line,
     DeviceState& state,

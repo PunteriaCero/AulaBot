@@ -588,7 +588,7 @@ static std::string dispatchCommand(
     const std::string previousWifiPassword = state.wifiPassword;
     const std::vector<PeripheralState> previousPeripherals = state.peripherals;
     std::string reply = handleCommand(
-        line,
+        request,
         state,
         nowMs,
         persistConfig,
