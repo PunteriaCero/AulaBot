@@ -3,18 +3,12 @@ import { copyFile, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/pro
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { checkFirmwareSizes, firmwareTargets } from './firmware-size-check.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const buildRoot = path.join(root, 'firmware', 'esp32-base', '.pio', 'build');
 const outputDir = path.join(root, 'apps', 'pwa', 'public', 'firmware');
 const platformioHome = process.env.PLATFORMIO_CORE_DIR || path.join(os.homedir(), '.platformio');
-const targets = [
-  { environment: 'esp32dev', family: 'ESP32', board: 'esp32dev' },
-  { environment: 'esp32s2', family: 'ESP32-S2', board: 'esp32-s2-saola-1' },
-  { environment: 'esp32s3', family: 'ESP32-S3', board: 'esp32-s3-devkitc-1' },
-  { environment: 'esp32c3', family: 'ESP32-C3', board: 'esp32-c3-devkitm-1' },
-  { environment: 'esp32c6', family: 'ESP32-C6', board: 'esp32-c6-devkitc-1' },
-];
 
 async function findBootAppImage() {
   const packageRoot = path.join(platformioHome, 'packages');
@@ -38,10 +32,11 @@ async function addImage(file, source, address) {
   };
 }
 
+await checkFirmwareSizes(root);
 await mkdir(outputDir, { recursive: true });
 const bootAppImage = await findBootAppImage();
 const boards = {};
-for (const target of targets) {
+for (const target of firmwareTargets) {
   const buildDir = path.join(buildRoot, target.environment);
   const prefix = target.family.toLowerCase();
   boards[target.family] = {
@@ -58,7 +53,7 @@ for (const target of targets) {
 const manifest = {
   format: 'aulabot-firmware',
   formatVersion: 2,
-  firmwareVersion: '0.0.5',
+  firmwareVersion: '0.0.6',
   eraseAll: false,
   flashSize: 'keep',
   flashMode: 'keep',
@@ -66,4 +61,4 @@ const manifest = {
   boards,
 };
 await writeFile(path.join(outputDir, 'manifest.json'), `${JSON.stringify(manifest, null, 2)}\n`);
-console.log(`Firmware AulaBot empaquetado para uso offline (${targets.length} familias).`);
+console.log(`Firmware AulaBot empaquetado para uso offline (${firmwareTargets.length} familias).`);

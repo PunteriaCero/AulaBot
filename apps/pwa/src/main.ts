@@ -67,7 +67,7 @@ import {
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
-const CURRENT_FIRMWARE_VERSION = '0.0.5';
+const CURRENT_FIRMWARE_VERSION = '0.0.6';
 const CURRENT_APP_VERSION = '0.0.1';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
 const store = new ProjectStore();
@@ -771,6 +771,7 @@ function connect(t: SerialTransport): Promise<void> {
       render();
       await t.connect();
       transport = t;
+      flashPort = t instanceof WebSerialTransport ? t.getConnectedPort() : undefined;
       runtimeStateAvailable = false;
       sensorValues = {};
       componentValues = {};
@@ -809,7 +810,9 @@ function connect(t: SerialTransport): Promise<void> {
       const ping = await sendToDevice(t, { cmd: 'ping' });
       if (ping.ok !== true || ping.pong !== true) {
         connectionStatus = 'error';
-        boardInfo = 'Puerto abierto, pero la placa no respondió al ping.';
+        connectionText = 'Puerto abierto, sin respuesta';
+        boardInfo = 'La placa no respondió al ping. Podés intentar el flasheo de recuperación.';
+        activeScreen = 'firmware';
         render();
         return;
       }
@@ -889,7 +892,9 @@ function connect(t: SerialTransport): Promise<void> {
         deviceBoardProfileId = undefined;
         deviceBoardProfileStored = false;
         firmwareProtocolAvailable = false;
+        connectionText = 'Puerto abierto, sin respuesta';
         boardInfo = `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}`;
+        activeScreen = 'firmware';
       } else {
         connectionText = `No se pudo conectar: ${errorText(error)}`;
         boardInfo = 'Revisá el puerto, el cable y que la placa tenga firmware AulaBot.';

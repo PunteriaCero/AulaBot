@@ -13,7 +13,8 @@
   },
   "dependencies": {
     "@aulabot/schema": "workspace:*",
-    "esptool-js": "^0.5.0"
+    "esptool-js": "^0.5.0",
+    "workbox-window": "^7.4.1"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",

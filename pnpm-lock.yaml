@@ -193,6 +193,9 @@ importers:
       esptool-js:
         specifier: ^0.5.0
         version: 0.5.7
+      workbox-window:
+        specifier: ^7.4.1
+        version: 7.4.1
     devDependencies:
       '@playwright/test':
         specifier: ^1.50.0
