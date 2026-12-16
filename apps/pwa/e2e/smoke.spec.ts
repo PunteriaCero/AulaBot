@@ -1412,3 +1412,65 @@ test('docentes pueden ir directo al formulario y desplegar el marco curricular',
   await curriculumDetails.locator('summary').click();
   await expect(curriculumDetails.getByRole('link', { name: /NAP de Educación Digital/i })).toBeVisible();
 });
+
+test('centra los controles ESP, mantiene el perfil a la derecha y adapta la cabecera a móvil', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto('/');
+  await openTool(page);
+
+  const connection = page.locator('.connection');
+  const brandGroup = page.locator('.topbar-brand-group');
+  const brand = page.getByTestId('brand-home');
+  const profile = page.getByTestId('profile-menu');
+  const header = page.locator('.topbar');
+
+  const assertConnectionCentered = async (viewportWidth: number) => {
+    const box = await connection.boundingBox();
+    if (!box) throw new Error('No se encontró el grupo de controles ESP.');
+    expect(Math.abs(box.x + box.width / 2 - viewportWidth / 2)).toBeLessThanOrEqual(1);
+  };
+  const assertProfileRightAligned = async () => {
+    const profileBox = await profile.boundingBox();
+    const headerBox = await header.boundingBox();
+    if (!profileBox || !headerBox) throw new Error('No se encontró el perfil o la cabecera.');
+    expect(Math.abs(profileBox.x + profileBox.width - headerBox.x - headerBox.width)).toBeLessThanOrEqual(1);
+  };
+
+  await assertConnectionCentered(1280);
+  await expect(profile).toBeVisible();
+  await assertProfileRightAligned();
+
+  await page.getByTestId('open-firmware').click();
+  const backButton = page.getByTestId('back-to-app');
+  const desktopBackBox = await backButton.boundingBox();
+  const desktopBrandBox = await brand.boundingBox();
+  if (!desktopBackBox || !desktopBrandBox) throw new Error('No se encontró el botón Volver o el logo.');
+  expect(desktopBackBox.x + desktopBackBox.width).toBeLessThan(desktopBrandBox.x);
+  await backButton.click();
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertConnectionCentered(390);
+  await assertProfileRightAligned();
+  const mobileConnectionBox = await connection.boundingBox();
+  const mobileBrandGroupBox = await brandGroup.boundingBox();
+  if (!mobileConnectionBox || !mobileBrandGroupBox) throw new Error('No se encontró el grupo ESP o la marca en móvil.');
+  expect(mobileConnectionBox.y).toBeGreaterThan(mobileBrandGroupBox.y + mobileBrandGroupBox.height - 1);
+  await expect(page.getByTestId('connect-usb')).toBeVisible();
+  await expect(page.getByTestId('communication-history')).toBeVisible();
+
+  await page.setViewportSize({ width: 320, height: 740 });
+  await assertConnectionCentered(320);
+  await assertProfileRightAligned();
+  const hasHorizontalOverflow = await page.evaluate(() =>
+    document.documentElement.scrollWidth > document.documentElement.clientWidth,
+  );
+  expect(hasHorizontalOverflow).toBe(false);
+
+  await page.getByTestId('open-firmware').click();
+  const mobileBackBox = await backButton.boundingBox();
+  const mobileBrandBox = await brand.boundingBox();
+  if (!mobileBackBox || !mobileBrandBox) throw new Error('No se encontró el botón Volver o el logo en móvil.');
+  expect(mobileBackBox.x + mobileBackBox.width).toBeLessThan(mobileBrandBox.x);
+  await backButton.click();
+  await expect(page.getByRole('heading', { name: 'Mis proyectos' })).toBeVisible();
+});

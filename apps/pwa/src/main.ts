@@ -2874,10 +2874,13 @@ function render(): void {
     : '';
   const profileActionMarkup = activeScreen === 'project' ? profileButtonMarkup(profile) : '';
   const backToAppActionMarkup = activeScreen === 'firmware'
-    ? `<button class="secondary icon-button responsive-label" data-action="show-project" data-testid="back-to-app" aria-label="Volver a la aplicación" title="Volver a la aplicación">
+    ? `<button class="secondary icon-button responsive-label topbar-back" data-action="show-project" data-testid="back-to-app" aria-label="Volver a la aplicación" title="Volver a la aplicación">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m0 0 7 7m-7-7 7-7"/></svg>
         <span class="icon-button-label">Volver</span>
       </button>`
+    : '';
+  const topbarControlsMarkup = screenActionMarkup || profileActionMarkup
+    ? `<div class="topbar-controls${screenActionMarkup ? ' topbar-controls-navigation' : ''}">${screenActionMarkup}${profileActionMarkup}</div>`
     : '';
   const firmwareActionMarkup = activeScreen === 'project' || activeScreen === 'teacher'
     ? `<button class="ghost icon-button responsive-label" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
@@ -2892,16 +2895,8 @@ function render(): void {
   const wifiConnectMarkup = !connected
     ? '<button class="secondary" data-action="connect-wifi" data-testid="connect-wifi">Conectar por Wi-Fi</button>'
     : '';
-  root!.innerHTML = `
-    <main class="shell">
-      <header class="topbar">
-        <a class="brand brand-link" href="/" data-action="show-landing" data-testid="brand-home" aria-label="AulaBot, inicio"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></a>
-        <div class="topbar-controls">
-          ${screenActionMarkup}
-          ${profileActionMarkup}
-          ${activeScreen === 'landing' ? '' : `
+  const connectionMarkup = activeScreen === 'landing' ? '' : `
         <div class="connection">
-          ${backToAppActionMarkup}
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
           <button class="secondary icon-button responsive-label ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
@@ -2918,8 +2913,16 @@ function render(): void {
             <span class="icon-button-label">Historial</span>
           </button>
           ${firmwareActionMarkup}
-        </div>`}
+        </div>`;
+  root!.innerHTML = `
+    <main class="shell">
+      <header class="topbar">
+        <div class="topbar-brand-group">
+          ${backToAppActionMarkup}
+          <a class="brand brand-link" href="/" data-action="show-landing" data-testid="brand-home" aria-label="AulaBot, inicio"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></a>
         </div>
+        ${topbarControlsMarkup}
+        ${connectionMarkup}
       </header>
       <div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div>
       <div id="frontend-update-area">${frontendUpdateAlertMarkup()}</div>

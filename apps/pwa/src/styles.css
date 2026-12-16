@@ -53,20 +53,23 @@ h2 { margin: 0; font-size: 1.35rem; letter-spacing: -.025em; }
 h3 { margin: 0; font-size: 1.03rem; }
 p { line-height: 1.55; }
 .shell { max-width: 1160px; margin: auto; padding: 24px clamp(16px, 4vw, 48px) 60px; }
-.topbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 30px; }
+.topbar { display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: center; gap: 20px; margin-bottom: 30px; }
+.topbar-brand-group { display: flex; min-width: 0; grid-column: 1; align-items: center; gap: 12px; }
 .brand { display: flex; align-items: center; gap: 12px; }
 .brand-link { color: inherit; text-decoration: none; }
 .brand-link:focus-visible { border-radius: 12px; outline: 3px solid #f4c95d; outline-offset: 4px; }
 .brand-mark { display: grid; width: 45px; height: 45px; place-items: center; border-radius: 14px; background: var(--sun); font-size: 25px; }
 .brand-name { font-family: 'Space Grotesk', sans-serif; font-size: 1.25rem; font-weight: 700; }
 .brand-tag { color: var(--muted); font-size: .78rem; }
-.topbar-controls { display: flex; align-items: center; justify-content: flex-end; gap: 20px; }
+.topbar-controls { display: flex; grid-column: 3; align-items: center; justify-self: end; justify-content: flex-end; gap: 20px; }
+.topbar-controls-navigation { min-width: 0; }
 .topbar-navigation { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
 .topbar-navigation a { padding: 9px 10px; border-radius: 10px; color: var(--teal-dark); font-size: .9rem; font-weight: 700; text-decoration: none; }
 .topbar-navigation a:hover, .topbar-navigation a:focus-visible { background: #edf3f4; }
-.connection { display: flex; align-items: center; flex-wrap: wrap; justify-content: end; gap: 8px; }
+.connection { display: flex; grid-column: 2; align-items: center; justify-self: center; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .connection .icon-button { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
 .connection .icon-button.with-label { display: inline-flex; width: auto; gap: 8px; padding: 0 12px; }
+.topbar-back { display: grid; width: 42px; min-width: 42px; height: 42px; min-height: 42px; place-items: center; padding: 0; }
 .icon-button-label { display: none; }
 .connection .icon-button.with-label .icon-button-label { display: inline; }
 .icon-button svg { width: 19px; height: 19px; fill: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.8; }
@@ -431,16 +434,24 @@ p { line-height: 1.55; }
 button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; font-size: inherit; vertical-align: baseline; }
 .hidden { display: none !important; }
 
+@media (max-width: 900px) {
+  .topbar { grid-template-columns: minmax(0, 1fr) auto; gap: 12px; }
+  .topbar-controls { grid-column: 2; gap: 12px; }
+  .topbar-controls-navigation { grid-column: 1 / -1; justify-self: stretch; }
+  .topbar-navigation { justify-content: flex-end; }
+  .connection { grid-column: 1 / -1; justify-self: stretch; }
+  .topbar-back { display: inline-flex; width: auto; gap: 8px; padding: 0 12px; }
+  .topbar-back .icon-button-label { display: inline; }
+}
 @media (max-width: 720px) {
-  .topbar, .workspace-head { align-items: stretch; flex-direction: column; }
-  .topbar-controls { justify-content: space-between; gap: 12px; }
-  .profile-button { align-self: flex-start; }
+  .workspace-head { align-items: stretch; flex-direction: column; }
+  .topbar-controls { justify-content: flex-end; gap: 12px; }
   .workspace-title { align-items: flex-start; flex-direction: column; }
   .project-statusbar { align-items: stretch; flex-direction: column; }
   .project-guidance { align-items: stretch; flex-direction: column; }
   .project-guidance-actions { justify-content: flex-start; }
   .mobile-pin-connections { display: block; }
-  .connection { justify-content: start; }
+  .connection { justify-content: center; }
   .connection .icon-button.responsive-label { display: inline-flex; width: auto; min-width: 42px; gap: 8px; padding: 0 12px; }
   .connection .icon-button.responsive-label .icon-button-label { display: inline; }
   .hero { align-items: start; }
@@ -461,12 +472,16 @@ button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; fon
 }
 @media (max-width: 460px) {
   .shell { padding-top: 16px; }
+  .brand-tag { display: none; }
   .hero-art { display: none; }
   .connection button { padding: 9px 11px; font-size: .83rem; }
   .project-status-actions > button { flex: 1; }
   .form-row { grid-template-columns: 1fr; }
   .section-head { align-items: start; flex-direction: column; }
   .mobile-pin-connection-list { grid-template-columns: 1fr; }
+}
+@media (max-width: 320px) {
+  body { min-width: 0; }
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-art { animation: none; }
