@@ -89,6 +89,7 @@ const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
 const CURRENT_FIRMWARE_VERSION = '0.0.7';
+const USB_STARTUP_PING_TIMEOUT_MS = 5000;
 const CURRENT_APP_VERSION = '0.0.1';
 const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
 let frontendUpdateError = '';
@@ -1099,7 +1100,11 @@ function connect(t: DeviceTransport): Promise<void> {
         render();
       });
       render();
-      const ping = await sendToDevice(t, { cmd: 'ping' });
+      const ping = await sendToDevice(
+        t,
+        { cmd: 'ping' },
+        t instanceof WebSerialTransport ? USB_STARTUP_PING_TIMEOUT_MS : 2000,
+      );
       if (ping.ok !== true || ping.pong !== true) {
         if (typeof ping.error === 'string') {
           throw new Error(ping.error === 'pairing_invalid'

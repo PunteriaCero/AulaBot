@@ -469,6 +469,62 @@ test('cancelar el selector de dispositivo mantiene el estado desconectado', asyn
   await expect(page.getByText(/No se pudo conectar/)).toHaveCount(0);
 });
 
+test('espera la respuesta al ping USB mientras termina el arranque de la placa', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    const port = {
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string };
+          if (request.cmd === 'ping') {
+            controller.enqueue(new TextEncoder().encode('ets boot log\r\n'));
+            setTimeout(() => {
+              controller.enqueue(new TextEncoder().encode('{"ok":true,"pong":true}\r\n'));
+            }, 2200);
+            return;
+          }
+          const response = request.cmd === 'claim_control'
+            ? { ok: true, leaseMs: 30000 }
+            : request.cmd === 'get_status'
+              ? {
+                  ok: true,
+                  fw: '0.0.7',
+                  schemaVersion: '1.0',
+                  chipFamily: 'ESP32',
+                  boardProfileId: 'esp32-devkitc-v4',
+                  boardProfileStored: true,
+                  configLoaded: false,
+                  storageReady: true,
+                  safeMode: true,
+                  uptimeMs: 1000,
+                }
+              : { ok: true, configLoaded: false, configHash: null, projectConfigHash: null };
+          controller.enqueue(new TextEncoder().encode(`${JSON.stringify(response)}\r\n`));
+        },
+      }),
+      open: async () => {},
+      setSignals: async () => {},
+      addEventListener: () => {},
+      close: async () => {},
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+  });
+
+  await page.getByTestId('connect-usb').click();
+
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado', { timeout: 7000 });
+});
+
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -1319,7 +1375,7 @@ test('ofrece recuperación por flasheo cuando el ping vence y conserva el puerto
   });
 
   await page.getByTestId('connect-usb').click();
-  await expect(page.getByTestId('firmware-screen')).toBeVisible();
+  await expect(page.getByTestId('firmware-screen')).toBeVisible({ timeout: 7000 });
   await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
 
   page.once('dialog', (dialog) => dialog.accept());
