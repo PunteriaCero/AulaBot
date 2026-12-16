@@ -32,6 +32,9 @@ Modelo y revisión concretos de una placa de desarrollo ESP32. Define el orden f
 **Perfil activo del dispositivo**:
 Perfil de placa que identifica el modelo físico de un ESP32 en uso. Puede diferir del perfil objetivo de un proyecto y se compara antes de sincronizarlo.
 
+**Firmware desactualizado**:
+Firmware que no cumple las versiones de firmware o esquema requeridas por la PWA. La incompatibilidad del perfil de placa es un problema distinto y no indica por sí sola que el firmware esté desactualizado.
+
 **Conexión serie**:
 Enlace entre la PWA y la placa ESP32 para enviar comandos y recibir respuestas.
 

@@ -184,7 +184,7 @@ sequenceDiagram
 
 ## Flasheo desde la PWA
 
-El build genera un flasher explícito con las imágenes de firmware versionadas y empaquetadas para uso offline. Verifica los hashes de los artefactos, detecta el chip, solicita confirmación, reporta progreso y permite reintentar manualmente tras guiar al usuario para mantener BOOT. No flashea automáticamente ante incompatibilidad. Usa `eraseAll:false` y no escribe en la región de LittleFS. En C3 y C6 la tabla reservaba demasiado poco espacio para una aplicación con Wi-Fi; se usa una única partición de fábrica para firmware (la actualización es por USB desde la PWA, no OTA), manteniendo intactos los offsets de LittleFS, NVS y coredump para conservar los datos existentes.
+El build genera un flasher explícito con las imágenes de firmware versionadas y empaquetadas para uso offline. Verifica los hashes de los artefactos, detecta el chip, solicita confirmación, reporta progreso y permite reintentar manualmente tras guiar al usuario para mantener BOOT. No flashea automáticamente ante incompatibilidad; la persona usuaria puede iniciar manualmente una actualización o reflashear la versión actual desde la pantalla Firmware. Usa `eraseAll:false` y no escribe en la región de LittleFS. En C3 y C6 la tabla reservaba demasiado poco espacio para una aplicación con Wi-Fi; se usa una única partición de fábrica para firmware (la actualización es por USB desde la PWA, no OTA), manteniendo intactos los offsets de LittleFS, NVS y coredump para conservar los datos existentes.
 
 Después del flasheo la PWA reconecta y verifica versión/esquema. No envía ni inicia el proyecto automáticamente. Si la configuración existente es compatible y habilitada, el firmware la reanuda al arrancar.
 
