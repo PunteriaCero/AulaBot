@@ -10,6 +10,7 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 - Una línea = un mensaje JSON UTF-8 terminado en `\n`. Por USB serie se usa baudrate `115200`; por Wi-Fi local, cada línea se envía en el cuerpo de una solicitud HTTP.
 - La PWA envía **comandos** (`{"cmd": ...}`); el ESP32 responde con una línea `{"ok":true|false, ...}`.
 - El ESP32 puede emitir **eventos** espontáneos (`{"event": ...}`), p. ej. lecturas en streaming.
+- Una respuesta `{"ok":true}` es un **acuse de orden**: confirma que la placa atendió la instrucción, pero no que un efecto físico temporizado haya terminado. `{"ok":false, ...}` comunica que la instrucción no se aceptó; el protocolo no emite una señal separada de fin de efecto.
 - Líneas que no empiezan con `{` son logs de arranque del ESP32 y deben ignorarse.
 - El JSON de una configuración se serializa de forma compacta en UTF-8. `configHash` es SHA-256 de los bytes exactos persistidos en `/config.json`; firmware y PWA deben calcularlo sobre los mismos bytes.
 

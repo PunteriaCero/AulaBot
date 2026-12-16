@@ -85,6 +85,9 @@ Valor actual informado por la placa: una lectura física para sensores o el esta
 **Control manual**:
 Acción directa sobre un actuador mientras las automatizaciones están pausadas. No modifica la configuración del proyecto ni simula el valor de un sensor.
 
+**Acuse de orden**:
+Confirmación de que la placa atendió una instrucción. No representa una medición ni garantiza que un efecto físico temporizado haya terminado.
+
 **Streaming de sensores**:
 Lecturas periódicas que el firmware emite como eventos JSON tanto con las automatizaciones activas como pausadas. Incluye distancia HC-SR04 en cm, DHT11 en °C/%RH y valores ADC crudos.
 

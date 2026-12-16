@@ -1194,6 +1194,10 @@ function connect(t: DeviceTransport): Promise<void> {
       connectionStatus = compatible ? 'connected' : 'outdated';
       flashPort = undefined;
       automationPaused = typeof status.safeMode === 'boolean' ? status.safeMode : undefined;
+      if (status.ok === true && typeof status.safeMode === 'boolean') {
+        pendingComponentCommands.clear();
+        pendingServoAngles.clear();
+      }
       const familyStatus = detectedChipFamily
         ? ` · ${detectedChipFamily} detectado${deviceBoardProfileId ? ` · ${getBoardProfile(deviceBoardProfileId).name}` : ''}`
         : ' · no se pudo detectar la familia; elegi la placa manualmente';
@@ -1366,11 +1370,17 @@ async function refreshAutomationPaused(): Promise<boolean> {
     throw new Error('Conectá primero un ESP32 compatible.');
   }
   const status = await sendToDevice(transport, { cmd: 'get_status' });
-  if (typeof status.safeMode !== 'boolean') {
+  if (status.ok !== true || typeof status.safeMode !== 'boolean') {
     automationPaused = undefined;
     throw new Error('No se pudo verificar el estado de las automatizaciones.');
   }
   automationPaused = status.safeMode;
+  for (const [id, commandState] of pendingComponentCommands) {
+    if (commandState === 'reconnect-required') {
+      pendingComponentCommands.delete(id);
+      pendingServoAngles.delete(id);
+    }
+  }
   return automationPaused;
 }
 
@@ -1609,6 +1619,9 @@ function componentValueText(peripheral: Peripheral, value: unknown, available: b
   return 'Sin lectura';
 }
 
+const pendingComponentCommands = new Map<string, 'waiting' | 'reconnect-required'>();
+const pendingServoAngles = new Map<string, number>();
+
 function componentWidgetsMarkup(project: ProjectRecord): string {
   if (project.config.peripherals.length === 0) return '';
   const canControl = canManuallyControlComponents();
@@ -1618,35 +1631,41 @@ function componentWidgetsMarkup(project: ProjectRecord): string {
       ${project.config.peripherals.map((peripheral) => {
         const value = componentValues[peripheral.id];
         const stateText = componentValueText(peripheral, value, stateAvailable);
+        const commandState = pendingComponentCommands.get(peripheral.id);
+        const canControlComponent = canControl && !commandState;
         const removeButton = `<button class="secondary component-remove" type="button" data-action="remove-component" data-component-id="${peripheral.id}" data-testid="remove-component-${peripheral.id}" aria-label="Quitar ${escapeHtml(peripheral.name)}">Quitar</button>`;
         let control = '';
         if (peripheral.type === 'led') {
           control = stateAvailable && typeof value === 'boolean'
-            ? `<button class="output-state-switch" type="button" role="switch" aria-label="${escapeHtml(peripheral.name)}" aria-checked="${value}" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-component-control="${peripheral.id}" data-value="${!value}" data-testid="led-state-switch-${peripheral.id}" ${canControl ? '' : 'disabled'}>
+            ? `<button class="output-state-switch" type="button" role="switch" aria-label="${escapeHtml(peripheral.name)}" aria-checked="${value}" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-component-control="${peripheral.id}" data-value="${!value}" data-testid="led-state-switch-${peripheral.id}" ${canControlComponent ? '' : 'disabled'}>
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
                 <span>${value ? 'Apagar' : 'Encender'}</span>
               </button>`
             : `<div class="component-widget-actions" data-component-control="${peripheral.id}">
-                <button type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="true" data-testid="led-set-on-${peripheral.id}" ${canControl ? '' : 'disabled'}>Encender</button>
-                <button class="secondary" type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="false" data-testid="led-set-off-${peripheral.id}" ${canControl ? '' : 'disabled'}>Apagar</button>
+                <button type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="true" data-testid="led-set-on-${peripheral.id}" ${canControlComponent ? '' : 'disabled'}>Encender</button>
+                <button class="secondary" type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="false" data-testid="led-set-off-${peripheral.id}" ${canControlComponent ? '' : 'disabled'}>Apagar</button>
               </div>`;
         } else if (peripheral.type === 'servo') {
-          const angle = typeof value === 'number' ? value : 90;
+          const angle = pendingServoAngles.get(peripheral.id) ?? (typeof value === 'number' ? value : 90);
           control = `<label class="component-servo-control">Posición
-              <input type="range" min="0" max="180" step="1" value="${angle}" data-servo-angle="${peripheral.id}" data-testid="servo-angle-${peripheral.id}" aria-label="Posición de ${escapeHtml(peripheral.name)}" ${canControl ? '' : 'disabled'} />
+              <input type="range" min="0" max="180" step="1" value="${angle}" data-servo-angle="${peripheral.id}" data-testid="servo-angle-${peripheral.id}" aria-label="Posición de ${escapeHtml(peripheral.name)}" ${canControlComponent ? '' : 'disabled'} />
               <output data-servo-value="${peripheral.id}">${angle}°</output>
             </label>`;
         } else if (peripheral.type === 'buzzer' || peripheral.type === 'passive_buzzer') {
-          control = `<button type="button" data-action="buzzer-test" data-component-id="${peripheral.id}" data-testid="buzzer-test-${peripheral.id}" ${canControl ? '' : 'disabled'}>Tocar tono breve</button>`;
+          control = `<button type="button" data-action="buzzer-test" data-component-id="${peripheral.id}" data-testid="buzzer-test-${peripheral.id}" ${canControlComponent ? '' : 'disabled'}>Tocar tono breve</button>`;
         }
+        const pendingStatus = commandState
+          ? `<p class="component-widget-pending" data-testid="component-command-pending-${peripheral.id}" role="status">${commandState === 'waiting' ? 'Esperando confirmación del dispositivo…' : 'Sin confirmar; reconectá la placa para volver a probar.'}</p>`
+          : '';
         return `
-          <article class="component-state-widget" data-testid="component-widget-${peripheral.id}">
+          <article class="component-state-widget" data-testid="component-widget-${peripheral.id}" aria-busy="${commandState ? 'true' : 'false'}">
             <header class="component-widget-heading">
               <span><strong>${escapeHtml(peripheral.name)}</strong><small>${componentTitle(peripheral.type as CircuitComponentType)}</small></span>
               ${removeButton}
             </header>
             <p class="component-widget-value" aria-live="polite">Estado: <output data-component-value="${peripheral.id}">${escapeHtml(stateText)}</output></p>
             ${control}
+            ${pendingStatus}
           </article>`;
       }).join('')}
     </div>`;
@@ -4026,7 +4045,8 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'set-actuator-state') {
       const value = button.dataset.value;
       if (value !== 'true' && value !== 'false') throw new Error('El estado solicitado para el LED no es válido.');
-      if (!transport || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
+      const target = transport;
+      if (!target || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
       if (!storageReady) throw new Error('Inicializá el almacenamiento de la placa.');
       if (syncText !== 'Sincronizada') throw new Error('Sincronizá el proyecto con el ESP32.');
       if (automationPaused !== true) throw new Error('Pausá las automatizaciones antes de controlar el LED.');
@@ -4034,25 +4054,37 @@ async function handleAction(button: HTMLElement): Promise<void> {
       const led = currentProject()?.config.peripherals.find((item) => item.id === id && item.type === 'led');
       if (!id || !led) throw new Error('No se encontró el LED que querés controlar.');
       const nextLedState = value === 'true';
-      const response = await sendToDevice(transport, { cmd: 'set_actuator_state', id, value: nextLedState });
-      if (response.ok !== true) throw new Error(`No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`);
-      componentValues = { ...componentValues, [id]: nextLedState };
-      if (currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id === id) {
-        boardLedOn = nextLedState;
-      }
-      runtimeStateAvailable = true;
-      setFeedback(`Estado de ${led.name}: ${nextLedState ? 'encendido' : 'apagado'}.`, 'hint');
+      await runComponentCommand(
+        id,
+        target,
+        () => sendToDevice(target, { cmd: 'set_actuator_state', id, value: nextLedState }),
+        () => {
+          componentValues = { ...componentValues, [id]: nextLedState };
+          if (currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id === id) {
+            boardLedOn = nextLedState;
+          }
+          runtimeStateAvailable = true;
+        },
+        (response) => `No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`,
+        `Estado de ${led.name}: ${nextLedState ? 'encendido' : 'apagado'}.`,
+      );
     } else if (action === 'buzzer-test') {
       const id = button.dataset.componentId;
-      if (!id || !transport || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
+      const target = transport;
+      if (!id || !target || !connected || !compatible) throw new Error('Conectá primero un ESP32 compatible.');
       if (!storageReady || syncText !== 'Sincronizada') throw new Error('Sincronizá el proyecto antes de probar actuadores.');
       if (automationPaused !== true) throw new Error('Pausá las automatizaciones antes de probar actuadores.');
       const buzzer = currentProject()?.config.peripherals.find((item) => item.id === id &&
         (item.type === 'buzzer' || item.type === 'passive_buzzer'));
       if (!buzzer) throw new Error('No se encontró el zumbador que querés probar.');
-      const response = await sendToDevice(transport, { cmd: 'test_actuator', id, value: true });
-      if (response.ok !== true) throw new Error(`No se pudo probar el actuador (${String(response.error ?? 'respuesta_invalida')}).`);
-      setFeedback(`Señal breve enviada a ${buzzer.name}.`, 'hint');
+      await runComponentCommand(
+        id,
+        target,
+        () => sendToDevice(target, { cmd: 'test_actuator', id, value: true }),
+        () => undefined,
+        (response) => `No se pudo probar el actuador (${String(response.error ?? 'respuesta_invalida')}).`,
+        `Señal breve enviada a ${buzzer.name}.`,
+      );
     }
   } catch (error) {
     if (activeDialog === 'profile') {
@@ -4112,57 +4144,93 @@ root.addEventListener('submit', (event) => {
   }
 });
 
-const pendingServoAngles = new Map<string, number>();
-const activeServoCommands = new Set<string>();
-
 async function setServoAngle(id: string, angle: number): Promise<void> {
+  if (pendingComponentCommands.has(id)) return;
+  const project = currentProject();
+  const servo = project?.config.peripherals.find((item) => item.id === id && item.type === 'servo');
+  const target = transport;
+  if (!servo || !target || !canManuallyControlComponents()) {
+    if (connected) setFeedback('El servo solo se puede controlar con el proyecto sincronizado y pausado.', 'error');
+    return;
+  }
+
   pendingServoAngles.set(id, angle);
-  if (activeServoCommands.has(id)) return;
-  activeServoCommands.add(id);
+  let recoveredFromBusy = false;
+  await runComponentCommand(
+    id,
+    target,
+    () => enqueueDeviceOperation(async () => {
+      if (!connected || transport !== target) throw new Error('not_connected');
+      const command = { cmd: 'set_actuator_state', id, value: angle };
+      let response = await sendCommand(target, command);
+      if (response.ok !== true && response.error === 'busy') {
+        const pauseResponse = await sendCommand(target, { cmd: 'safe_mode', enabled: true });
+        if (pauseResponse.ok !== true) {
+          throw new Error(`No se pudo pausar el circuito para recuperar el servo (${String(pauseResponse.error ?? 'respuesta_invalida')}).`);
+        }
+        recoveredFromBusy = true;
+        response = await sendCommand(target, command);
+      }
+      return response;
+    }),
+    () => {
+      if (recoveredFromBusy) automationPaused = true;
+      componentValues = { ...componentValues, [id]: angle };
+      runtimeStateAvailable = true;
+    },
+    (response) => `No se pudo mover el servo (${String(response.error ?? 'respuesta_invalida')}).`,
+    () => recoveredFromBusy ? 'El circuito se pausó para recuperar el control del servo.' : undefined,
+  );
+}
 
+async function runComponentCommand(
+  id: string,
+  target: NonNullable<typeof transport>,
+  request: () => Promise<Record<string, unknown>>,
+  onSuccess: () => void,
+  responseError: (response: Record<string, unknown>) => string,
+  successMessage?: string | (() => string | undefined),
+): Promise<void> {
+  if (pendingComponentCommands.has(id)) return;
+  pendingComponentCommands.set(id, 'waiting');
+  render();
+
+  let keepLockedForReconnect = false;
+  let feedbackMessage: string | undefined;
+  let feedbackKind: 'hint' | 'error' = 'hint';
   try {
-    while (pendingServoAngles.has(id)) {
-      const nextAngle = pendingServoAngles.get(id)!;
-      pendingServoAngles.delete(id);
-      const project = currentProject();
-      const servo = project?.config.peripherals.find((item) => item.id === id && item.type === 'servo');
-      const target = transport;
-      if (!servo || !target || !canManuallyControlComponents()) {
-        if (connected) setFeedback('El servo solo se puede controlar con el proyecto sincronizado y pausado.', 'error');
-        break;
-      }
-
+    const response = await request();
+    if (response.ok !== true) throw new Error(responseError(response));
+    onSuccess();
+    feedbackMessage = typeof successMessage === 'function' ? successMessage() : successMessage;
+  } catch (error) {
+    if (errorText(error) === 'timeout') {
       try {
-        const command = { cmd: 'set_actuator_state', id, value: nextAngle };
-        const { response, recoveredFromBusy } = await enqueueDeviceOperation(async () => {
-          if (!connected || transport !== target) throw new Error('not_connected');
-          let result = await sendCommand(target, command);
-          let recoveredFromBusy = false;
-          if (result.ok !== true && result.error === 'busy') {
-            const pauseResponse = await sendCommand(target, { cmd: 'safe_mode', enabled: true });
-            if (pauseResponse.ok !== true) {
-              throw new Error(`No se pudo pausar el circuito para recuperar el servo (${String(pauseResponse.error ?? 'respuesta_invalida')}).`);
-            }
-            recoveredFromBusy = true;
-            result = await sendCommand(target, command);
-          }
-          return { response: result, recoveredFromBusy };
-        });
-        if (recoveredFromBusy) automationPaused = true;
-        if (response.ok !== true) {
-          throw new Error(`No se pudo mover el servo (${String(response.error ?? 'respuesta_invalida')}).`);
+        if (!connected || transport !== target) throw new Error('not_connected');
+        const status = await sendToDevice(target, { cmd: 'get_status' });
+        if (status.ok !== true || typeof status.safeMode !== 'boolean') {
+          throw new Error('No se pudo confirmar el estado de la placa después del timeout.');
         }
-        componentValues = { ...componentValues, [id]: nextAngle };
-        runtimeStateAvailable = true;
-        if (recoveredFromBusy) setFeedback('El circuito se pausó para recuperar el control del servo.', 'hint');
-      } catch (error) {
-        if (connected && transport === target && !pendingServoAngles.has(id)) {
-          setFeedback(errorText(error), 'error');
-        }
+        automationPaused = status.safeMode;
+        feedbackMessage = 'La orden agotó el tiempo de espera; la placa respondió al consultar su estado y el control se reactivó.';
+      } catch (recoveryError) {
+        keepLockedForReconnect = true;
+        recordDiagnosticError(recoveryError, 'component-command-status-recovery');
+        feedbackMessage = 'La orden agotó el tiempo de espera y no se pudo confirmar el estado. Reconectá la placa para volver a probar.';
       }
+    } else {
+      feedbackMessage = errorText(error);
     }
+    feedbackKind = 'error';
   } finally {
-    activeServoCommands.delete(id);
+    if (keepLockedForReconnect) {
+      pendingComponentCommands.set(id, 'reconnect-required');
+    } else {
+      pendingComponentCommands.delete(id);
+      pendingServoAngles.delete(id);
+    }
+    if (feedbackMessage) setFeedback(feedbackMessage, feedbackKind);
+    else render();
   }
 }
 
@@ -4215,7 +4283,6 @@ root.addEventListener('input', (event) => {
     const stateOutput = [...root!.querySelectorAll<HTMLOutputElement>('[data-component-value]')]
       .find((output) => output.dataset.componentValue === id);
     if (stateOutput) stateOutput.textContent = `Ángulo ${angle}°`;
-    void setServoAngle(id, angle);
     return;
   }
   if (activeScreen !== 'teacher' || !teacherPlanDraft) return;
@@ -4238,6 +4305,15 @@ root.addEventListener('focusout', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement) || !target.matches('[data-servo-angle]')) return;
   if (activeScreen === 'project' && tab === 'circuit') refreshVisibleCircuitRuntime();
+});
+
+root.addEventListener('change', (event) => {
+  const target = event.target;
+  if (!(target instanceof HTMLInputElement) || !target.matches('[data-servo-angle]')) return;
+  const id = target.dataset.servoAngle;
+  const angle = Number(target.value);
+  if (!id || !Number.isInteger(angle) || angle < 0 || angle > 180) return;
+  void setServoAngle(id, angle);
 });
 
 root.addEventListener('change', (event) => {

@@ -34,12 +34,30 @@ async function connectTestBoard(
     w.__aulabot.getControlClaimCount = () => controlClaimCount;
     let servoBusyReturned = false;
     let runtimeReadsFailing = failRuntimeReads;
+    const manualCommandResponses = new Map<string, string | null>();
+    const manualCommandDelays = new Map<string, number>();
     w.__aulabot.setButtonPressed = device.setButtonPressed;
     w.__aulabot.setRuntimeReadsFailing = (fail: boolean) => {
       runtimeReadsFailing = fail;
     };
-    const transport = new w.__aulabot.VirtualSerialTransport(async (line: string) => {
+    const commandKey = (cmd: string, id = '') => `${cmd}:${id}`;
+    w.__aulabot.setManualCommandResponse = (cmd: string, id: string, response: string | null | undefined) => {
+      const key = commandKey(cmd, id);
+      if (response === undefined) manualCommandResponses.delete(key);
+      else manualCommandResponses.set(key, response);
+    };
+    w.__aulabot.setManualCommandDelay = (cmd: string, id: string, delayMs: number) => {
+      const key = commandKey(cmd, id);
+      if (delayMs <= 0) manualCommandDelays.delete(key);
+      else manualCommandDelays.set(key, delayMs);
+    };
+    const createTransport = () => new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
+      const key = commandKey(request.cmd, request.id);
+      if (manualCommandResponses.has(key)) return manualCommandResponses.get(key);
+      if (manualCommandDelays.has(key)) {
+        await new Promise((resolve) => setTimeout(resolve, manualCommandDelays.get(key)));
+      }
       if (request.cmd === 'claim_control') controlClaimCount += 1;
       if (request.cmd === 'set_actuator_state' && request.id === 'servo') {
         servoWriteValues.push(request.value);
@@ -69,6 +87,11 @@ async function connectTestBoard(
       }
       return device(line);
     });
+    let transport = createTransport();
+    w.__aulabot.reconnectVirtual = async () => {
+      transport = createTransport();
+      await w.__aulabot.useVirtual(transport);
+    };
     w.__aulabot.getServoWriteValues = () => [...servoWriteValues];
     w.__aulabot.unplugVirtual = () => transport.unplug();
     w.__aulabot.emitTestSensorEvent = (values: Record<string, unknown>) =>
@@ -1120,6 +1143,7 @@ test('lee sensores y permite controlar actuadores en pausa', async ({ page }) =>
   await servoSlider.evaluate((element: HTMLInputElement) => {
     element.value = '135';
     element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect(page.getByTestId('component-widget-servo')).toContainText('Ángulo 135°');
   const servoPinPicker = page.getByTestId('mobile-pin-picker-servo-signal');
@@ -1184,6 +1208,7 @@ test('descarga diagnósticos tras un error e incluye comunicación reciente', as
   await servoSlider.evaluate((element: HTMLInputElement) => {
     element.value = '135';
     element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect(page.getByText('No se pudo mover el servo (busy).')).toBeVisible();
   await expect(page.getByTestId('download-diagnostics')).toHaveCount(0);
@@ -1236,18 +1261,18 @@ test('recupera el control del servo cuando el firmware responde busy', async ({ 
       element.value = value;
       element.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect(page.getByText('El circuito se pausó para recuperar el control del servo.')).toBeVisible();
   await page.getByTestId('communication-history').click();
   const history = page.getByTestId('history-dialog');
   await expect(history).toContainText('"error":"busy"');
   await expect(history).toContainText('"cmd":"safe_mode","enabled":true');
-  await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":135');
   await expect(history).toContainText('"cmd":"set_actuator_state","id":"servo","value":150');
   await expect(history).toContainText('"ok":true');
 });
 
-test('agrupa cambios rápidos del servo y conserva la última posición solicitada', async ({ page }) => {
+test('envía el ángulo final del servo al completar el arrastre', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
   await connectTestBoard(page, false, undefined, false, false, false, 0, 350);
@@ -1263,10 +1288,11 @@ test('agrupa cambios rápidos del servo y conserva la última posición solicita
       element.value = value;
       element.dispatchEvent(new Event('input', { bubbles: true }));
     }
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect.poll(
     () => page.evaluate(() => (window as any).__aulabot.getServoWriteValues()),
-  ).toEqual([100, 175]);
+  ).toEqual([175]);
 });
 
 test('descarta sondeos en cola después de perder la conexión', async ({ page }) => {
@@ -1283,6 +1309,7 @@ test('descarta sondeos en cola después de perder la conexión', async ({ page }
   await page.getByTestId('servo-angle-servo').evaluate((element: HTMLInputElement) => {
     element.value = '120';
     element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
     setTimeout(() => (window as any).__aulabot.unplugVirtual(), 500);
   });
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
@@ -1305,11 +1332,13 @@ test('la cola serie sigue operativa después de una respuesta busy aislada', asy
   await slider.evaluate((element: HTMLInputElement) => {
     element.value = '135';
     element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   });
   await expect(page.getByText('El circuito se pausó para recuperar el control del servo.')).toBeVisible();
   await slider.evaluate((element: HTMLInputElement) => {
     element.value = '150';
     element.dispatchEvent(new Event('input', { bubbles: true }));
+    element.dispatchEvent(new Event('change', { bubbles: true }));
   });
 
   await page.getByTestId('communication-history').click();
@@ -1334,6 +1363,81 @@ test('permite fijar el LED con acciones explícitas cuando no hay lectura en viv
   await expect(page.getByText('Estado de LED: encendido.')).toBeVisible();
   await page.getByTestId('communication-history').click();
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"set_actuator_state"');
+});
+
+test('bloquea solo el widget de la orden y libera también las respuestas rechazadas', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Widgets independientes'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  await page.getByRole('button', { name: '＋ Zumbador pasivo', exact: true }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const ledSwitch = page.getByTestId('led-state-switch-led');
+  const buzzerButton = page.getByTestId('buzzer-test-buzzer');
+  await page.evaluate(() => {
+    (window as any).__aulabot.setManualCommandDelay('set_actuator_state', 'led', 350);
+  });
+  await ledSwitch.click();
+  await expect(ledSwitch).toBeDisabled();
+  await expect(page.getByTestId('component-command-pending-led')).toContainText('Esperando confirmación');
+  await expect(buzzerButton).toBeEnabled();
+  await expect(ledSwitch).toBeEnabled();
+
+  await page.evaluate(() => {
+    (window as any).__aulabot.setManualCommandResponse(
+      'set_actuator_state',
+      'led',
+      '{"ok":false,"error":"test_rejected"}',
+    );
+  });
+  await ledSwitch.click();
+  await expect(page.getByText('No se pudo controlar el LED (test_rejected).')).toBeVisible();
+  await expect(ledSwitch).toBeEnabled();
+  await expect(page.getByTestId('component-command-pending-led')).toHaveCount(0);
+});
+
+test('recupera el widget tras timeout solo con estado confirmado o reconexión', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Recuperación de orden'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const ledSwitch = page.getByTestId('led-state-switch-led');
+  await page.evaluate(() => {
+    (window as any).__aulabot.setManualCommandResponse('set_actuator_state', 'led', null);
+  });
+  await ledSwitch.click();
+  await expect(ledSwitch).toBeDisabled();
+  await expect(page.getByText(/La orden agotó el tiempo de espera/)).toBeVisible({ timeout: 8000 });
+  await expect(ledSwitch).toBeEnabled();
+  await expect(page.getByTestId('component-command-pending-led')).toHaveCount(0);
+
+  await page.evaluate(() => {
+    (window as any).__aulabot.setManualCommandResponse('set_actuator_state', 'led', null);
+    (window as any).__aulabot.setManualCommandResponse('get_status', '', null);
+  });
+  await ledSwitch.click();
+  await expect(page.getByText(/Reconectá la placa para volver a probar/)).toBeVisible({ timeout: 8000 });
+  await expect(ledSwitch).toBeDisabled();
+
+  await page.evaluate(() => (window as any).__aulabot.unplugVirtual());
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Desconectado');
+  await page.evaluate(async () => {
+    (window as any).__aulabot.setManualCommandResponse('set_actuator_state', 'led', undefined);
+    (window as any).__aulabot.setManualCommandResponse('get_status', '', undefined);
+    await (window as any).__aulabot.reconnectVirtual();
+  });
+  await expect(page.getByTestId('component-command-pending-led')).toHaveCount(0);
 });
 
 test('recupera almacenamiento no disponible desde la pantalla Firmware', async ({ page }) => {
