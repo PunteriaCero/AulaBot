@@ -79,3 +79,9 @@ Notación textual para describir una melodía mediante notas, pausas, octavas y 
 
 **Fuente externa compartida**:
 Alimentación de 5 V/2 A usada por las cargas que no deben alimentarse desde los GPIO. Todas las masas deben unirse; la capacidad se dimensiona por la suma de corrientes máximas de los componentes.
+
+**Modo de autoría**:
+Forma de crear o editar una automatización: formulario, bloques visuales o JSON. El modo no cambia el significado de la regla.
+
+**Borrador JSON de automatización**:
+Texto temporal de una automatización mientras se edita en JSON. Solo una regla válida actualiza la configuración del proyecto y puede enviarse a la placa.

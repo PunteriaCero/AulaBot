@@ -531,6 +531,56 @@ test('ofrece una receta simple solo cuando se elige y conserva el editor avanzad
   await expect(page.locator('[data-testid^="automation-card-"]')).toHaveCount(1);
 });
 
+test('edita reglas con Blockly y JSON sin sincronizar borradores inválidos', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Edición visual'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
+  await page.getByTestId('create-simple-automation').click();
+  await page.getByText('Editar opciones avanzadas de esta regla').click();
+
+  await page.getByRole('button', { name: 'Bloques', exact: true }).click();
+  const blockWorkspace = page.getByTestId('automation-blocks-regla_1');
+  await expect(blockWorkspace.locator('.blocklySvg')).toBeVisible();
+  await blockWorkspace.locator('.blocklyText').filter({ hasText: 'Botón alterna LED' }).click();
+  const blockTextInput = page.locator('input.blocklyHtmlInput');
+  await expect(blockTextInput).toBeVisible();
+  await blockTextInput.fill('Regla desde bloques');
+  await blockTextInput.press('Enter');
+  await page.getByRole('button', { name: 'Código JSON', exact: true }).click();
+  const jsonEditor = page.locator('[data-testid="automation-json-regla_1"] .cm-content');
+  await expect(jsonEditor).toBeVisible();
+  await expect(jsonEditor).toContainText('Regla desde bloques');
+  await jsonEditor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.type('x');
+  await expect(page.getByRole('alert')).toContainText('JSON inválido');
+  await expect.poll(() => page.evaluate(() => {
+    const drafts = JSON.parse(localStorage.getItem('aulabot.automation-code-drafts.v1') ?? '{}');
+    return Object.values(drafts).some((draft) =>
+      typeof draft === 'string' && draft.includes('Regla desde bloques') && draft.endsWith('x'));
+  })).toBe(true);
+  await page.getByRole('button', { name: 'Bloques', exact: true }).click();
+  await expect(page.getByText('Corregí el JSON antes de cambiar a bloques')).toBeVisible();
+  await expect(jsonEditor).toBeVisible();
+  await page.getByRole('button', { name: 'Circuito', exact: true }).click();
+  await expect(page.getByTestId('project-sync')).toBeDisabled();
+
+  await page.getByRole('button', { name: 'Automatizaciones', exact: true }).click();
+  const restoredEditor = page.locator('[data-testid="automation-json-regla_1"] .cm-content');
+  await expect(restoredEditor).toBeVisible();
+  await expect(restoredEditor).toContainText('Regla desde bloques');
+  await restoredEditor.click();
+  await page.keyboard.press('Control+End');
+  await page.keyboard.press('Backspace');
+  await expect(page.getByText('JSON válido. Los cambios se guardan en el borrador local.')).toBeVisible();
+  await page.getByRole('button', { name: 'Circuito', exact: true }).click();
+  await expect(page.getByTestId('project-sync')).toBeEnabled();
+});
+
 test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de iniciar', async ({ page }) => {
   await page.goto('/');
   await openTool(page);

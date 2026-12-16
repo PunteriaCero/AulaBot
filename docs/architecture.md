@@ -5,8 +5,9 @@ Este documento describe la arquitectura implementada para el MVP y distingue sus
 ## Objetivos y límites
 
 - La PWA es la interfaz educativa, guía el montaje y coordina las operaciones con la placa.
+- La interfaz se monta en React. `LegacyMarkup` conserva las vistas existentes con sus actualizaciones imperativas mientras se migran por componentes; los editores de automatización nuevos son componentes React.
 - El ESP32 no sirve páginas web: ejecuta el firmware único y la configuración almacenada en `/config.json` (LittleFS).
-- Formulario, bloques y código editan el mismo modelo `Config`; no hay tres formatos de automatización.
+- Formulario, Blockly y JSON editan el mismo modelo `Config`; no hay tres formatos de automatización.
 - La configuración se valida en la PWA y en el firmware antes de aplicarse.
 - Toda comunicación serie de la PWA pasa por `SerialTransport`; la aplicación usa Web Serial y las pruebas automatizadas inyectan un transporte virtual.
 - La PWA mantiene una biblioteca local de proyectos, incluyendo borradores incompletos; enviar a la placa no modifica el proyecto local.
@@ -23,16 +24,18 @@ El diagrama muestra los componentes actuales y los previstos. Los nodos con **(o
 ```mermaid
 flowchart LR
     subgraph Browser["Navegador del alumno"]
-        UI["PWA: biblioteca y flujo guiado"]
+        UI["PWA: React root y flujo guiado"]
         STORE["Biblioteca local: proyectos y borradores"]
         PERIPH["Tablero visual de circuito botón/LED"]
-        EDITORS["Formulario MVP; bloques/código después"]
+        EDITORS["Formulario + Blockly + CodeMirror JSON"]
+        LEGACY["LegacyMarkup: vistas en migración"]
         APP["Casos de uso: validar, probar, sincronizar e iniciar"]
         SCHEMA["packages/schema: Config, validateConfig y checkPin"]
         TRANSPORT["SerialTransport"]
         USB["WebSerialTransport (USB real)"]
         FLASH["Flasher PWA + imágenes offline"]
         UI --> APP
+        UI --> LEGACY
         UI --> STORE
         STORE --> SCHEMA
         PERIPH --> APP
@@ -71,9 +74,10 @@ flowchart LR
 
 | Componente | Responsabilidad |
 |---|---|
-| PWA | Presentar el flujo en pasos, explicar el cableado, gestionar proyectos y mostrar estado y errores comprensibles. |
+| PWA y React | Presentar el flujo en pasos, explicar el cableado, gestionar proyectos y mostrar estado y errores comprensibles. `LegacyMarkup` monta las vistas HTML existentes dentro del ciclo de vida de React sin alterar sus actualizaciones imperativas. |
 | Biblioteca local | Guardar automáticamente proyectos completos e incompletos, importarlos y exportarlos sin una nube. |
-| Editores | El tablero visual configura periféricos; el formulario implementa la regla MVP. Bloques y código posteriores modificarán el mismo `Config`. |
+| Editores | El tablero visual configura periféricos. Cada automatización se edita con formulario, Blockly o JSON (CodeMirror 6) y modifica el mismo `Config`. |
+| Borradores de autoría | El JSON en edición se conserva localmente, separado de los proyectos; solo una regla válida actualiza `Config`, y el envío se bloquea mientras haya un borrador inválido. |
 | `packages/schema` | Definir tipos y validaciones compartidas para configuración, referencias, límites y pines. |
 | `SerialTransport` | Abstraer la lectura y escritura de líneas para Web Serial y permitir que las pruebas automatizadas inyecten un transporte. |
 | `WebSerialTransport` | Conectar con el puerto USB autorizado por el usuario desde un navegador compatible. |
@@ -84,7 +88,9 @@ flowchart LR
 
 ## Configuración y editores
 
-`Config` es el modelo compartido entre la interfaz y el firmware. Contiene la información del dispositivo, la lista de periféricos con sus pines y parámetros, y las automatizaciones. `authoringMode` identifica el editor con el que se creó o reabrió una regla; no cambia su significado ni su estructura.
+`Config` es el modelo compartido entre la interfaz y el firmware. Contiene la información del dispositivo, la lista de periféricos con sus pines y parámetros, y las automatizaciones. `authoringMode` conserva el editor elegido para cada regla; no cambia su significado ni su estructura.
+
+Blockly serializa las construcciones del esquema actual: disparadores `reading_changed`, comparaciones y estado, condiciones AND, acciones ordenadas, RTTTL y esperas. El editor JSON modifica solo una automatización. Valida primero su estructura y luego el `Config` completo con el perfil de placa del proyecto. Los borradores inválidos se guardan en `localStorage` aparte del proyecto; no reemplazan la última configuración válida ni se incluyen en importaciones o exportaciones.
 
 ```mermaid
 flowchart TB
@@ -233,6 +239,7 @@ sequenceDiagram
 | Capacidad | Estado |
 |---|---|
 | PWA con conexión USB por Web Serial | Implementada; uso físico requiere prueba HIL |
+| React root con compatibilidad de vistas | Implementado; `LegacyMarkup` conserva las vistas y actualizaciones imperativas existentes durante su migración a componentes |
 | Biblioteca local, borradores, importación/exportación | Implementadas; guardado persistente en el navegador |
 | Tablero visual con arrastre, conexiones GPIO y validación de pines | Implementado para botón y LED |
 | Estado visual en vivo de botón y LED | Implementado mediante `get_runtime_state` por serie |
@@ -243,7 +250,7 @@ sequenceDiagram
 | Inicio/pausa, antirrebote y ejecución autónoma | Implementados; pruebas nativas y build ESP32 |
 | Flasheo web con imágenes offline y preservación de LittleFS | Implementado; validación en placa física pendiente |
 | E2E del recorrido educativo y sincronización | Implementadas; no sustituyen prueba HIL |
-| Editores de bloques y código | Posteriores al MVP |
+| Editor de automatizaciones en Blockly y JSON | Implementados por regla; validan el modelo compartido y protegen los borradores inválidos |
 
 ## Referencias
 

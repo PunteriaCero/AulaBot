@@ -37,6 +37,20 @@ button.ghost:hover { background: #edf3f4; }
 button.danger { color: #9c3d2c; background: #fff0eb; }
 button.primary { background: var(--teal); }
 button.primary:hover { background: var(--teal-dark); }
+.automation-editor { display: grid; gap: 14px; margin-top: 16px; }
+.editor-mode-tabs { display: flex; flex-wrap: wrap; gap: 8px; }
+.editor-mode-tabs button[aria-pressed="true"] { outline: 2px solid var(--teal); outline-offset: 1px; }
+.json-editor, .blockly-editor { display: grid; gap: 10px; }
+.json-editor > p, .blockly-editor > p { margin: 0; color: var(--muted); }
+.json-editor .cm-editor { border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: .9rem; }
+.json-editor .cm-editor.cm-focused { outline: 3px solid rgba(12, 139, 131, .17); border-color: var(--teal); }
+.json-editor .cm-scroller { overflow: auto; }
+.blockly-workspace { width: 100%; height: 480px; min-height: 360px; overflow: hidden; border: 1px solid var(--line); border-radius: 12px; background: #fff; }
+.blockly-workspace .blocklySvg { background: #fff; }
+.blockly-workspace .blocklyMainBackground { stroke: none; }
+.automation-editor .feedback { margin: 0; }
+.automation-editor .feedback.error { color: #a63c2b; }
+.automation-editor .feedback.hint { color: var(--teal-dark); }
 input {
   width: 100%;
   border: 1px solid var(--line);

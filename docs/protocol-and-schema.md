@@ -3,7 +3,7 @@
 Fuente de verdad para el esquema `config.json` y el protocolo por línea (Serial/WLAN).
 Los tipos TypeScript equivalentes viven en `packages/schema`.
 
-> **Estado:** el firmware admite múltiples periféricos (hasta 20), sensores analógicos, HC-SR04 y DHT11, además de LED, zumbador pasivo y servo SG90. `config.json` sigue siendo el contrato común. La PWA ofrece una receta opcional botón → alternar LED y un editor para configurar varias automatizaciones con condiciones y acciones; el firmware ejecuta las reglas válidas del mismo `config.json`. `i2c_display` se conserva por compatibilidad de esquema, pero no se ejecuta en esta fase.
+> **Estado:** el firmware admite múltiples periféricos (hasta 20), sensores analógicos, HC-SR04 y DHT11, además de LED, zumbador pasivo y servo SG90. `config.json` sigue siendo el contrato común. La PWA ofrece una receta opcional botón → alternar LED y permite editar cada automatización en formulario, Blockly o JSON; los tres modos modifican y validan el mismo `Config`. El texto JSON inválido es un borrador local separado del protocolo y bloquea la sincronización. `i2c_display` se conserva por compatibilidad de esquema, pero no se ejecuta en esta fase.
 
 ## Transporte
 
@@ -84,7 +84,8 @@ En `reading_changed`, `value` puede ser numérico o booleano; para botones se us
 
 - `peripherals[].type`: `button`, `led`, `passive_buzzer`/`buzzer`, `servo`, `ultrasonic`, `potentiometer`, `photoresistor`, `dht11`/`dht`. `i2c_display` se acepta para preservar proyectos previos, pero aún no es ejecutable.
 - `role`: `sensor` | `actuator`. `id` es estable; `name` es lo que ve el alumno.
-- `authoringMode`: `form` | `blocks` | `code` es metadato de compatibilidad; la interfaz de automatizaciones utiliza formularios por componente.
+- `authoringMode`: `form` | `blocks` | `code` conserva el modo de edición seleccionado para reabrir la automatización. No modifica la semántica ni el formato de la regla; los tres modos producen el mismo objeto validado por `packages/schema`.
+- Los borradores JSON que aún no son válidos no forman parte del `Config`, no se envían al dispositivo ni se incluyen al importar o exportar proyectos.
 - Triggers y condiciones solo pueden leer sensores del proyecto. Las lecturas DHT se seleccionan con `sourceField:"temperatureC"` o `"humidityPct"`; las comparaciones de botón son booleanas y solo admiten igual/distinto. Las condiciones se combinan con AND.
 - Acciones compatibles: `set_led`/`toggle_led` sobre LED, `set_servo` sobre servo, `set_buzzer` sobre zumbador activo, `play_melody` sobre zumbador pasivo y `delay` (0–60.000 ms). Los objetivos deben ser del tipo indicado. `set_buzzer` limita la duración a 50–5000 ms.
 - `play_melody` usa una cadena RTTTL; se limita a 512 caracteres, 64 notas y 10 segundos de duración total. `delay` y la reproducción de notas se planifican sin bloquear el muestreo ni otras reglas.

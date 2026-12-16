@@ -21,7 +21,11 @@ import {
   type Config,
   type Peripheral,
 } from '@aulabot/schema';
+import { createElement } from 'react';
+import { flushSync } from 'react-dom';
+import { createRoot, type Root } from 'react-dom/client';
 import './styles.css';
+import { LegacyMarkup } from './app/LegacyMarkup';
 import { registerSW } from 'virtual:pwa-register';
 import { FrontendUpdateNotice, registerFrontendUpdates } from './frontendUpdate';
 import {
@@ -72,9 +76,104 @@ import {
   type TeacherPlanSequence,
 } from './teacher/TeacherPlanStore';
 import { initializeApplicationInsights } from './telemetry';
+import { AutomationEditor, canRepresentAutomation } from './automation/AutomationEditor';
 
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
+const reactRoot = createRoot(root);
+const automationEditorRoots = new Map<string, Root>();
+const invalidAutomationDrafts = new Map<string, string>();
+let lastRenderedLocation = '';
+
+function automationDraftKey(projectId: string, automationId: string): string {
+  return `${projectId}:${automationId}`;
+}
+
+function invalidAutomationDraftFor(project: ProjectRecord): string | undefined {
+  return project.config.automations
+    .map((automation) => invalidAutomationDrafts.get(automationDraftKey(project.projectId, automation.id)))
+    .find((message): message is string => Boolean(message));
+}
+
+function setAutomationDraftValidity(projectId: string, automationId: string, message: string | undefined): void {
+  const key = automationDraftKey(projectId, automationId);
+  if (message) invalidAutomationDrafts.set(key, message);
+  else invalidAutomationDrafts.delete(key);
+  const activeProject = currentProject();
+  if (activeProject?.projectId !== projectId) return;
+  const projectHasInvalidDraft = Boolean(invalidAutomationDraftFor(activeProject));
+  root!.querySelectorAll<HTMLButtonElement>('[data-action="send-config"]').forEach((button) => {
+    button.disabled = projectHasInvalidDraft || button.dataset.configBlocked === 'true';
+  });
+}
+
+function renderReactMarkup(markup: string): void {
+  const nextLocation = `${activeScreen}:${tab}:${currentProjectId ?? ''}`;
+  const openDetails = lastRenderedLocation === nextLocation
+    ? new Set(Array.from(root!.querySelectorAll('details'))
+      .flatMap((detail, index) => detail.open ? [index] : []))
+    : new Set<number>();
+  for (const editorRoot of automationEditorRoots.values()) editorRoot.unmount();
+  automationEditorRoots.clear();
+  flushSync(() => {
+    reactRoot.render(createElement(LegacyMarkup, { container: root!, markup }));
+  });
+  root!.querySelectorAll('details').forEach((detail, index) => {
+    detail.open = openDetails.has(index);
+  });
+  lastRenderedLocation = nextLocation;
+  const project = currentProject();
+  root!.querySelectorAll<HTMLButtonElement>('[data-action="send-config"]').forEach((button) => {
+    button.dataset.configBlocked = String(button.disabled && (!project || !invalidAutomationDraftFor(project)));
+  });
+
+  if (!project || activeScreen !== 'project' || tab !== 'automation') return;
+  root!.querySelectorAll<HTMLElement>('[data-react-automation-editor]').forEach((host) => {
+    const index = Number(host.dataset.reactAutomationEditor);
+    const automation = project.config.automations[index];
+    if (!automation || automation.authoringMode === 'form') return;
+    const cacheKey = automationDraftKey(project.projectId, automation.id);
+    const editorRoot = createRoot(host);
+    automationEditorRoots.set(cacheKey, editorRoot);
+    editorRoot.render(createElement(AutomationEditor, {
+      cacheKey,
+      automation,
+      config: project.config,
+      boardProfileId: project.boardProfileId,
+      onChange: (nextAutomation) => {
+        const latestProject = store.get(project.projectId);
+        const latestIndex = latestProject?.config.automations.findIndex((item) => item.id === automation.id) ?? -1;
+        if (!latestProject || latestIndex < 0) throw new Error('La regla que querés editar ya no existe.');
+        const automations = [...latestProject.config.automations];
+        automations[latestIndex] = nextAutomation;
+        updateProject(latestProject, { ...latestProject.config, automations });
+      },
+      onModeChange: (mode) => {
+        try {
+          const latestProject = store.get(project.projectId);
+          const latestIndex = latestProject?.config.automations.findIndex((item) => item.id === automation.id) ?? -1;
+          const latestAutomation = latestProject?.config.automations[latestIndex];
+          if (!latestProject || !latestAutomation) throw new Error('La regla que querés editar ya no existe.');
+          if (mode === 'blocks') {
+            const draftMessage = invalidAutomationDrafts.get(cacheKey);
+            if (draftMessage) throw new Error(`Corregí el JSON antes de cambiar a bloques: ${draftMessage}`);
+            if (!canRepresentAutomation(latestAutomation)) {
+              throw new Error('Esta regla usa elementos que Blockly no puede representar; el contenido se conservó.');
+            }
+          }
+          const automations = [...latestProject.config.automations];
+          automations[latestIndex] = { ...latestAutomation, authoringMode: mode };
+          updateProject(latestProject, { ...latestProject.config, automations });
+          render();
+        } catch (error) {
+          setFeedback(errorText(error), 'error');
+        }
+      },
+      onDraftValidityChange: (message) =>
+        setAutomationDraftValidity(project.projectId, automation.id, message),
+    }));
+  });
+}
 
 const CURRENT_FIRMWARE_VERSION = '0.0.6';
 const CURRENT_APP_VERSION = '0.0.1';
@@ -501,6 +600,11 @@ function configValidationMessage(
   config: Config,
   boardProfileId: BoardProfileId = DEFAULT_BOARD_PROFILE_ID,
 ): string {
+  const project = currentProject();
+  if (project) {
+    const invalidDraft = invalidAutomationDraftFor(project);
+    if (invalidDraft) return `Corregí el borrador JSON antes de continuar: ${invalidDraft}`;
+  }
   const validation = validateConfig(config, boardProfileId);
   if (!validation.ok) return validation.issues.map((issue) => `${issue.path}: ${issue.message}`).join('; ');
   if (validation.config.peripherals.some((item) => item.type === 'i2c_display')) {
@@ -1578,6 +1682,14 @@ function automationMarkup(project: ProjectRecord): string {
             <label><span><input type="checkbox" data-automation-field="enabled" data-rule-index="${ruleIndex}" ${automation.enabled ? 'checked' : ''} /> Activada</span></label>
             <button class="secondary component-remove" type="button" data-action="remove-automation" data-rule-index="${ruleIndex}" aria-label="Quitar regla ${ruleIndex + 1}">Quitar regla</button>
           </header>
+          ${automation.authoringMode === 'form' ? `
+          <nav class="editor-mode-tabs" aria-label="Modo de edición">
+            <button type="button" class="secondary" data-action="set-automation-mode" data-rule-index="${ruleIndex}" data-mode="form" aria-pressed="true">Formulario</button>
+            <button type="button" class="secondary" data-action="set-automation-mode" data-rule-index="${ruleIndex}" data-mode="blocks" aria-pressed="false">Bloques</button>
+            <button type="button" class="secondary" data-action="set-automation-mode" data-rule-index="${ruleIndex}" data-mode="code" aria-pressed="false">Código JSON</button>
+          </nav>
+          ` : ''}
+          ${automation.authoringMode === 'form' ? `
           <div class="rule-part automation-trigger">
             <span class="eyebrow">CUANDO</span>
             <label>Sensor
@@ -1607,6 +1719,7 @@ function automationMarkup(project: ProjectRecord): string {
                 .map((type) => `<button class="secondary" type="button" data-action="add-rule-action" data-rule-index="${ruleIndex}" data-action-type="${type}">Agregar ${type === 'set_led' ? 'acción LED' : type === 'toggle_led' ? 'alternar LED' : type === 'set_servo' ? 'movimiento de servo' : type === 'set_buzzer' ? 'zumbador activo' : type === 'play_melody' ? 'melodía RTTTL' : 'espera'}</button>`).join('')}
             </div>
           </div>
+          ` : `<div class="automation-editor-host" data-react-automation-editor="${ruleIndex}"></div>`}
         </article>`;
       }).join('')}
     </div>
@@ -2469,7 +2582,7 @@ function render(): void {
     projects = store.list();
   } catch (error) {
     recordDiagnosticError(error, 'project-library', false);
-    root!.innerHTML = `<main class="shell"><h1>AulaBot</h1><div class="error">No se pudo leer la biblioteca local: ${escapeHtml(errorText(error))}</div><div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div></main>`;
+    renderReactMarkup(`<main class="shell"><h1>AulaBot</h1><div class="error">No se pudo leer la biblioteca local: ${escapeHtml(errorText(error))}</div><div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div></main>`);
     return;
   }
 
@@ -2506,7 +2619,7 @@ function render(): void {
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M2.5 8.8a15 15 0 0 1 19 0M5.7 12a10 10 0 0 1 12.6 0m-9.4 3.2a5 5 0 0 1 6.2 0M12 19h.01"/></svg>
         <span class="icon-button-label">Wi-Fi</span>
       </button>`;
-  root!.innerHTML = `
+  const markup = `
     <main class="shell">
       <header class="topbar">
         <a class="brand brand-link" href="/" data-action="show-landing" data-testid="brand-home" aria-label="AulaBot, inicio"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></a>
@@ -2552,6 +2665,7 @@ function render(): void {
         ${clarityProjectId ? '<button class="ghost clarity-settings-button" data-action="open-clarity-consent">Privacidad y analítica</button>' : ''}
       </p>
     </main>`;
+  renderReactMarkup(markup);
   const dialog = root!.querySelector<HTMLDialogElement>('dialog.app-dialog');
   if (dialog && !dialog.open) dialog.showModal();
   refreshSensorPolling();
@@ -3225,6 +3339,22 @@ async function handleAction(button: HTMLElement): Promise<void> {
         automations: project.config.automations.filter((_, index) => index !== ruleIndex),
       });
       render();
+    } else if (action === 'set-automation-mode') {
+      const project = currentProject();
+      const ruleIndex = Number(button.dataset.ruleIndex);
+      const mode = button.dataset.mode;
+      const automation = project?.config.automations[ruleIndex];
+      if (!project || !automation || (mode !== 'form' && mode !== 'blocks' && mode !== 'code')) {
+        throw new Error('No se pudo cambiar el modo de edición de la regla.');
+      }
+      if (mode === 'blocks') {
+        const draftMessage = invalidAutomationDrafts.get(automationDraftKey(project.projectId, automation.id));
+        if (draftMessage) throw new Error(`Corregí el JSON antes de cambiar a bloques: ${draftMessage}`);
+        if (!canRepresentAutomation(automation)) {
+          throw new Error('Esta regla usa elementos que Blockly no puede representar; el contenido se conservó.');
+        }
+      }
+      setAutomation(project, ruleIndex, (current) => ({ ...current, authoringMode: mode }));
     } else if (action === 'add-rule-condition') {
       const project = currentProject();
       const ruleIndex = Number(button.dataset.ruleIndex);

@@ -8,7 +8,7 @@ Esta especificación concreta el primer recorrido implementable de AulaBot. La v
 
 ## 1. Objetivo
 
-Permitir que un alumno cree un proyecto local, arme un circuito sencillo de botón y LED, observe su estado con una ESP32 compatible y, opcionalmente, cree una automatización con un formulario para guardar e iniciar la configuración sin usar una terminal.
+Permitir que un alumno cree un proyecto local, arme un circuito sencillo de botón y LED, observe su estado con una ESP32 compatible y, opcionalmente, cree una automatización con formulario, bloques o JSON para guardar e iniciar la configuración sin usar una terminal.
 
 El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de `Config` en `/config.json` y ejecuta de forma autónoma la última configuración válida habilitada.
 
@@ -19,6 +19,7 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 | Conexión Web Serial | Implementada; hardware real requiere prueba HIL |
 | Biblioteca local, borradores e importación/exportación | Implementados |
 | Tablero visual de circuito y editor de automatización | Implementados |
+| Edición por regla en formulario, Blockly y JSON | Implementada; los tres modos validan el mismo `Config` |
 | Estado de componentes por serie | Implementado en la pantalla Circuito cuando la placa está conectada y sincronizada |
 | `toggle_led`, `set_config` y `get_config_hash` | Implementados para el caso MVP |
 | Flasheo PWA con artefactos offline y guía BOOT | Implementado; falta verificar en placa |
@@ -32,6 +33,8 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 - Estado automático del botón y LED en la pantalla Circuito cuando la placa está conectada y sincronizada.
 - Una guía contextual no bloqueante para el próximo paso del proyecto.
 - Una receta opcional **al presionar el botón, alternar el LED**, creada solo tras una acción explícita, y un editor para configurar varias reglas, condiciones y acciones.
+- Tres modos por automatización: formulario, Blockly para las construcciones del esquema actual y JSON con CodeMirror 6. El modo seleccionado se conserva en `authoringMode`.
+- Borradores JSON locales separados del proyecto. Mientras el borrador sea inválido, se conserva la última regla válida y no se permite sincronizar; tampoco se puede cambiar a Blockly si el contenido no se representa sin pérdida.
 - Envío explícito de `Config`, indicador de sincronización y un control Iniciar/Pausar basado en el estado informado por el ESP32.
 - Instalación/actualización de firmware desde la PWA con un binario precompilado incluido y disponible offline.
 - Uso local sin cuentas, backend ni sincronización en la nube.
@@ -39,7 +42,6 @@ El proyecto local es la fuente de verdad editable. El ESP32 recibe una copia de 
 ### Fuera del MVP
 
 - Periféricos distintos de botón y LED en la experiencia de autoría.
-- Editor de bloques y editor de código; se planifican después del formulario.
 - Priorización de la incorporación de servo, ultrasonido, DHT, buzzer y pantalla I2C.
 - Lectura/importación de la configuración completa desde el ESP32.
 - Cuentas, roles diferenciados, nube o colaboración entre dispositivos.
@@ -159,7 +161,10 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 - La receta se presenta resumida; sus opciones avanzadas y el editor completo siguen disponibles. El editor permite varias reglas, condiciones y acciones filtradas por los periféricos del proyecto.
 - Cada pulsación estable produce como máximo una alternancia. El LED comienza apagado después de cargar/iniciar un proyecto nuevo.
 - El formulario produce la acción aditiva `toggle_led` con un destino LED válido.
-- Los bloques y el código son etapas posteriores; deben editar el mismo `Config`, no crear formatos distintos.
+- Formulario, Blockly y JSON editan la misma automatización del `Config`; ningún modo crea un formato de configuración alternativo.
+- Blockly permite crear y editar cada tipo de trigger, condición y acción admitido por el esquema actual.
+- El editor JSON opera sobre una sola automatización. Un JSON inválido o con campos no admitidos permanece como borrador local, no modifica el último `Config` válido y bloquea la sincronización.
+- Cambiar de modo conserva la selección. No se permite pasar a bloques si la automatización no puede representarse sin perder contenido.
 
 ### 5.10 Recursos docentes
 
@@ -210,7 +215,7 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 ## 6. Modelo de datos y protocolo del MVP
 
 - Una biblioteca local guarda varios proyectos. Cada proyecto contiene metadatos y un `Config`.
-- Formulario, bloques y código futuros editan el mismo `Config`, validado con `packages/schema`.
+- Formulario, Blockly y JSON editan el mismo `Config`, validado con `packages/schema`.
 - La configuración enviada al firmware sigue teniendo `schemaVersion: "1.0"`.
 - `toggle_led` amplía de forma aditiva las acciones existentes; solo admite un periférico LED con rol actuador.
 - El trigger `reading_changed` admite lecturas numéricas y booleanas; los botones producen un evento booleano estable tras el antirrebote.
@@ -261,11 +266,13 @@ El siguiente ejemplo abrevia el contenido de `config`; un archivo real debe incl
 19. La receta botón → LED solo se crea por elección explícita y no elimina el editor avanzado.
 20. En móvil, los controles de tamaño del diagrama y el selector de terminal/GPIO mantienen la validación del perfil de placa; GPIO6–11 no se ofrecen.
 21. La pantalla docente permite saltar al formulario y desplegar el marco completo y sus fuentes.
+22. Cada automatización ofrece formulario, Blockly y JSON; las tres vistas producen una regla validada en el `Config` común.
+23. Un borrador JSON inválido permanece al cambiar de pantalla o recargar, pero no cambia la configuración válida ni permite sincronizar hasta corregirlo.
 18. El flasheo se ofrece ante firmware/schema incompatible y reutiliza el puerto conectado; la pantalla Firmware también permite recuperar almacenamiento no disponible con confirmación, sin formatear LittleFS montado.
 
 ## 9. Decisiones para etapas posteriores
 
-- Incorporar editor de bloques y después editor de código, manteniendo el mismo `Config`.
+- Migrar gradualmente las vistas existentes de la PWA a componentes React; la integración actual mantiene una capa de compatibilidad mientras se completa ese trabajo.
 - Priorizar los demás periféricos del esquema con actividades educativas validadas.
 - Decidir si se incorpora lectura completa de `/config.json` desde el dispositivo.
 - Definir cuentas/sincronización solo si aparece una necesidad que justifique un backend.
