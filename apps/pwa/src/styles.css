@@ -55,6 +55,8 @@ p { line-height: 1.55; }
 .shell { max-width: 1160px; margin: auto; padding: 24px clamp(16px, 4vw, 48px) 60px; }
 .topbar { display: flex; justify-content: space-between; align-items: center; gap: 20px; margin-bottom: 30px; }
 .brand { display: flex; align-items: center; gap: 12px; }
+.brand-link { color: inherit; text-decoration: none; }
+.brand-link:focus-visible { border-radius: 12px; outline: 3px solid #f4c95d; outline-offset: 4px; }
 .brand-mark { display: grid; width: 45px; height: 45px; place-items: center; border-radius: 14px; background: var(--sun); font-size: 25px; }
 .brand-name { font-family: 'Space Grotesk', sans-serif; font-size: 1.25rem; font-weight: 700; }
 .brand-tag { color: var(--muted); font-size: .78rem; }

@@ -2215,18 +2215,12 @@ function render(): void {
         <button class="ghost" data-action="show-teacher" data-testid="teacher-open">Para docentes</button>
         <button class="secondary" data-action="open-tool" data-testid="nav-open-tool">Abrir herramienta</button>
       </nav>`
-    : activeScreen === 'project'
-    ? `<nav class="topbar-navigation" aria-label="Navegación principal">
-        <button class="secondary" data-action="show-landing" data-testid="show-landing">Inicio</button>
-      </nav>`
-    : activeScreen === 'teacher'
-      ? `<nav class="topbar-navigation" aria-label="Navegación principal">
-          <button class="secondary" data-action="show-landing" data-testid="show-landing">Volver a inicio</button>
-        </nav>`
-    : `<nav class="topbar-navigation" aria-label="Navegación principal">
-        <button class="secondary" data-action="show-project">Volver a la aplicación</button>
-        <button class="ghost" data-action="show-landing" data-testid="show-landing">Inicio</button>
-      </nav>`;
+    : '';
+  const backToAppActionMarkup = activeScreen === 'firmware'
+    ? `<button class="secondary icon-button" data-action="show-project" data-testid="back-to-app" aria-label="Volver a la aplicación" title="Volver a la aplicación">
+        <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M19 12H5m0 0 7 7m-7-7 7-7"/></svg>
+      </button>`
+    : '';
   const firmwareActionMarkup = activeScreen === 'project' || activeScreen === 'teacher'
     ? `<button class="ghost icon-button" data-action="show-firmware" aria-label="${firmwareActionLabel}" title="${firmwareActionLabel}" data-testid="open-firmware">
         <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 15V3m0 0L8 7m4-4 4 4M5 13v6h14v-6"/></svg>
@@ -2238,11 +2232,12 @@ function render(): void {
   root!.innerHTML = `
     <main class="shell">
       <header class="topbar">
-        <div class="brand"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></div>
+        <a class="brand brand-link" href="/" data-action="show-landing" data-testid="brand-home" aria-label="AulaBot, inicio"><div class="brand-mark" aria-hidden="true">⚡</div><div><div class="brand-name">AulaBot</div><div class="brand-tag">Robótica para aprender haciendo</div></div></a>
         <div class="topbar-controls">
           ${screenActionMarkup}
           ${activeScreen === 'landing' ? '' : `
         <div class="connection">
+          ${backToAppActionMarkup}
           <span class="status ${connectionStatus}" data-testid="status" role="status" aria-label="${escapeHtml(statusLabel)}" title="${escapeHtml(statusLabel)}"></span>
           <button class="secondary icon-button ${connected ? '' : 'with-label'}" data-action="connect-usb" data-testid="connect-usb" aria-label="${connectLabel}" title="${connectLabel}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M12 2v10m0 0-4-4m4 4 4-4M7 12a5 5 0 0 0 10 0M12 17v5"/></svg>
@@ -2707,7 +2702,7 @@ function saveTeacherPlanDraft(draft: TeacherPlanDraft): void {
   if (printDocument) printDocument.outerHTML = teacherPrintDocumentMarkup(draft);
 }
 
-async function handleAction(button: HTMLButtonElement): Promise<void> {
+async function handleAction(button: HTMLElement): Promise<void> {
   const action = button.dataset.action;
   button.closest<HTMLDetailsElement>('details.project-menu')?.removeAttribute('open');
   stopSensorPolling();
@@ -3333,8 +3328,11 @@ root.addEventListener('click', (event) => {
     }
     return;
   }
-  const button = target.closest<HTMLButtonElement>('button[data-action]');
-  if (button) void handleAction(button);
+  const actionTarget = target.closest<HTMLElement>('button[data-action], a[data-action]');
+  if (actionTarget) {
+    if (actionTarget instanceof HTMLAnchorElement) event.preventDefault();
+    void handleAction(actionTarget);
+  }
 });
 
 root.addEventListener('keydown', (event) => {

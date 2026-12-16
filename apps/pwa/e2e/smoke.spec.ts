@@ -95,12 +95,14 @@ test('mantiene la landing limpia y abre la herramienta y los recursos docentes',
 
   await openTool(page);
   await expect(page.getByTestId('connect-usb')).toBeVisible();
-  await page.getByTestId('show-landing').click();
+  await expect(page.getByTestId('brand-home')).toHaveAttribute('href', '/');
+  await expect(page.getByTestId('back-to-app')).toHaveCount(0);
+  await page.getByTestId('brand-home').click();
   await expect(page.getByTestId('landing-screen')).toBeVisible();
   await page.getByTestId('teacher-open').click();
   await expect(page.getByTestId('teacher-screen')).toBeVisible();
   await expect(page.getByTestId('connect-usb')).toBeVisible();
-  await page.getByTestId('show-landing').click();
+  await page.getByTestId('brand-home').click();
   await page.getByTestId('teacher-resources').click();
   await expect(page.getByTestId('teacher-screen')).toBeVisible();
 });
@@ -217,6 +219,10 @@ test('permite reflashear firmware compatible desde la pantalla Firmware', async 
   await expect(page.getByTestId('firmware-screen')).toBeVisible();
   await expect(page.getByTestId('flash-firmware')).toHaveText('Reflashear firmware');
   await expect(page.getByTestId('firmware-update-alert')).toHaveCount(0);
+  await expect(page.getByTestId('back-to-app')).toBeVisible();
+  await expect(page.locator('.topbar')).not.toContainText('Volver a la aplicación');
+  await page.getByTestId('back-to-app').click();
+  await expect(page.getByRole('heading', { name: 'Mis proyectos' })).toBeVisible();
 });
 
 test('elige el perfil del dispositivo en Firmware y requiere alinear proyectos existentes', async ({ page }) => {
