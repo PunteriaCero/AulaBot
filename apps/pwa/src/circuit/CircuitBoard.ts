@@ -198,6 +198,55 @@ function sensorValueText(peripheral: Peripheral, state: RuntimeDisplayState): st
   return 'SIN LECTURA';
 }
 
+function componentStateText(peripheral: Peripheral, state: RuntimeDisplayState): string {
+  const value = state.componentValues?.[peripheral.id];
+  if (peripheral.type === 'button' || peripheral.type === 'ultrasonic' || peripheral.type === 'dht' ||
+      peripheral.type === 'dht11' || peripheral.type === 'potentiometer' || peripheral.type === 'photoresistor') {
+    return sensorValueText(peripheral, state);
+  }
+  if (peripheral.type === 'led') {
+    const ledOn = typeof value === 'boolean' ? value : state.ledOn;
+    return state.available ? (ledOn ? 'ENCENDIDO' : 'APAGADO') : 'SIN LECTURA';
+  }
+  if (peripheral.type === 'servo') {
+    return state.available && typeof value === 'number' ? `${value}°` : 'SIN LECTURA';
+  }
+  return state.available ? (value === true ? 'ACTIVADO' : 'APAGADO') : 'SIN LECTURA';
+}
+
+export function updateCircuitRuntimeDisplay(
+  container: ParentNode,
+  project: ProjectRecord,
+  state: RuntimeDisplayState,
+): void {
+  const components = new Map<string, SVGGElement>();
+  for (const component of container.querySelectorAll<SVGGElement>('[data-circuit-component-id]')) {
+    const id = component.dataset.circuitComponentId;
+    if (id) components.set(id, component);
+  }
+  for (const peripheral of project.config.peripherals) {
+    const component = components.get(peripheral.id);
+    if (!component) continue;
+
+    const value = state.componentValues?.[peripheral.id];
+    const pressed = peripheral.type === 'button' && state.available &&
+      (typeof value === 'boolean' ? value : state.buttonPressed);
+    const ledOn = peripheral.type === 'led' && state.available &&
+      (typeof value === 'boolean' ? value : state.ledOn);
+    if (peripheral.type === 'button') {
+      component.dataset.pressed = state.available ? String(pressed) : 'unknown';
+      component.classList.toggle('button-pressed', pressed);
+      component.querySelector<SVGCircleElement>('.button-cap')?.setAttribute('cy', pressed ? '2' : '-2');
+    }
+    if (peripheral.type === 'led') {
+      component.dataset.on = state.available ? String(ledOn) : 'unknown';
+      component.classList.toggle('led-on', ledOn);
+    }
+    const stateLabel = component.querySelector<SVGTextElement>('.component-state');
+    if (stateLabel) stateLabel.textContent = componentStateText(peripheral, state);
+  }
+}
+
 interface ComponentLead {
   role: string;
   label: string;
@@ -243,14 +292,7 @@ function componentMarkup(
         aria-label="Seleccionar ${lead.label} de ${escapeMarkup(peripheral.name)}, conectado a GPIO${pin}" />
       <text class="terminal-label" x="${terminalX}" y="${y - 13}" text-anchor="middle">${lead.label} · GPIO${pin}</text>`;
   }).join('');
-  const stateText = type === 'button' || type === 'ultrasonic' || type === 'dht' || type === 'dht11' ||
-      type === 'potentiometer' || type === 'photoresistor'
-    ? sensorValueText(peripheral, state)
-    : type === 'led'
-      ? state.available ? (ledOn ? 'ENCENDIDO' : 'APAGADO') : 'SIN LECTURA'
-      : type === 'servo'
-        ? state.available && typeof value === 'number' ? `${value}°` : 'SIN LECTURA'
-        : state.available ? (value === true ? 'ACTIVADO' : 'APAGADO') : 'SIN LECTURA';
+  const stateText = componentStateText(peripheral, state);
   const vcc = type === 'servo'
     ? 'VCC · 4,8V REG.'
     : type === 'ultrasonic' ? 'VCC · 5V EXT.' : 'VCC · 3V3';

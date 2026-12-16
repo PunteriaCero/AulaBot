@@ -39,6 +39,7 @@ import {
   renderBoardPreview,
   renderCircuitEditor,
   updateCircuitComponentPosition,
+  updateCircuitRuntimeDisplay,
   type CircuitComponentType,
   type CircuitPosition,
   type RuntimeDisplayState,
@@ -302,12 +303,85 @@ function handleDeviceEvent(event: Record<string, unknown>): void {
   if (firstButton && typeof event.values[firstButton.id] === 'boolean') {
     boardButtonPressed = event.values[firstButton.id] as boolean;
   }
-  if (activeScreen === 'project' && tab === 'circuit' && !draggingComponent && !isServoSliderFocused()) render();
+  refreshVisibleCircuitRuntime();
 }
 
 function isServoSliderFocused(): boolean {
   return document.activeElement instanceof HTMLInputElement &&
     document.activeElement.matches('[data-servo-angle]');
+}
+
+function refreshVisibleCircuitRuntime(): void {
+  if (activeScreen !== 'project' || tab !== 'circuit' || draggingComponent || isServoSliderFocused()) return;
+  const project = currentProject();
+  if (!project) return;
+
+  const stateAvailable = currentRuntimeStateAvailable();
+  const state: RuntimeDisplayState = {
+    available: stateAvailable,
+    buttonPressed: boardButtonPressed,
+    ledOn: boardLedOn,
+    sensorValues,
+    componentValues,
+  };
+  updateCircuitRuntimeDisplay(root!, project, state);
+
+  const componentValuesOutputs = root!.querySelectorAll<HTMLOutputElement>('[data-component-value]');
+  for (const output of componentValuesOutputs) {
+    const peripheral = project.config.peripherals.find((item) => item.id === output.dataset.componentValue);
+    if (peripheral) output.textContent = componentValueText(peripheral, componentValues[peripheral.id], stateAvailable);
+  }
+
+  for (const peripheral of project.config.peripherals) {
+    if (peripheral.type !== 'led' || !stateAvailable) continue;
+    const value = componentValues[peripheral.id];
+    if (typeof value !== 'boolean') continue;
+    const control = Array.from(root!.querySelectorAll<HTMLElement>('[data-component-control]'))
+      .find((element) => element.dataset.componentControl === peripheral.id);
+    if (!control) continue;
+    if (control instanceof HTMLButtonElement) {
+      control.setAttribute('aria-checked', String(value));
+      control.dataset.value = String(!value);
+      control.disabled = !canManuallyControlComponents();
+      const label = control.querySelector('span:last-child');
+      if (label) label.textContent = value ? 'Apagar' : 'Encender';
+      continue;
+    }
+
+    const ledSwitch = document.createElement('button');
+    ledSwitch.className = 'output-state-switch';
+    ledSwitch.type = 'button';
+    ledSwitch.setAttribute('role', 'switch');
+    ledSwitch.setAttribute('aria-label', peripheral.name);
+    ledSwitch.setAttribute('aria-checked', String(value));
+    ledSwitch.dataset.action = 'set-actuator-state';
+    ledSwitch.dataset.componentId = peripheral.id;
+    ledSwitch.dataset.componentControl = peripheral.id;
+    ledSwitch.dataset.value = String(!value);
+    ledSwitch.dataset.testid = `led-state-switch-${peripheral.id}`;
+    ledSwitch.disabled = !canManuallyControlComponents();
+    const track = document.createElement('span');
+    track.className = 'switch-track';
+    track.setAttribute('aria-hidden', 'true');
+    const thumb = document.createElement('span');
+    thumb.className = 'switch-thumb';
+    track.append(thumb);
+    const label = document.createElement('span');
+    label.textContent = value ? 'Apagar' : 'Encender';
+    ledSwitch.append(track, label);
+    control.replaceWith(ledSwitch);
+  }
+
+  const servoSliders = root!.querySelectorAll<HTMLInputElement>('[data-servo-angle]');
+  for (const slider of servoSliders) {
+    const peripheralId = slider.dataset.servoAngle;
+    const angle = peripheralId ? componentValues[peripheralId] : undefined;
+    if (typeof angle !== 'number') continue;
+    slider.value = String(angle);
+    const valueOutput = Array.from(root!.querySelectorAll<HTMLOutputElement>('[data-servo-value]'))
+      .find((output) => output.dataset.servoValue === peripheralId);
+    if (valueOutput) valueOutput.textContent = `${angle}°`;
+  }
 }
 
 function communicationHistoryMarkup(): string {
@@ -1251,11 +1325,11 @@ function componentWidgetsMarkup(project: ProjectRecord): string {
         let control = '';
         if (peripheral.type === 'led') {
           control = stateAvailable && typeof value === 'boolean'
-            ? `<button class="output-state-switch" type="button" role="switch" aria-label="${escapeHtml(peripheral.name)}" aria-checked="${value}" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="${!value}" data-testid="led-state-switch-${peripheral.id}" ${canControl ? '' : 'disabled'}>
+            ? `<button class="output-state-switch" type="button" role="switch" aria-label="${escapeHtml(peripheral.name)}" aria-checked="${value}" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-component-control="${peripheral.id}" data-value="${!value}" data-testid="led-state-switch-${peripheral.id}" ${canControl ? '' : 'disabled'}>
                 <span class="switch-track" aria-hidden="true"><span class="switch-thumb"></span></span>
                 <span>${value ? 'Apagar' : 'Encender'}</span>
               </button>`
-            : `<div class="component-widget-actions">
+            : `<div class="component-widget-actions" data-component-control="${peripheral.id}">
                 <button type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="true" data-testid="led-set-on-${peripheral.id}" ${canControl ? '' : 'disabled'}>Encender</button>
                 <button class="secondary" type="button" data-action="set-actuator-state" data-component-id="${peripheral.id}" data-value="false" data-testid="led-set-off-${peripheral.id}" ${canControl ? '' : 'disabled'}>Apagar</button>
               </div>`;
@@ -2521,7 +2595,7 @@ function refreshSensorPolling(): void {
       boardLedOn = response.ledOn;
       componentValues = response.components;
       runtimeStateAvailable = true;
-      if (changed && !draggingComponent && !isServoSliderFocused()) render();
+      if (changed) refreshVisibleCircuitRuntime();
     } catch (error) {
       sensorPollingFailed = true;
       runtimeStateAvailable = false;

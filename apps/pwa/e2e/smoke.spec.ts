@@ -41,6 +41,8 @@ async function connectTestBoard(
       }
       return device(line);
     });
+    w.__aulabot.emitTestSensorEvent = (values: Record<string, unknown>) =>
+      transport.push(JSON.stringify({ event: 'sensors', values }));
     await w.__aulabot.useVirtual(transport);
   }, { failRuntimeReads, boardProfileId, failServoWrites, makeServoBusyOnce, returnServoBusyOnce });
 }
@@ -683,6 +685,43 @@ test('permite sincronizar un circuito sin automatización y muestra los componen
   await page.evaluate(() => (window as any).__aulabot.setButtonPressed(true));
   await expect(page.locator('[data-testid="component-button"]')).toHaveAttribute('data-pressed', 'true');
   await expect(page.locator('[data-testid="component-led"]')).toHaveAttribute('data-on', 'false');
+});
+
+test('actualiza lecturas seriales sin reemplazar el formulario de pines enfocado', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  page.once('dialog', async (dialog) => dialog.accept('Lecturas sin parpadeo'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const pinPicker = page.getByTestId('mobile-pin-picker-button-signal');
+  await pinPicker.focus();
+  await pinPicker.evaluate((element) => {
+    element.setAttribute('data-regression-target', 'true');
+    (window as any).__regressionPinPicker = element;
+  });
+  await page.evaluate(() => {
+    (window as any).__aulabot.setButtonPressed(true);
+    (window as any).__aulabot.emitTestSensorEvent({ button: true });
+  });
+
+  await expect(page.getByTestId('component-button')).toHaveAttribute('data-pressed', 'true');
+  await page.evaluate(() => {
+    (window as any).__aulabot.setButtonPressed(false);
+  });
+  await expect(page.getByTestId('component-button')).toHaveAttribute('data-pressed', 'false');
+  const result = await page.evaluate(() => ({
+    sameNode: (window as any).__regressionPinPicker === document.querySelector('[data-regression-target="true"]'),
+    connected: (window as any).__regressionPinPicker.isConnected,
+    focused: document.activeElement === (window as any).__regressionPinPicker,
+    value: (window as any).__regressionPinPicker.value,
+  }));
+  expect(result).toEqual({ sameNode: true, connected: true, focused: true, value: '26' });
 });
 
 test('lee sensores y permite controlar actuadores en pausa', async ({ page }) => {
