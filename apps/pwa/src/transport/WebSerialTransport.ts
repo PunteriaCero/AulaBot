@@ -15,6 +15,8 @@ export class WebSerialTransport implements DeviceTransport {
   private pipePromise?: Promise<void>;
   private lines: string[] = [];
   private buffer = '';
+  private readFailure?: Error;
+  private disconnecting = false;
   private disconnectCbs: Array<() => void> = [];
   private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
   private eventCbs: Array<(event: Record<string, unknown>) => void> = [];
@@ -23,6 +25,8 @@ export class WebSerialTransport implements DeviceTransport {
 
   async connect() {
     if (!('serial' in navigator)) throw new Error('web_serial_unsupported');
+    this.readFailure = undefined;
+    this.disconnecting = false;
     if (this.selectedPort) {
       this.port = this.selectedPort;
     } else {
@@ -40,10 +44,10 @@ export class WebSerialTransport implements DeviceTransport {
     this.writer = this.port.writable!.getWriter();
     const decoder = new TextDecoderStream();
     this.pipePromise = this.port.readable!.pipeTo(decoder.writable as WritableStream<Uint8Array>);
-    this.pipePromise.catch(() => this.notifyDisconnect());
+    this.pipePromise.catch((error: unknown) => this.failRead(error));
     this.reader = decoder.readable.getReader();
     void this.pump();
-    this.port.addEventListener('disconnect', () => this.notifyDisconnect());
+    this.port.addEventListener('disconnect', () => this.failRead(new Error('serial_disconnected')));
   }
 
   async write(line: string) {
@@ -57,6 +61,7 @@ export class WebSerialTransport implements DeviceTransport {
     while (Date.now() < deadline) {
       const next = this.lines.shift();
       if (next !== undefined) return next;
+      if (this.readFailure) throw this.readFailure;
       await new Promise((r) => setTimeout(r, 10));
     }
     throw new Error('timeout');
@@ -68,6 +73,7 @@ export class WebSerialTransport implements DeviceTransport {
     const writer = this.writer;
     const pipePromise = this.pipePromise;
     let cleanupError: unknown;
+    this.disconnecting = true;
 
     try {
       await reader?.cancel();
@@ -85,6 +91,7 @@ export class WebSerialTransport implements DeviceTransport {
     this.writer = undefined;
     this.pipePromise = undefined;
     this.port = undefined;
+    this.disconnecting = false;
     try {
       await port?.close();
     } catch (error) {
@@ -115,7 +122,9 @@ export class WebSerialTransport implements DeviceTransport {
     this.trafficCbs.forEach((cb) => cb(direction, line));
   }
 
-  private notifyDisconnect() {
+  private failRead(error: unknown) {
+    if (this.disconnecting || this.readFailure) return;
+    this.readFailure = error instanceof Error ? error : new Error(String(error));
     this.disconnectCbs.forEach((cb) => cb());
   }
 
@@ -123,7 +132,10 @@ export class WebSerialTransport implements DeviceTransport {
     try {
       for (;;) {
         const { value, done } = await this.reader!.read();
-        if (done) break;
+        if (done) {
+          if (!this.disconnecting) this.failRead(new Error('serial_disconnected'));
+          break;
+        }
         this.buffer += value;
         const parts = this.buffer.split(/\r?\n/);
         this.buffer = parts.pop() ?? '';
@@ -139,8 +151,8 @@ export class WebSerialTransport implements DeviceTransport {
         });
         this.lines.push(...parts);
       }
-    } catch {
-      this.notifyDisconnect();
+    } catch (error) {
+      this.failRead(error);
     }
   }
 }

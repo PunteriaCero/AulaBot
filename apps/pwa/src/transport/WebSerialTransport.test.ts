@@ -72,6 +72,64 @@ describe('WebSerialTransport', () => {
     await transport.disconnect();
   });
 
+  it('rejects a pending line read when the serial stream closes', async () => {
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const readable = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        controller = streamController;
+      },
+    });
+    const port = {
+      open: vi.fn().mockResolvedValue(undefined),
+      readable,
+      writable: new WritableStream<Uint8Array>(),
+      setSignals: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal('navigator', { serial: { requestPort: vi.fn().mockResolvedValue(port) } });
+    const transport = new WebSerialTransport();
+    const onDisconnect = vi.fn();
+    transport.onDisconnect(onDisconnect);
+    await transport.connect();
+
+    const pendingRead = transport.readLine(1000);
+    controller!.close();
+
+    await expect(pendingRead).rejects.toThrow('serial_disconnected');
+    expect(onDisconnect).toHaveBeenCalledOnce();
+    await transport.disconnect();
+  });
+
+  it('preserves serial stream read failures instead of reporting a timeout', async () => {
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const readable = new ReadableStream<Uint8Array>({
+      start(streamController) {
+        controller = streamController;
+      },
+    });
+    const port = {
+      open: vi.fn().mockResolvedValue(undefined),
+      readable,
+      writable: new WritableStream<Uint8Array>(),
+      setSignals: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal('navigator', { serial: { requestPort: vi.fn().mockResolvedValue(port) } });
+    const transport = new WebSerialTransport();
+    const onDisconnect = vi.fn();
+    transport.onDisconnect(onDisconnect);
+    await transport.connect();
+
+    const pendingRead = transport.readLine(1000);
+    controller!.error(new Error('usb_read_failed'));
+
+    await expect(pendingRead).rejects.toThrow('usb_read_failed');
+    expect(onDisconnect).toHaveBeenCalledOnce();
+    await expect(transport.disconnect()).rejects.toThrow('usb_read_failed');
+  });
+
   it('closes the port so it can be reopened after disconnect', async () => {
     let isOpen = false;
     const port = {
