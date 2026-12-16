@@ -35,6 +35,9 @@ Perfil de placa que identifica el modelo físico de un ESP32 en uso. Puede difer
 **Firmware desactualizado**:
 Firmware que no cumple las versiones de firmware o esquema requeridas por la PWA. La incompatibilidad del perfil de placa es un problema distinto y no indica por sí sola que el firmware esté desactualizado.
 
+**Actualización del frontend**:
+Nueva versión de la interfaz web de AulaBot publicada para la PWA. Es independiente del firmware de la placa y se aplica al actualizar la página.
+
 **Conexión serie**:
 Enlace entre la PWA y la placa ESP32 para enviar comandos y recibir respuestas.
 

@@ -1,3 +1,5 @@
+/// <reference types="vite-plugin-pwa/client" />
+
 import {
   BOARD_PROFILES,
   checkPin,
@@ -20,6 +22,8 @@ import {
   type Peripheral,
 } from '@aulabot/schema';
 import './styles.css';
+import { registerSW } from 'virtual:pwa-register';
+import { FrontendUpdateNotice, registerFrontendUpdates } from './frontendUpdate';
 import { ProjectStore, type CircuitEditorLayout, type ProjectRecord } from './projects/ProjectStore';
 import {
   clampCircuitPosition,
@@ -68,9 +72,16 @@ const CURRENT_APP_VERSION = '0.0.1';
 const BOARD_PROFILE_PREFERENCE_KEY = 'aulabot.firmware-board-profile.v1';
 const store = new ProjectStore();
 const teacherPlanStore = new TeacherPlanStore();
+const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
+let frontendUpdateError = '';
 function readBoardProfilePreference(): BoardProfileId {
   const savedProfileId = window.localStorage.getItem(BOARD_PROFILE_PREFERENCE_KEY);
   return isBoardProfileId(savedProfileId) ? savedProfileId : DEFAULT_BOARD_PROFILE_ID;
+const updateServiceWorker = registerFrontendUpdates(registerSW, () => {
+  frontendUpdateError = '';
+  frontendUpdateNotice.markAvailable();
+  render();
+});
 }
 
 let currentProjectId: string | undefined;
@@ -1686,6 +1697,21 @@ function firmwareUpdateAlertMarkup(): string {
   const selectedProfileMatchesChip = detectedChipFamily !== undefined &&
     selectedProfile.family === detectedChipFamily;
   if (!connected || firmwareProtocolAvailable || !selectedProfileMatchesChip ||
+function frontendUpdateAlertMarkup(): string {
+  if (!frontendUpdateNotice.visible) return '';
+
+  return `<section class="warning frontend-update-alert" data-testid="frontend-update-alert" role="status" aria-live="polite">
+    <p>Hay una nueva versión de AulaBot disponible.</p>
+    ${frontendUpdateError
+      ? '<p role="alert">No se pudo actualizar. Comprueba tu conexión e inténtalo de nuevo.</p>'
+      : ''}
+    <div class="action-line">
+      <button class="primary" data-action="apply-frontend-update" data-testid="frontend-update-action">Actualizar ahora</button>
+      <button class="secondary" data-action="dismiss-frontend-update" data-testid="dismiss-frontend-update" aria-label="Posponer actualización de AulaBot">Ahora no</button>
+    </div>
+  </section>`;
+}
+
       deviceBoardProfileMismatch || firmwareUpdateAlertDismissed) return '';
 
   return `<section class="warning firmware-update-alert" data-testid="firmware-update-alert" role="status" aria-live="polite">
@@ -2129,6 +2155,7 @@ function render(): void {
           : activeScreen === 'teacher'
             ? teacherMarkup()
           : project
+      ${frontendUpdateAlertMarkup()}
             ? workspaceMarkup(project)
             : libraryMarkup(projects)}
       ${activeDialog === 'device-info' ? deviceInfoMarkup() : activeDialog === 'history' ? historyDialogMarkup() : activeDialog === 'wifi' ? wifiDialogMarkup() : ''}
@@ -2718,6 +2745,19 @@ async function handleAction(button: HTMLButtonElement): Promise<void> {
       activeDialog = undefined;
       render();
     } else if (action === 'clear-history') {
+    } else if (action === 'apply-frontend-update') {
+      frontendUpdateError = '';
+      try {
+        await updateServiceWorker();
+        window.location.reload();
+      } catch (error) {
+        console.error('frontend_update_apply_failed', error);
+        frontendUpdateError = 'No se pudo actualizar. Comprueba tu conexión e inténtalo de nuevo.';
+        render();
+      }
+    } else if (action === 'dismiss-frontend-update') {
+      frontendUpdateNotice.dismiss();
+      render();
       communicationHistory = [];
       render();
     } else if (action === 'export-history') {

@@ -6,7 +6,7 @@ export default defineConfig(({ mode }) => ({
   base: loadEnv(mode, '.', '').BASE_PATH || '/',
   plugins: [
     VitePWA({
-      registerType: 'autoUpdate',
+      registerType: 'prompt',
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,webmanifest,bin,json}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
