@@ -15,8 +15,9 @@ Proyecto: PWA + firmware ESP32 educativo (ver README.md). Idioma de UI y docs: e
 - Antes de una operación que requiera autenticación, verifica la cuenta con `gh api user --jq .login`; si no es `hlavrencic`, cambia con `gh auth switch --hostname github.com --user hlavrencic`.
 - Si `GITHUB_TOKEN` del entorno está configurado con otra cuenta, elimínalo solo del proceso actual antes de usar `gh` o hacer `git push` (PowerShell: `$env:GITHUB_TOKEN = $null`). No imprimas, copies ni guardes tokens en archivos.
 
-## Azure Application Insights
-- Para investigar errores o telemetría de la PWA, puedes usar Azure CLI para consultar el recurso existente con `az monitor app-insights query`. Verifica primero con `az account show` que la sesión y suscripción activas correspondan al recurso; si falta autenticación, solicita al usuario que complete `az login`.
+## Azure CLI y Application Insights
+- Antes de ejecutar cualquier comando de Azure CLI, verifica la identidad autenticada con `az account show --query user.name -o tsv`; solo continúa si devuelve exactamente `hlavrencic@outlook.com.ar`. Si no hay sesión o la cuenta no coincide, solicita al usuario iniciar sesión con `az login` usando esa cuenta y vuelve a verificar antes de continuar.
+- Para investigar errores o telemetría de la PWA, puedes usar Azure CLI para consultar el recurso existente con `az monitor app-insights query`. Verifica también que la suscripción activa corresponda al recurso.
 - Limita las consultas a un período corto y a los campos/resultados necesarios. Por ejemplo: `az monitor app-insights query --app <app-id-o-nombre> --resource-group <grupo> --analytics-query "exceptions | where timestamp > ago(1h) | project timestamp, type | take 50" --offset 1h --output table`.
 - Usa estas consultas solo para lectura. Minimiza la exposición de datos personales o educativos; no publiques ni guardes resultados brutos en issues, commits o archivos.
 
