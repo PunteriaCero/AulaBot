@@ -20,6 +20,12 @@ async function connectTestBoard(
   }) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice(boardProfileId);
+    w.__aulabot.configureVirtualWifi = () => device(JSON.stringify({
+      cmd: 'set_wifi_config',
+      ssid: 'Red de prueba',
+      password: 'clave-de-prueba',
+      openNetwork: false,
+    }));
     let servoBusyReturned = false;
     let runtimeReadsFailing = failRuntimeReads;
     w.__aulabot.setButtonPressed = device.setButtonPressed;
@@ -785,6 +791,12 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.goto('/');
   await openTool(page);
   await connectTestBoard(page);
+  const wifiConfig = await page.evaluate(async () => {
+    const response = await (window as any).__aulabot.configureVirtualWifi();
+    return JSON.parse(response);
+  });
+  expect(wifiConfig.ok).toBe(true);
+  expect(wifiConfig.configHash).not.toBe(wifiConfig.projectConfigHash);
   page.once('dialog', async (dialog) => dialog.accept('Prueba de placa'));
   await page.getByRole('button', { name: /Crear proyecto/ }).click();
   await addButtonAndLed(page);

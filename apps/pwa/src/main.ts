@@ -1278,7 +1278,7 @@ async function checkSync(): Promise<void> {
     return;
   }
   const localHash = await projectEquivalentHash(project.config);
-  syncText = response.configHash === localHash ? 'Sincronizada' : 'Pendiente de envío';
+  syncText = response.projectConfigHash === localHash ? 'Sincronizada' : 'Pendiente de envío';
 }
 
 async function refreshLoadedProjectMatches(): Promise<void> {
