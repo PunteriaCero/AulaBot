@@ -15,6 +15,7 @@
     "test:unit": "pnpm -r --if-present test:unit",
     "test:e2e": "pnpm --filter @aulabot/pwa test:e2e",
     "test:fw:native": "pio test -d firmware/esp32-base -e native",
+    "test:fw:qemu": "pio run -d firmware/esp32-base -e esp32dev && pnpm --filter @aulabot/pwa test:qemu",
     "test:fw:size": "node --test scripts/firmware-size-check.test.mjs",
     "fw:check-size": "node scripts/firmware-size-check.mjs",
     "fw:build": "pio run -d firmware/esp32-base",

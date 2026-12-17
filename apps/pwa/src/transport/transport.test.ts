@@ -81,6 +81,113 @@ describe('VirtualSerialTransport + sendCommand', () => {
   });
 });
 
+describe('VirtualDevice command coverage', () => {
+  it('reports device status and only accepts a board profile from the same chip family', async () => {
+    const device = createVirtualDevice('esp32-c3-devkitm-1-v1-mini-1');
+
+    await expect(sendVirtualCommand(device, { cmd: 'get_status' })).resolves.toMatchObject({
+      ok: true,
+      fw: '0.0.7',
+      chipFamily: 'ESP32-C3',
+      boardProfileId: 'esp32-c3-devkitm-1-v1-mini-1',
+      configLoaded: false,
+      storageReady: true,
+      safeMode: true,
+    });
+    await expect(sendVirtualCommand(device, {
+      cmd: 'set_board_profile',
+      boardProfileId: 'esp32-s3-devkitc-1-v1-1-n16r8',
+    })).resolves.toMatchObject({ ok: false, error: 'board_profile_mismatch' });
+    await expect(sendVirtualCommand(device, { cmd: 'get_status' })).resolves.toMatchObject({
+      boardProfileId: 'esp32-c3-devkitm-1-v1-mini-1',
+    });
+    await expect(sendVirtualCommand(device, {
+      cmd: 'set_board_profile',
+      boardProfileId: 'esp32-c3-devkitm-1-v1-mini-1',
+    })).resolves.toMatchObject({ ok: true, boardProfileId: 'esp32-c3-devkitm-1-v1-mini-1' });
+  });
+
+  it('reads sensors and reflects manual and timed actuator commands', async () => {
+    const device = createVirtualDevice();
+    const config = {
+      schemaVersion: '1.0',
+      device: { name: 'Proyecto', wifi: { enabled: false, ssid: '', password: '' } },
+      peripherals: [
+        { id: 'button', name: 'Botón', type: 'button', role: 'sensor', pins: { signal: 26 }, config: {} },
+        { id: 'distance', name: 'Distancia', type: 'ultrasonic', role: 'sensor', pins: { trig: 18, echo: 19 }, config: {} },
+        { id: 'light', name: 'Luz', type: 'potentiometer', role: 'sensor', pins: { signal: 32 }, config: {} },
+        { id: 'led', name: 'LED', type: 'led', role: 'actuator', pins: { signal: 25 }, config: {} },
+        { id: 'servo', name: 'Servo', type: 'servo', role: 'actuator', pins: { signal: 27 }, config: {} },
+        { id: 'buzzer', name: 'Zumbador', type: 'buzzer', role: 'actuator', pins: { signal: 14 }, config: {} },
+      ],
+      automations: [],
+    };
+
+    await expect(sendVirtualCommand(device, { cmd: 'set_config', config })).resolves.toMatchObject({ ok: true });
+    await expect(sendVirtualCommand(device, { cmd: 'read_sensor', id: 'distance' })).resolves.toMatchObject({
+      ok: true,
+      id: 'distance',
+      value: 24.5,
+      unit: 'cm',
+    });
+    await expect(sendVirtualCommand(device, { cmd: 'read_sensor', id: 'light' })).resolves.toMatchObject({
+      ok: true,
+      id: 'light',
+      value: 2048,
+      unit: 'raw',
+    });
+
+    await sendVirtualCommand(device, { cmd: 'set_actuator_state', id: 'led', value: true });
+    await sendVirtualCommand(device, { cmd: 'set_actuator_state', id: 'servo', value: 135 });
+    await expect(sendVirtualCommand(device, { cmd: 'get_runtime_state' })).resolves.toMatchObject({
+      components: { led: true, servo: 135 },
+    });
+
+    await sendVirtualCommand(device, { cmd: 'test_actuator', id: 'servo', value: 45 });
+    await sendVirtualCommand(device, { cmd: 'test_actuator', id: 'buzzer', value: true });
+    await expect(sendVirtualCommand(device, { cmd: 'get_runtime_state' })).resolves.toMatchObject({
+      components: { servo: 45, buzzer: true },
+    });
+    await sendVirtualCommand(device, { cmd: 'safe_mode', enabled: true });
+    await expect(sendVirtualCommand(device, { cmd: 'get_runtime_state' })).resolves.toMatchObject({
+      components: { servo: 90, buzzer: false },
+    });
+  });
+
+  it('handles control leases and serial pairing commands', async () => {
+    const device = createVirtualDevice();
+
+    await expect(sendVirtualCommand(device, { cmd: 'get_pairing_code' })).resolves.toMatchObject({
+      ok: true,
+      pairingCode: '0123456789abcdef0123456789abcdef',
+    });
+
+    await expect(sendVirtualCommand(device, { cmd: 'claim_control' })).resolves.toMatchObject({
+      ok: true,
+      leaseMs: 30_000,
+    });
+    await expect(sendVirtualCommand(device, { cmd: 'heartbeat' })).resolves.toEqual({ ok: true });
+    await expect(sendVirtualCommand(device, { cmd: 'release_control' })).resolves.toEqual({ ok: true });
+    await expect(sendVirtualCommand(device, { cmd: 'heartbeat' })).resolves.toMatchObject({
+      ok: false,
+      error: 'control_lease_expired',
+    });
+  });
+
+  it('requires explicit confirmation and refuses to format available storage', async () => {
+    const device = createVirtualDevice();
+
+    await expect(sendVirtualCommand(device, { cmd: 'format_storage' })).resolves.toMatchObject({
+      ok: false,
+      error: 'invalid_config',
+    });
+    await expect(sendVirtualCommand(device, { cmd: 'format_storage', confirm: true })).resolves.toMatchObject({
+      ok: false,
+      error: 'format_not_required',
+    });
+  });
+});
+
 describe('VirtualDevice Wi-Fi support', () => {
   it('stores Wi-Fi credentials without returning them in status or responses', async () => {
     const device = createVirtualDevice();

@@ -1054,3 +1054,65 @@ std::string handleCommand(
     if (deserializeJson(request, line)) return error("bad_json");
     return handleCommand(request, state, nowMs, persistConfig, formatStorage, persistBoardProfile);
 }
+
+bool isReadOnlyCommand(const std::string& command) {
+    return command == "ping" || command == "get_status" || command == "get_wifi_status" ||
+        command == "get_wifi_scan_status" || command == "get_wifi_scan_results" ||
+        command == "get_config_hash" || command == "get_config" ||
+        command == "get_runtime_state" || command == "read_sensor" ||
+        command == "get_pairing_code";
+}
+
+std::string dispatchProtocolCommand(
+    const JsonDocument& request,
+    DeviceState& state,
+    ControlLease& controlLease,
+    const std::string& owner,
+    bool fromWifi,
+    unsigned long nowMs,
+    PersistConfig persistConfig,
+    FormatStorage formatStorage,
+    PersistBoardProfile persistBoardProfile,
+    EnsurePairingCode ensurePairingCode
+) {
+    const std::string command = request["cmd"] | "";
+    if (fromWifi && (command == "set_wifi_config" || command == "get_pairing_code")) {
+        return error("serial_only");
+    }
+
+    if (command == "claim_control") {
+        const bool force = request["force"] == true;
+        if (fromWifi && force) return error("not_allowed");
+        if (!controlLease.acquire(owner, nowMs, force)) return error("control_busy");
+        return "{\"ok\":true,\"leaseMs\":30000}";
+    }
+    if (command == "heartbeat") {
+        if (!controlLease.renew(owner, nowMs)) return error("control_lease_expired");
+        return "{\"ok\":true}";
+    }
+    if (command == "release_control") {
+        if (controlLease.activeOwner(nowMs) != owner) return error("control_busy");
+        controlLease.release(owner);
+        return "{\"ok\":true}";
+    }
+    if (command == "get_pairing_code" &&
+        (!ensurePairingCode || !ensurePairingCode(state.pairingCode))) {
+        return error("storage_error");
+    }
+
+    const std::string activeOwner = controlLease.activeOwner(nowMs);
+    if (!isReadOnlyCommand(command) && activeOwner != owner) {
+        if (!activeOwner.empty()) return error("control_busy");
+        if (fromWifi) return error("control_required");
+        if (!controlLease.acquire(owner, nowMs)) return error("control_busy");
+    } else if (activeOwner == owner) {
+        controlLease.renew(owner, nowMs);
+    }
+
+    if (command == "set_wifi_config" &&
+        (!ensurePairingCode || !ensurePairingCode(state.pairingCode))) {
+        return error("storage_error");
+    }
+
+    return handleCommand(request, state, nowMs, persistConfig, formatStorage, persistBoardProfile);
+}

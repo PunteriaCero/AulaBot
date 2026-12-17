@@ -100,11 +100,11 @@ static void loadPairingCode() {
     }
 }
 
-static bool ensurePairingCode() {
-    if (!state.pairingCode.empty()) return true;
+static bool ensurePairingCode(std::string& pairingCode) {
+    if (!pairingCode.empty()) return true;
     const std::string code = randomHex(16);
     if (!persistPairingCode(code)) return false;
-    state.pairingCode = code;
+    pairingCode = code;
     return true;
 }
 
@@ -115,14 +115,6 @@ static bool constantTimeEquals(const std::string& left, const std::string& right
         difference |= static_cast<uint8_t>(left[index] ^ right[index]);
     }
     return difference == 0;
-}
-
-static bool isReadOnlyCommand(const std::string& command) {
-    return command == "ping" || command == "get_status" || command == "get_wifi_status" ||
-        command == "get_wifi_scan_status" || command == "get_wifi_scan_results" ||
-        command == "get_config_hash" || command == "get_config" ||
-        command == "get_runtime_state" || command == "read_sensor" ||
-        command == "get_pairing_code";
 }
 
 static std::string dispatchCommand(
@@ -535,66 +527,35 @@ static std::string dispatchCommand(
     const std::string command = request["cmd"] | "";
     const unsigned long nowMs = millis();
 
-    if (fromWifi && (command == "set_wifi_config" || command == "get_pairing_code")) {
-        return "{\"ok\":false,\"error\":\"serial_only\"}";
-    }
-
-    if (command == "claim_control") {
-        const bool force = request["force"] == true;
-        if (fromWifi && force) return "{\"ok\":false,\"error\":\"not_allowed\"}";
-        if (!controlLease.acquire(owner, nowMs, force)) return "{\"ok\":false,\"error\":\"control_busy\"}";
-        if (owner == "serial") {
-            activeWifiClient.clear();
-            lastWifiSequence = 0;
-        }
-        return "{\"ok\":true,\"leaseMs\":30000}";
-    }
-    if (command == "heartbeat") {
-        if (!controlLease.renew(owner, nowMs)) return "{\"ok\":false,\"error\":\"control_lease_expired\"}";
-        return "{\"ok\":true}";
-    }
-    if (command == "release_control") {
-        if (controlLease.activeOwner(nowMs) != owner) {
-            return "{\"ok\":false,\"error\":\"control_busy\"}";
-        }
-        controlLease.release(owner);
-        if (owner == "serial" || owner == "wifi:" + activeWifiClient) {
-            activeWifiClient.clear();
-            lastWifiSequence = 0;
-        }
-        return "{\"ok\":true}";
-    }
-    if (command == "get_pairing_code") {
-        if (fromWifi) return "{\"ok\":false,\"error\":\"serial_only\"}";
-        if (!ensurePairingCode()) return "{\"ok\":false,\"error\":\"storage_error\"}";
-    }
-
-    const std::string activeOwner = controlLease.activeOwner(nowMs);
-    if (!isReadOnlyCommand(command) && activeOwner != owner) {
-        if (!activeOwner.empty()) return "{\"ok\":false,\"error\":\"control_busy\"}";
-        if (fromWifi) return "{\"ok\":false,\"error\":\"control_required\"}";
-        if (!controlLease.acquire(owner, nowMs)) return "{\"ok\":false,\"error\":\"control_busy\"}";
-    } else if (activeOwner == owner) {
-        controlLease.renew(owner, nowMs);
-    }
-
-    if (command == "set_wifi_config" && !ensurePairingCode()) {
-        return "{\"ok\":false,\"error\":\"storage_error\"}";
-    }
-
     const std::string previousConfig = state.configJson;
     const bool previousWifiEnabled = state.wifiEnabled;
     const std::string previousWifiSsid = state.wifiSsid;
     const std::string previousWifiPassword = state.wifiPassword;
     const std::vector<PeripheralState> previousPeripherals = state.peripherals;
-    std::string reply = handleCommand(
+    std::string reply = dispatchProtocolCommand(
         request,
         state,
+        controlLease,
+        owner,
+        fromWifi,
         nowMs,
         persistConfig,
         formatStorage,
-        persistBoardProfile
+        persistBoardProfile,
+        ensurePairingCode
     );
+    if (command == "claim_control" && owner == "serial" && controlLease.owns(owner, nowMs)) {
+        activeWifiClient.clear();
+        lastWifiSequence = 0;
+    }
+    if (command == "release_control") {
+        JsonDocument response;
+        if (!deserializeJson(response, reply) && response["ok"] == true &&
+            (owner == "serial" || owner == "wifi:" + activeWifiClient)) {
+            activeWifiClient.clear();
+            lastWifiSequence = 0;
+        }
+    }
     const bool wifiChanged = previousWifiEnabled != state.wifiEnabled ||
         previousWifiSsid != state.wifiSsid || previousWifiPassword != state.wifiPassword;
     if (command == "set_config" || (state.configJson != previousConfig && command != "set_wifi_config")) {

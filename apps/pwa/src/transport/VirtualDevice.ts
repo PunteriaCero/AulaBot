@@ -50,6 +50,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   const sensorOverrides = new Map<string, unknown>();
   const lastAutomationRun = new Map<string, number>();
   const buzzerTimers = new Map<string, ReturnType<typeof setTimeout>>();
+  const servoTestTimers = new Map<string, ReturnType<typeof setTimeout>>();
   let actuatorValues: Record<string, boolean> = {};
   let servoAngles: Record<string, number> = {};
   const sensorValues = (): Record<string, unknown> => Object.fromEntries((config?.peripherals ?? [])
@@ -115,6 +116,11 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
     const timer = buzzerTimers.get(id);
     if (timer !== undefined) clearTimeout(timer);
     buzzerTimers.delete(id);
+  };
+  const cancelServoTestTimer = (id: string): void => {
+    const timer = servoTestTimers.get(id);
+    if (timer !== undefined) clearTimeout(timer);
+    servoTestTimers.delete(id);
   };
   const updateLedState = (id: string, value: boolean): void => {
     actuatorValues[id] = value;
@@ -298,6 +304,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         sensorOverrides.clear();
         lastAutomationRun.clear();
         for (const id of buzzerTimers.keys()) cancelBuzzerTimer(id);
+        for (const id of servoTestTimers.keys()) cancelServoTestTimer(id);
         return JSON.stringify({ ok: true, configHash });
       }
       case 'set_wifi_config': {
@@ -350,6 +357,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           actuatorValues = Object.fromEntries(Object.keys(actuatorValues).map((id) => [id, false]));
           servoAngles = Object.fromEntries(Object.keys(servoAngles).map((id) => [id, 90]));
           for (const id of buzzerTimers.keys()) cancelBuzzerTimer(id);
+          for (const id of servoTestTimers.keys()) cancelServoTestTimer(id);
         }
         return safeMode
           ? JSON.stringify({ ok: true })
@@ -369,6 +377,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           if (firstLed?.id === peripheral.id) ledOn = request.value;
         } else if (peripheral.type === 'servo' && typeof request.value === 'number' &&
                    Number.isInteger(request.value) && request.value >= 0 && request.value <= 180) {
+          cancelServoTestTimer(peripheral.id);
           servoAngles[peripheral.id] = request.value;
         } else return JSON.stringify({ ok: false, error: 'invalid_config' });
         return JSON.stringify({ ok: true });
@@ -387,9 +396,23 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           const firstLed = config.peripherals.find((item) => item.type === 'led');
           if (firstLed?.id === peripheral.id) ledOn = request.value;
         }
-        else if (peripheral.type === 'servo' && typeof request.value === 'number' && request.value >= 0 && request.value <= 180) {
+        else if (peripheral.type === 'servo' && typeof request.value === 'number' &&
+                 Number.isInteger(request.value) && request.value >= 0 && request.value <= 180) {
+          cancelServoTestTimer(peripheral.id);
+          servoAngles[peripheral.id] = request.value;
+          const timer = setTimeout(() => {
+            if (servoTestTimers.get(peripheral.id) !== timer) return;
+            servoAngles[peripheral.id] = 90;
+            servoTestTimers.delete(peripheral.id);
+          }, 1000);
+          servoTestTimers.set(peripheral.id, timer);
           return JSON.stringify({ ok: true, angle: request.value });
         } else if ((peripheral.type === 'buzzer' || peripheral.type === 'passive_buzzer') && typeof request.value === 'boolean') {
+          if (request.value) setBuzzerOutput(peripheral.id, 180);
+          else {
+            cancelBuzzerTimer(peripheral.id);
+            actuatorValues[peripheral.id] = false;
+          }
           return JSON.stringify({ ok: true });
         } else return JSON.stringify({ ok: false, error: 'invalid_config' });
         return JSON.stringify({ ok: true });
@@ -400,7 +423,18 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         }
         const value = JSON.parse(sensorEvent()) as { values: Record<string, unknown> };
         if (!(request.id in value.values)) return JSON.stringify({ ok: false, error: 'unknown_id' });
-        return JSON.stringify({ ok: true, id: request.id, value: value.values[request.id] });
+        const sensor = config?.peripherals.find((item) => item.id === request.id);
+        const unit = sensor?.type === 'ultrasonic'
+          ? 'cm'
+          : ['potentiometer', 'photoresistor'].includes(sensor?.type ?? '')
+            ? 'raw'
+            : undefined;
+        return JSON.stringify({
+          ok: true,
+          id: request.id,
+          value: value.values[request.id],
+          ...(unit ? { unit } : {}),
+        });
       }
       case 'stream_sensors': {
         if (!config || typeof request.enabled !== 'boolean') return JSON.stringify({ ok: false, error: 'invalid_config' });

@@ -1,6 +1,7 @@
 #pragma once
 #include <ArduinoJson.h>
 #include "Automation.h"
+#include "ControlLease.h"
 #include <string>
 #include <vector>
 
@@ -95,6 +96,7 @@ struct DeviceState {
 using PersistConfig = bool (*)(const std::string& configJson);
 using PersistBoardProfile = bool (*)(const std::string& boardProfileId);
 using FormatStorage = bool (*)();
+using EnsurePairingCode = bool (*)(std::string& pairingCode);
 
 bool boardProfileMatchesFamily(const std::string& boardProfileId, const std::string& chipFamily);
 std::string sanitizeWifiSsid(const std::string& raw);
@@ -123,4 +125,19 @@ std::string handleCommand(
     PersistConfig persistConfig = nullptr,
     FormatStorage formatStorage = nullptr,
     PersistBoardProfile persistBoardProfile = nullptr
+);
+
+bool isReadOnlyCommand(const std::string& command);
+
+std::string dispatchProtocolCommand(
+    const JsonDocument& request,
+    DeviceState& state,
+    ControlLease& controlLease,
+    const std::string& owner,
+    bool fromWifi,
+    unsigned long nowMs,
+    PersistConfig persistConfig = nullptr,
+    FormatStorage formatStorage = nullptr,
+    PersistBoardProfile persistBoardProfile = nullptr,
+    EnsurePairingCode ensurePairingCode = nullptr
 );

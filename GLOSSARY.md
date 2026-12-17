@@ -40,6 +40,12 @@ _Avoid_: Proyecto compartido, proyecto en la nube
 **Familia de chip**:
 Variante de SoC ESP32, como ESP32, ESP32-S2, ESP32-S3, ESP32-C3 o ESP32-C6. La familia identifica el chip, no la distribución física de una placa de desarrollo.
 
+**Dispositivo virtual**:
+Representación simulada de un dispositivo que permite probar interacciones de la PWA sin ejecutar el firmware ni conectar una placa física.
+
+**Firmware emulado**:
+Firmware real ejecutado en un emulador de la arquitectura del chip. Permite observar su comunicación serie, pero no equivale a disponer de la placa y sus periféricos físicos.
+
 **Perfil de placa**:
 Modelo y revisión concretos de una placa de desarrollo ESP32. Define el orden físico de sus conectores y qué GPIO están expuestos o disponibles.
 

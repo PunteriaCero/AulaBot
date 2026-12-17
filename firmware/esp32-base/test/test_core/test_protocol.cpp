@@ -27,6 +27,11 @@ static bool persistBoardProfile(const std::string& boardProfileId) {
     return persistBoardProfileSucceeded;
 }
 
+static bool ensureTestPairingCode(std::string& pairingCode) {
+    if (pairingCode.empty()) pairingCode = "0123456789abcdef0123456789abcdef";
+    return true;
+}
+
 static const char* validConfig = R"({
   "schemaVersion":"1.0",
   "device":{"name":"Boton LED","wifi":{"enabled":false,"ssid":"","password":""}},
@@ -45,6 +50,31 @@ static JsonDocument parse(const std::string& s) {
     JsonDocument d;
     TEST_ASSERT_FALSE_MESSAGE(deserializeJson(d, s), "respuesta no es JSON válido");
     return d;
+}
+
+static std::string dispatchProtocolLine(
+    const std::string& line,
+    DeviceState& state,
+    ControlLease& lease,
+    const std::string& owner = "serial",
+    bool fromWifi = false,
+    unsigned long nowMs = 0,
+    EnsurePairingCode ensurePairingCode = nullptr
+) {
+    JsonDocument request;
+    TEST_ASSERT_FALSE_MESSAGE(deserializeJson(request, line), "comando no es JSON válido");
+    return dispatchProtocolCommand(
+        request,
+        state,
+        lease,
+        owner,
+        fromWifi,
+        nowMs,
+        persistConfig,
+        formatStorage,
+        persistBoardProfile,
+        ensurePairingCode
+    );
 }
 
 void test_ping() {
@@ -161,6 +191,24 @@ void test_wifi_scan_results_are_paginated() {
     TEST_ASSERT_EQUAL_STRING("Red 10", lastPage["networks"][0]["ssid"] | "");
 }
 
+void test_wifi_scan_command_lifecycle() {
+    DeviceState st;
+
+    const auto started = parse(handleCommand("{\"cmd\":\"start_wifi_scan\"}", st, 0));
+    TEST_ASSERT_TRUE(started["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("scanning", started["status"] | "");
+
+    const auto status = parse(handleCommand("{\"cmd\":\"get_wifi_scan_status\"}", st, 1));
+    TEST_ASSERT_EQUAL_STRING("scanning", status["status"] | "");
+    TEST_ASSERT_EQUAL_UINT(0, status["total"].as<unsigned int>());
+
+    const auto results = parse(handleCommand(
+        "{\"cmd\":\"get_wifi_scan_results\",\"offset\":0,\"limit\":10}", st, 2
+    ));
+    TEST_ASSERT_FALSE(results["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("wifi_scan_not_ready", results["error"] | "");
+}
+
 void test_wifi_config_requires_password_or_explicit_open_network() {
     DeviceState st;
     st.storageReady = true;
@@ -263,6 +311,17 @@ void test_get_runtime_state_requires_configuration() {
     TEST_ASSERT_EQUAL_STRING("invalid_config", response["error"] | "");
 }
 
+void test_get_config_returns_loaded_configuration() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+
+    const auto response = parse(handleCommand("{\"cmd\":\"get_config\"}", st, 0));
+    TEST_ASSERT_TRUE(response["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("Boton LED", response["config"]["device"]["name"] | "");
+    TEST_ASSERT_EQUAL_UINT(2, response["config"]["peripherals"].size());
+}
+
 void test_bad_json() {
     DeviceState st;
     auto r = parse(handleCommand("{no es json", st, 0));
@@ -299,6 +358,76 @@ void test_hmac_sha256_matches_standard_vector() {
         "b0344c61d8db38535ca8afceaf0bf12b881dc200c9833da726e9376c2e32cff7",
         hmacSha256Hex(key, "Hi There").c_str()
     );
+}
+
+void test_protocol_dispatch_handles_control_commands() {
+    DeviceState st;
+    ControlLease lease;
+
+    const auto claimed = parse(dispatchProtocolLine(
+        "{\"cmd\":\"claim_control\"}", st, lease, "serial", false, 100
+    ));
+    TEST_ASSERT_TRUE(claimed["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_UINT(30000, claimed["leaseMs"].as<unsigned int>());
+    TEST_ASSERT_EQUAL_STRING("serial", lease.activeOwner(100).c_str());
+
+    const auto heartbeat = parse(dispatchProtocolLine(
+        "{\"cmd\":\"heartbeat\"}", st, lease, "serial", false, 200
+    ));
+    TEST_ASSERT_TRUE(heartbeat["ok"].as<bool>());
+
+    const auto released = parse(dispatchProtocolLine(
+        "{\"cmd\":\"release_control\"}", st, lease, "serial", false, 300
+    ));
+    TEST_ASSERT_TRUE(released["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("", lease.activeOwner(301).c_str());
+
+    const auto expiredHeartbeat = parse(dispatchProtocolLine(
+        "{\"cmd\":\"heartbeat\"}", st, lease, "serial", false, 400
+    ));
+    TEST_ASSERT_FALSE(expiredHeartbeat["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("control_lease_expired", expiredHeartbeat["error"] | "");
+}
+
+void test_protocol_dispatch_enforces_source_and_pairing_rules() {
+    DeviceState st;
+    ControlLease lease;
+
+    const auto wifiCredentials = parse(dispatchProtocolLine(
+        "{\"cmd\":\"set_wifi_config\",\"ssid\":\"Aula\",\"password\":\"secret123\",\"openNetwork\":false}",
+        st,
+        lease,
+        "wifi:browser",
+        true
+    ));
+    TEST_ASSERT_EQUAL_STRING("serial_only", wifiCredentials["error"] | "");
+
+    const auto pairingOverWifi = parse(dispatchProtocolLine(
+        "{\"cmd\":\"get_pairing_code\"}", st, lease, "wifi:browser", true
+    ));
+    TEST_ASSERT_EQUAL_STRING("serial_only", pairingOverWifi["error"] | "");
+
+    const auto forcedWifiClaim = parse(dispatchProtocolLine(
+        "{\"cmd\":\"claim_control\",\"force\":true}", st, lease, "wifi:browser", true
+    ));
+    TEST_ASSERT_EQUAL_STRING("not_allowed", forcedWifiClaim["error"] | "");
+
+    const auto wifiMutationWithoutControl = parse(dispatchProtocolLine(
+        "{\"cmd\":\"safe_mode\",\"enabled\":true}", st, lease, "wifi:browser", true
+    ));
+    TEST_ASSERT_EQUAL_STRING("control_required", wifiMutationWithoutControl["error"] | "");
+
+    const auto readOnlyPing = parse(dispatchProtocolLine(
+        "{\"cmd\":\"ping\"}", st, lease, "wifi:browser", true
+    ));
+    TEST_ASSERT_TRUE(readOnlyPing["ok"].as<bool>());
+
+    const auto pairing = parse(dispatchProtocolLine(
+        "{\"cmd\":\"get_pairing_code\"}", st, lease, "serial", false, 0, ensureTestPairingCode
+    ));
+    TEST_ASSERT_TRUE(pairing["ok"].as<bool>());
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef", pairing["pairingCode"] | "");
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef", st.pairingCode.c_str());
 }
 
 void test_control_lease_rejects_competing_owner_until_expired() {
@@ -790,11 +919,13 @@ int main(int, char**) {
     RUN_TEST(test_wifi_status_never_returns_credentials);
     RUN_TEST(test_wifi_config_persists_and_preserves_saved_password);
     RUN_TEST(test_wifi_scan_results_are_paginated);
+    RUN_TEST(test_wifi_scan_command_lifecycle);
     RUN_TEST(test_wifi_ssid_sanitizes_invalid_bytes);
     RUN_TEST(test_wifi_config_requires_password_or_explicit_open_network);
     RUN_TEST(test_board_profile_is_family_checked_and_persisted);
     RUN_TEST(test_get_runtime_state_reports_debounced_button_and_led);
     RUN_TEST(test_get_runtime_state_requires_configuration);
+    RUN_TEST(test_get_config_returns_loaded_configuration);
     RUN_TEST(test_bad_json);
     RUN_TEST(test_handle_command_reuses_parsed_request);
     RUN_TEST(test_unknown_and_unimplemented);
@@ -802,6 +933,8 @@ int main(int, char**) {
     RUN_TEST(test_hmac_sha256_matches_standard_vector);
     RUN_TEST(test_control_lease_rejects_competing_owner_until_expired);
     RUN_TEST(test_control_lease_allows_explicit_takeover_and_owner_release);
+    RUN_TEST(test_protocol_dispatch_handles_control_commands);
+    RUN_TEST(test_protocol_dispatch_enforces_source_and_pairing_rules);
     RUN_TEST(test_set_config_persists_and_pauses);
     RUN_TEST(test_configuration_uses_and_preserves_chip_family);
     RUN_TEST(test_failed_persist_does_not_replace_state);
