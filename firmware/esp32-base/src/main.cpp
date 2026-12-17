@@ -118,7 +118,7 @@ static bool constantTimeEquals(const std::string& left, const std::string& right
 }
 
 static std::string dispatchCommand(
-    const std::string& line,
+    const char* line,
     const std::string& owner,
     bool fromWifi
 );
@@ -518,7 +518,7 @@ static void updateWifiScan() {
 }
 
 static std::string dispatchCommand(
-    const std::string& line,
+    const char* line,
     const std::string& owner,
     bool fromWifi
 ) {
@@ -666,7 +666,7 @@ static WifiCommandResult processWifiCommand(
         return {409, "{\"ok\":false,\"error\":\"replayed_request\"}"};
     }
 
-    const std::string reply = dispatchCommand(body, owner, true);
+    const std::string reply = dispatchCommand(body.c_str(), owner, true);
     JsonDocument parsedReply;
     const bool success = !deserializeJson(parsedReply, reply) && parsedReply["ok"] == true;
     if (success) {
