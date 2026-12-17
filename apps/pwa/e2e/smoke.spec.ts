@@ -763,6 +763,67 @@ test('espera la respuesta al ping USB mientras termina el arranque de la placa',
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado', { timeout: 7000 });
 });
 
+test('reintenta el ping USB si la placa se reinicia mientras responde', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    let pingAttempts = 0;
+    const port = {
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string; requestId: number };
+          if (request.cmd === 'ping' && ++pingAttempts === 1) {
+            controller.enqueue(new TextEncoder().encode('E BOD: Brownout detector was triggered\n'));
+            return;
+          }
+          const response = request.cmd === 'ping'
+            ? { ok: true, pong: true }
+            : request.cmd === 'claim_control'
+              ? { ok: true, leaseMs: 30000 }
+              : request.cmd === 'get_status'
+                ? {
+                    ok: true,
+                    fw: '0.0.8',
+                    schemaVersion: '1.0',
+                    chipFamily: 'ESP32',
+                    boardProfileId: 'esp32-devkitc-v4',
+                    boardProfileStored: true,
+                    configLoaded: false,
+                    storageReady: true,
+                    safeMode: true,
+                    uptimeMs: 1000,
+                  }
+                : { ok: true, configLoaded: false, configHash: null, projectConfigHash: null };
+          controller.enqueue(new TextEncoder().encode(`${JSON.stringify({
+            ...response,
+            requestId: request.requestId,
+          })}\n`));
+        },
+      }),
+      open: async () => {},
+      setSignals: async () => {},
+      addEventListener: () => {},
+      close: async () => {},
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+    (window as any).__startupPingAttempts = () => pingAttempts;
+  });
+
+  await page.getByTestId('connect-usb').click();
+
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado', { timeout: 12000 });
+  expect(await page.evaluate(() => (window as any).__startupPingAttempts())).toBe(2);
+});
+
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
   await page.goto('/');
   await openTool(page);

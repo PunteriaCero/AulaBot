@@ -1121,11 +1121,25 @@ function connect(t: DeviceTransport): Promise<void> {
         render();
       });
       render();
-      const ping = await sendToDevice(
-        t,
-        { cmd: 'ping' },
-        t instanceof WebSerialTransport ? USB_STARTUP_PING_TIMEOUT_MS : 2000,
-      );
+      let recoveredStatus: Record<string, unknown> | undefined;
+      let ping: Record<string, unknown>;
+      try {
+        ping = await sendToDevice(
+          t,
+          { cmd: 'ping' },
+          t instanceof WebSerialTransport ? USB_STARTUP_PING_TIMEOUT_MS : 2000,
+        );
+      } catch (error) {
+        if (!(t instanceof WebSerialTransport &&
+            t.brownoutDetected &&
+            error instanceof Error &&
+            error.message === 'timeout')) {
+          throw error;
+        }
+        recoveredStatus = await enqueueDeviceOperation(() => probeDeviceAfterTimeout(t));
+        if (!recoveredStatus) throw error;
+        ping = { ok: true, pong: true };
+      }
       if (ping.ok !== true || ping.pong !== true) {
         if (typeof ping.error === 'string') {
           throw new Error(ping.error === 'pairing_invalid'
@@ -1157,7 +1171,7 @@ function connect(t: DeviceTransport): Promise<void> {
           : `No se pudo tomar el control de la placa (${String(control.error ?? 'error_desconocido')}).`);
       }
       if (!legacyFirmware) startControlHeartbeat(t);
-      const status = await sendToDevice(t, { cmd: 'get_status' });
+      const status = recoveredStatus ?? await sendToDevice(t, { cmd: 'get_status' });
       detectedChipFamily = isChipFamily(status.chipFamily) ? status.chipFamily : undefined;
       firmwareProtocolAvailable = !legacyFirmware &&
         status.fw === CURRENT_FIRMWARE_VERSION && status.schemaVersion === '1.0';
