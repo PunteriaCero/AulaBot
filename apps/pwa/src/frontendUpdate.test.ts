@@ -24,6 +24,19 @@ function createSessionStorage(): Pick<Storage, 'getItem' | 'setItem'> {
 }
 
 describe('FrontendUpdateNotice', () => {
+  it('allows only one update attempt at a time and permits retry after failure', () => {
+    const notice = new FrontendUpdateNotice(createSessionStorage());
+
+    expect(notice.beginApplying()).toBe(true);
+    expect(notice.isApplying).toBe(true);
+    expect(notice.beginApplying()).toBe(false);
+
+    notice.failApplying();
+
+    expect(notice.isApplying).toBe(false);
+    expect(notice.beginApplying()).toBe(true);
+  });
+
   it('keeps a dismissed update hidden for the current tab session only', () => {
     const tabStorage = createSessionStorage();
     const notice = new FrontendUpdateNotice(tabStorage);

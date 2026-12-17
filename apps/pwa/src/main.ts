@@ -2401,7 +2401,11 @@ function frontendUpdateAlertMarkup(): string {
       ? '<p role="alert">No se pudo actualizar. Comprueba tu conexión e inténtalo de nuevo.</p>'
       : ''}
     <div class="action-line">
-      <button class="primary" data-action="apply-frontend-update" data-testid="frontend-update-action">Actualizar ahora</button>
+      <button class="primary" data-action="apply-frontend-update" data-testid="frontend-update-action" ${frontendUpdateNotice.isApplying ? 'disabled aria-busy="true"' : ''}>
+        ${frontendUpdateNotice.isApplying
+          ? '<span class="frontend-update-spinner" aria-hidden="true"></span> Actualizando página…'
+          : 'Actualizar ahora'}
+      </button>
       <button class="secondary" data-action="dismiss-frontend-update" data-testid="dismiss-frontend-update" aria-label="Posponer actualización de AulaBot">Ahora no</button>
     </div>
   </section>`;
@@ -3740,11 +3744,14 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'report-diagnostics') {
       reportDiagnosticError(currentDiagnosticIssueUrl());
     } else if (action === 'apply-frontend-update') {
+      if (!frontendUpdateNotice.beginApplying()) return;
       frontendUpdateError = '';
+      refreshFrontendUpdateArea();
       try {
         await updateServiceWorker();
       } catch (error) {
         console.error('frontend_update_apply_failed', error);
+        frontendUpdateNotice.failApplying();
         frontendUpdateError = 'No se pudo actualizar. Comprueba tu conexión e inténtalo de nuevo.';
         refreshFrontendUpdateArea();
       }

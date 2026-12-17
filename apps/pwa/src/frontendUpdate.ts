@@ -15,6 +15,7 @@ export type FrontendUpdateRegistrar = (
 
 export class FrontendUpdateNotice {
   private available = false;
+  private applying = false;
   private dismissed: boolean;
 
   constructor(private readonly sessionStorage: Pick<Storage, 'getItem' | 'setItem'>) {
@@ -25,8 +26,22 @@ export class FrontendUpdateNotice {
     return this.available && !this.dismissed;
   }
 
+  get isApplying(): boolean {
+    return this.applying;
+  }
+
   markAvailable(): void {
     this.available = true;
+  }
+
+  beginApplying(): boolean {
+    if (this.applying) return false;
+    this.applying = true;
+    return true;
+  }
+
+  failApplying(): void {
+    this.applying = false;
   }
 
   dismiss(): void {

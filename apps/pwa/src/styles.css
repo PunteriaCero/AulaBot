@@ -193,6 +193,8 @@ p { line-height: 1.55; }
 .muted { color: var(--muted); }
 .hint { padding: 13px 15px; border-radius: 12px; background: #f4f8f8; color: #526c7a; font-size: .9rem; }
 .warning { padding: 12px 14px; border-radius: 12px; background: #fff4dc; color: #745a1b; font-size: .9rem; }
+.frontend-update-spinner { display: inline-block; width: 1em; height: 1em; margin-right: 6px; border: 2px solid currentColor; border-right-color: transparent; border-radius: 50%; vertical-align: -2px; animation: frontend-update-spin .7s linear infinite; }
+@keyframes frontend-update-spin { to { transform: rotate(360deg); } }
 .error { padding: 12px 14px; border-radius: 12px; background: #fff0eb; color: #9c3d2c; font-size: .9rem; }
 .wire-card { padding: 16px; border-radius: 14px; background: #f4f8f8; }
 .wire-card svg { display: block; width: 100%; max-height: 210px; }
@@ -488,6 +490,7 @@ button.clarity-settings-button { margin-inline-start: 6px; padding: 2px 6px; fon
 }
 @media (prefers-reduced-motion: reduce) {
   .hero-art { animation: none; }
+  .frontend-update-spinner { animation-duration: 1.8s; }
 }
 
 @page { margin: 18mm; }
