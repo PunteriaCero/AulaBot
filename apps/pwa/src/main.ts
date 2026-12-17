@@ -4261,6 +4261,9 @@ async function runComponentCommand(
     feedbackMessage = typeof successMessage === 'function' ? successMessage() : successMessage;
   } catch (error) {
     if (errorText(error) === 'timeout') {
+      const brownoutHint = target instanceof WebSerialTransport && target.brownoutDetected
+        ? ' El ESP32 informó un brownout; revisá la alimentación USB y desconectá temporalmente los actuadores.'
+        : '';
       try {
         if (!connected || transport !== target) throw new Error('not_connected');
         const status = await sendToDevice(target, { cmd: 'get_status' });
@@ -4268,11 +4271,11 @@ async function runComponentCommand(
           throw new Error('No se pudo confirmar el estado de la placa después del timeout.');
         }
         automationPaused = status.safeMode;
-        feedbackMessage = 'La orden agotó el tiempo de espera; la placa respondió al consultar su estado y el control se reactivó.';
+        feedbackMessage = `La orden agotó el tiempo de espera; la placa respondió al consultar su estado y el control se reactivó.${brownoutHint}`;
       } catch (recoveryError) {
         keepLockedForReconnect = true;
         recordDiagnosticError(recoveryError, 'component-command-status-recovery');
-        feedbackMessage = 'La orden agotó el tiempo de espera y no se pudo confirmar el estado. Reconectá la placa para volver a probar.';
+        feedbackMessage = `La orden agotó el tiempo de espera y no se pudo confirmar el estado. Reconectá la placa para volver a probar.${brownoutHint}`;
       }
     } else {
       feedbackMessage = errorText(error);

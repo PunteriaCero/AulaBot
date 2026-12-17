@@ -837,6 +837,70 @@ test('explica cómo resolver un ping sin respuesta del firmware', async ({ page 
   await expect(page.getByTestId('device-info-dialog')).toContainText('timeout');
 });
 
+test('avisa de un brownout si se pierde el acuse de una orden USB', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    let droppedActuatorResponse = false;
+    const device = (window as any).__aulabot.createVirtualDevice();
+    const port = {
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        async write(chunk) {
+          const line = new TextDecoder().decode(chunk);
+          const request = JSON.parse(line) as { cmd: string; id?: string };
+          const response = await device(line);
+          if (request.cmd === 'set_actuator_state' && request.id === 'led' && !droppedActuatorResponse) {
+            droppedActuatorResponse = true;
+            controller.enqueue(new TextEncoder().encode('E BOD: Brownout detector was triggered\n'));
+            return;
+          }
+          for (const responseLine of Array.isArray(response) ? response : [response]) {
+            if (typeof responseLine !== 'string') continue;
+            let correlatedResponse = responseLine;
+            try {
+              const message = JSON.parse(responseLine) as Record<string, unknown>;
+              if (!('event' in message) && !('requestId' in message)) {
+                correlatedResponse = JSON.stringify({ ...message, requestId: request.requestId });
+              }
+            } catch {
+              correlatedResponse = responseLine;
+            }
+            controller.enqueue(new TextEncoder().encode(`${correlatedResponse}\n`));
+          }
+        },
+      }),
+      open: async () => {},
+      setSignals: async () => {},
+      addEventListener: () => {},
+      close: async () => {},
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+  });
+
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+  page.once('dialog', async (dialog) => dialog.accept('LED con brownout'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await page.getByRole('button', { name: '＋ LED' }).click();
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  const ledSwitch = page.getByTestId('led-state-switch-led');
+  await ledSwitch.click();
+  await expect(page.getByText(/El ESP32 informó un brownout/)).toBeVisible({ timeout: 8000 });
+  await expect(ledSwitch).toBeEnabled();
+});
+
 test('guarda un proyecto, permite gestionarlo desde la biblioteca y conserva sus cambios', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
