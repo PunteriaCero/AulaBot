@@ -4054,11 +4054,26 @@ async function handleAction(button: HTMLElement): Promise<void> {
       const led = currentProject()?.config.peripherals.find((item) => item.id === id && item.type === 'led');
       if (!id || !led) throw new Error('No se encontró el LED que querés controlar.');
       const nextLedState = value === 'true';
+      let recoveredFromBusy = false;
       await runComponentCommand(
         id,
         target,
-        () => sendToDevice(target, { cmd: 'set_actuator_state', id, value: nextLedState }),
+        () => enqueueDeviceOperation(async () => {
+          if (!connected || transport !== target) throw new Error('not_connected');
+          const command = { cmd: 'set_actuator_state', id, value: nextLedState };
+          let response = await sendCommand(target, command);
+          if (response.ok !== true && response.error === 'busy') {
+            const pauseResponse = await sendCommand(target, { cmd: 'safe_mode', enabled: true });
+            if (pauseResponse.ok !== true) {
+              throw new Error(`No se pudo pausar el circuito para recuperar el LED (${String(pauseResponse.error ?? 'respuesta_invalida')}).`);
+            }
+            recoveredFromBusy = true;
+            response = await sendCommand(target, command);
+          }
+          return response;
+        }),
         () => {
+          if (recoveredFromBusy) automationPaused = true;
           componentValues = { ...componentValues, [id]: nextLedState };
           if (currentProject()?.config.peripherals.find((item) => item.type === 'led')?.id === id) {
             boardLedOn = nextLedState;
@@ -4066,7 +4081,9 @@ async function handleAction(button: HTMLElement): Promise<void> {
           runtimeStateAvailable = true;
         },
         (response) => `No se pudo controlar el LED (${String(response.error ?? 'error_desconocido')}).`,
-        `Estado de ${led.name}: ${nextLedState ? 'encendido' : 'apagado'}.`,
+        () => recoveredFromBusy
+          ? 'El circuito se pausó para recuperar el control del LED.'
+          : `Estado de ${led.name}: ${nextLedState ? 'encendido' : 'apagado'}.`,
       );
     } else if (action === 'buzzer-test') {
       const id = button.dataset.componentId;

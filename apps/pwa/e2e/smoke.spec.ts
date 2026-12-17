@@ -10,6 +10,7 @@ async function connectTestBoard(
   returnServoBusyOnce = false,
   delayWifiScanMs = 0,
   delayServoWritesMs = 0,
+  makeLedBusyOnce = false,
 ): Promise<void> {
   await page.evaluate(async ({
     failRuntimeReads,
@@ -19,6 +20,7 @@ async function connectTestBoard(
     returnServoBusyOnce,
     delayWifiScanMs,
     delayServoWritesMs,
+    makeLedBusyOnce,
   }) => {
     const w = window as any;
     const device = w.__aulabot.createVirtualDevice(boardProfileId);
@@ -29,6 +31,7 @@ async function connectTestBoard(
       openNetwork: false,
     }));
     let controlClaimCount = 0;
+    let ledBusyReturned = false;
     const servoWriteValues: number[] = [];
     w.__aulabot.expireVirtualControlLease = device.expireControlLease;
     w.__aulabot.getControlClaimCount = () => controlClaimCount;
@@ -77,6 +80,12 @@ async function connectTestBoard(
         await device(JSON.stringify({ cmd: 'safe_mode', enabled: false }));
         return JSON.stringify({ ok: false, error: 'busy' });
       }
+      if (makeLedBusyOnce && !ledBusyReturned &&
+          request.cmd === 'set_actuator_state' && request.id === 'led') {
+        ledBusyReturned = true;
+        await device(JSON.stringify({ cmd: 'safe_mode', enabled: false }));
+        return JSON.stringify({ ok: false, error: 'busy' });
+      }
       if (returnServoBusyOnce && !servoBusyReturned &&
           request.cmd === 'set_actuator_state' && request.id === 'servo') {
         servoBusyReturned = true;
@@ -105,6 +114,7 @@ async function connectTestBoard(
     returnServoBusyOnce,
     delayWifiScanMs,
     delayServoWritesMs,
+    makeLedBusyOnce,
   });
 }
 
@@ -1363,6 +1373,28 @@ test('permite fijar el LED con acciones explícitas cuando no hay lectura en viv
   await expect(page.getByText('Estado de LED: encendido.')).toBeVisible();
   await page.getByTestId('communication-history').click();
   await expect(page.getByTestId('history-dialog')).toContainText('"cmd":"set_actuator_state"');
+});
+
+test('recupera el control del LED cuando el firmware responde busy', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page, false, undefined, false, false, false, 0, 0, true);
+  page.once('dialog', async (dialog) => dialog.accept('LED recuperable'));
+  await page.getByRole('button', { name: /Crear proyecto/ }).click();
+  await addButtonAndLed(page);
+  page.once('dialog', async (dialog) => dialog.accept());
+  await page.getByTestId('project-sync').click();
+  await expect(page.getByText('Sincronizado con este ESP32')).toBeVisible();
+
+  await page.getByTestId('led-state-switch-led').click();
+  await expect(page.getByText('El circuito se pausó para recuperar el control del LED.')).toBeVisible();
+  await expect(page.getByTestId('led-state-switch-led')).toHaveAttribute('aria-checked', 'true');
+  await page.getByTestId('communication-history').click();
+  const history = page.getByTestId('history-dialog');
+  await expect(history).toContainText('"error":"busy"');
+  await expect(history).toContainText('"cmd":"safe_mode","enabled":true');
+  await expect(history).toContainText('"cmd":"set_actuator_state","id":"led","value":true');
+  await expect(history).toContainText('"ok":true');
 });
 
 test('bloquea solo el widget de la orden y libera también las respuestas rechazadas', async ({ page }) => {
