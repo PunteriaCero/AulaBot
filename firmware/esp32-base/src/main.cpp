@@ -12,6 +12,8 @@
 #include "Protocol.h"
 #include <algorithm>
 #include <climits>
+#include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 
 #ifndef AULABOT_DEFAULT_BOARD_PROFILE_ID
@@ -118,7 +120,7 @@ static bool constantTimeEquals(const std::string& left, const std::string& right
 }
 
 static std::string dispatchCommand(
-    const char* line,
+    char* line,
     const std::string& owner,
     bool fromWifi
 );
@@ -518,7 +520,7 @@ static void updateWifiScan() {
 }
 
 static std::string dispatchCommand(
-    const char* line,
+    char* line,
     const std::string& owner,
     bool fromWifi
 ) {
@@ -527,11 +529,13 @@ static std::string dispatchCommand(
     const std::string command = request["cmd"] | "";
     const unsigned long nowMs = millis();
 
-    const std::string previousConfig = state.configJson;
-    const bool previousWifiEnabled = state.wifiEnabled;
-    const std::string previousWifiSsid = state.wifiSsid;
-    const std::string previousWifiPassword = state.wifiPassword;
-    const std::vector<PeripheralState> previousPeripherals = state.peripherals;
+    const bool isWifiConfigCommand = command == "set_wifi_config";
+    const bool previousWifiEnabled = isWifiConfigCommand && state.wifiEnabled;
+    const std::string previousWifiSsid = isWifiConfigCommand ? state.wifiSsid : std::string();
+    const std::string previousWifiPassword = isWifiConfigCommand ? state.wifiPassword : std::string();
+    const std::vector<PeripheralState> previousPeripherals = command == "set_config"
+        ? state.peripherals
+        : std::vector<PeripheralState>();
     std::string reply = dispatchProtocolCommand(
         request,
         state,
@@ -556,9 +560,10 @@ static std::string dispatchCommand(
             lastWifiSequence = 0;
         }
     }
-    const bool wifiChanged = previousWifiEnabled != state.wifiEnabled ||
-        previousWifiSsid != state.wifiSsid || previousWifiPassword != state.wifiPassword;
-    if (command == "set_config" || (state.configJson != previousConfig && command != "set_wifi_config")) {
+    const bool wifiChanged = isWifiConfigCommand &&
+        (previousWifiEnabled != state.wifiEnabled ||
+         previousWifiSsid != state.wifiSsid || previousWifiPassword != state.wifiPassword);
+    if (command == "set_config") {
         resetPins(previousPeripherals);
         configurePins();
     }
@@ -573,6 +578,17 @@ static std::string dispatchCommand(
             reply = "";
             serializeJson(response, reply);
         }
+    }
+    if (request["requestId"].is<uint32_t>() && reply.size() >= 2 &&
+        reply.front() == '{' && reply.back() == '}') {
+        char requestIdField[32];
+        snprintf(
+            requestIdField,
+            sizeof(requestIdField),
+            "\"requestId\":%lu,",
+            static_cast<unsigned long>(request["requestId"].as<uint32_t>())
+        );
+        reply.insert(1, requestIdField);
     }
     return reply;
 }
@@ -630,7 +646,7 @@ static std::string readWifiHeader(httpd_req_t* request, const char* name) {
 }
 
 static WifiCommandResult processWifiCommand(
-    const std::string& body,
+    std::string& body,
     const std::string& clientId,
     unsigned long sequence,
     const std::string& signature
@@ -666,7 +682,8 @@ static WifiCommandResult processWifiCommand(
         return {409, "{\"ok\":false,\"error\":\"replayed_request\"}"};
     }
 
-    const std::string reply = dispatchCommand(body.c_str(), owner, true);
+    request.clear();
+    const std::string reply = dispatchCommand(&body[0], owner, true);
     JsonDocument parsedReply;
     const bool success = !deserializeJson(parsedReply, reply) && parsedReply["ok"] == true;
     if (success) {
@@ -836,7 +853,7 @@ void loop() {
                 rx.trim();
                 if (rx.length()) {
                     lockDeviceState();
-                    const std::string reply = dispatchCommand(rx.c_str(), "serial", false);
+                    const std::string reply = dispatchCommand(rx.begin(), "serial", false);
                     unlockDeviceState();
                     Serial.println(reply.c_str());
                 }

@@ -39,7 +39,7 @@ describe('VirtualSerialTransport + sendCommand', () => {
       .resolves.toEqual({ ok: true, networks: [{ ssid: 'TeleCentro Wifi', rssi: -90, secured: false }] });
   });
 
-  it('registra líneas enviadas y recibidas, incluidos logs de arranque', async () => {
+  it('registra líneas enviadas y recibidas con el identificador de solicitud', async () => {
     const t = new VirtualSerialTransport(() => ['ets boot', '{"ok":true,"pong":true}']);
     const traffic: Array<[string, string]> = [];
     t.onTraffic((direction, line) => traffic.push([direction, line]));
@@ -47,11 +47,28 @@ describe('VirtualSerialTransport + sendCommand', () => {
 
     await sendCommand(t, { cmd: 'ping' });
 
-    expect(traffic).toEqual([
-      ['sent', '{"cmd":"ping"}'],
-      ['received', 'ets boot'],
-      ['received', '{"ok":true,"pong":true}'],
-    ]);
+    expect(traffic).toHaveLength(3);
+    expect(traffic[0][0]).toBe('sent');
+    expect(JSON.parse(traffic[0][1])).toMatchObject({ cmd: 'ping', requestId: expect.any(Number) });
+    expect(traffic[1]).toEqual(['received', 'ets boot']);
+    expect(traffic[2][0]).toBe('received');
+    expect(JSON.parse(traffic[2][1])).toMatchObject({ ok: true, pong: true, requestId: expect.any(Number) });
+  });
+
+  it('ignora respuestas tardías de otros comandos usando requestId', async () => {
+    const t = new VirtualSerialTransport((line) => {
+      const { requestId } = JSON.parse(line) as { requestId: number };
+      return [
+        JSON.stringify({ ok: true, pong: false, requestId: requestId - 1 }),
+        JSON.stringify({ ok: true, pong: true }),
+      ];
+    });
+    await t.connect();
+
+    await expect(sendCommand(t, { cmd: 'ping' }, 100, true)).resolves.toEqual({
+      ok: true,
+      pong: true,
+    });
   });
 
   it('entrega eventos espontáneos sin consumir la respuesta del comando', async () => {
@@ -87,7 +104,7 @@ describe('VirtualDevice command coverage', () => {
 
     await expect(sendVirtualCommand(device, { cmd: 'get_status' })).resolves.toMatchObject({
       ok: true,
-      fw: '0.0.7',
+      fw: '0.0.8',
       chipFamily: 'ESP32-C3',
       boardProfileId: 'esp32-c3-devkitm-1-v1-mini-1',
       configLoaded: false,

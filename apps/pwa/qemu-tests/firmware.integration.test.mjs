@@ -196,7 +196,7 @@ describe('PWA transport to ESP32 firmware in QEMU', () => {
 
     expect(status).toMatchObject({
       ok: true,
-      fw: '0.0.7',
+      fw: '0.0.8',
       schemaVersion: '1.0',
       chipFamily: 'ESP32',
       boardProfileId: 'esp32-devkitc-v4',

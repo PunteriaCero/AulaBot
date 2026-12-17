@@ -16,6 +16,7 @@ export class WebSerialTransport implements DeviceTransport {
   private lines: string[] = [];
   private buffer = '';
   private readFailure?: Error;
+  private hasDetectedBrownout = false;
   private disconnecting = false;
   private controlClaimed = false;
   private pendingControlCommand?: 'claim_control' | 'release_control';
@@ -28,6 +29,7 @@ export class WebSerialTransport implements DeviceTransport {
   async connect() {
     if (!('serial' in navigator)) throw new Error('web_serial_unsupported');
     this.readFailure = undefined;
+    this.hasDetectedBrownout = false;
     this.disconnecting = false;
     this.controlClaimed = false;
     this.pendingControlCommand = undefined;
@@ -146,6 +148,10 @@ export class WebSerialTransport implements DeviceTransport {
     return this.port;
   }
 
+  get brownoutDetected(): boolean {
+    return this.hasDetectedBrownout;
+  }
+
   onDisconnect(cb: () => void) {
     this.disconnectCbs.push(cb);
   }
@@ -200,6 +206,9 @@ export class WebSerialTransport implements DeviceTransport {
         const parts = this.buffer.split(/\r?\n/);
         this.buffer = parts.pop() ?? '';
         parts.forEach((line) => {
+          if (/BOD: Brownout detector was triggered/i.test(line)) {
+            this.hasDetectedBrownout = true;
+          }
           this.notifyTraffic('received', line);
           if (!line.startsWith('{')) return;
           try {

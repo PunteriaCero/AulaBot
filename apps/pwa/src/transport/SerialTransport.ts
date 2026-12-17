@@ -14,13 +14,19 @@ export interface DeviceTransport {
 
 export type SerialTransport = DeviceTransport;
 
+let nextRequestId = 0;
+const MAX_REQUEST_ID = 0xffffffff;
+
 /** Envía un comando y devuelve la primera respuesta JSON, ignorando logs de arranque. */
 export async function sendCommand(
   t: DeviceTransport,
   cmd: Record<string, unknown>,
   timeoutMs = 2000,
+  requireRequestId = false,
 ): Promise<Record<string, unknown>> {
-  const line = JSON.stringify(cmd);
+  nextRequestId = nextRequestId >= MAX_REQUEST_ID ? 1 : nextRequestId + 1;
+  const requestId = nextRequestId;
+  const line = JSON.stringify({ ...cmd, requestId });
   await t.write(line);
   const deadline = Date.now() + timeoutMs;
   let malformedResponses = 0;
@@ -42,6 +48,12 @@ export async function sendCommand(
       continue;
     }
     if ('event' in msg) continue;
+    if ('requestId' in msg) {
+      if (msg.requestId !== requestId) continue;
+      delete msg.requestId;
+    } else if (requireRequestId && !(msg.ok === false && msg.error === 'bad_json')) {
+      continue;
+    }
     return msg;
   }
 }

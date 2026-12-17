@@ -21,8 +21,20 @@ export class VirtualSerialTransport implements DeviceTransport {
   async write(line: string) {
     if (!this.connected) throw new Error('not_connected');
     this.notifyTraffic('sent', line);
+    let requestId: number | undefined;
+    try {
+      const request: unknown = JSON.parse(line);
+      if (typeof request === 'object' && request !== null && !Array.isArray(request)) {
+        const requestRecord = request as Record<string, unknown>;
+        if (typeof requestRecord.requestId === 'number') requestId = requestRecord.requestId;
+      }
+    } catch {
+      requestId = undefined;
+    }
     const reply = await this.handler(line);
-    for (const l of reply === null ? [] : Array.isArray(reply) ? reply : [reply]) this.push(l);
+    for (const l of reply === null ? [] : Array.isArray(reply) ? reply : [reply]) {
+      this.push(this.echoRequestId(l, requestId));
+    }
   }
 
   readLine(timeoutMs = 2000) {
@@ -78,6 +90,20 @@ export class VirtualSerialTransport implements DeviceTransport {
     else this.queue.push(line);
   }
 
+  private echoRequestId(line: string, requestId: number | undefined): string {
+    if (requestId === undefined || !line.startsWith('{')) return line;
+    try {
+      const message: unknown = JSON.parse(line);
+      if (typeof message !== 'object' || message === null || Array.isArray(message) ||
+          'event' in message || 'requestId' in message) {
+        return line;
+      }
+      return JSON.stringify({ ...message, requestId });
+    } catch {
+      return line;
+    }
+  }
+
   private notifyTraffic(direction: 'sent' | 'received', line: string) {
     if (!line) return;
     this.trafficCbs.forEach((cb) => cb(direction, line));
@@ -102,7 +128,7 @@ export function defaultDevice(line: string): string {
     case 'get_status':
       return JSON.stringify({
         ok: true,
-        fw: '0.0.7',
+        fw: '0.0.8',
         schemaVersion: '1.0',
         chipFamily: 'ESP32',
         boardProfileId: DEFAULT_BOARD_PROFILE_ID,

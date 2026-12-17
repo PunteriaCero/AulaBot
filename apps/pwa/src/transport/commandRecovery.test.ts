@@ -31,4 +31,11 @@ describe('probeDeviceAfterTimeout', () => {
   it('recomienda revisar alimentación cuando la placa sigue sin responder', () => {
     expect(configTimeoutMessage()).toContain('Revisá la alimentación y el cable USB');
   });
+
+  it('identifica un brownout detectado en los logs serie aunque el estado reporte unknown', () => {
+    const message = configTimeoutMessage({ resetReason: 'unknown' }, true);
+    expect(message).toContain('detectó un brownout');
+    expect(message).toContain('desconectá temporalmente los actuadores');
+    expect(message).toContain('No se pudo confirmar si el proyecto quedó guardado');
+  });
 });

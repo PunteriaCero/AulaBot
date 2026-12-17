@@ -317,7 +317,7 @@ test('conecta la PWA por Wi-Fi local con IP y código de emparejamiento', async 
         claim_control: { ok: true, leaseMs: 30000 },
         get_status: {
           ok: true,
-          fw: '0.0.7',
+          fw: '0.0.8',
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -330,7 +330,10 @@ test('conecta la PWA por Wi-Fi local con IP y código de emparejamiento', async 
         get_config_hash: { ok: true, configLoaded: false, configHash: null, projectConfigHash: null },
         release_control: { ok: true },
       };
-      return new Response(JSON.stringify(replies[command.cmd] ?? { ok: false, error: 'unknown_cmd' }));
+      return new Response(JSON.stringify({
+        ...(replies[command.cmd] ?? { ok: false, error: 'unknown_cmd' }),
+        requestId: command.requestId,
+      }));
     };
   });
   await page.goto('/');
@@ -341,6 +344,9 @@ test('conecta la PWA por Wi-Fi local con IP y código de emparejamiento', async 
   await page.getByTestId('wifi-connect-submit').click();
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
   await expect(page.getByTestId('open-wifi')).toBeDisabled();
+  await page.getByTestId('open-firmware').click();
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('firmware-screen')).toContainText('Conectá la placa por USB');
   expect(await page.evaluate(() => localStorage.getItem('aulabot.wifi-pairing-code.v1')))
     .toBe('0123456789abcdef0123456789abcdef');
   expect(await page.evaluate(() => (window as any).__wifiCommands)).toEqual([
@@ -409,7 +415,8 @@ test('avisa del firmware desactualizado y permite abrir la pantalla de actualiza
   await expect(alert).toBeVisible();
   await page.getByTestId('firmware-update-alert-action').click();
   await expect(page.getByTestId('firmware-screen')).toBeVisible();
-  await expect(page.getByTestId('flash-firmware')).toHaveText('Actualizar firmware');
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('firmware-screen')).toContainText('Conectá la placa por USB');
 
   await page.getByTestId('dismiss-firmware-update-alert').click();
   await expect(alert).toHaveCount(0);
@@ -428,19 +435,87 @@ test('no muestra el aviso de actualización si el perfil reportado es incompatib
   await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
 });
 
-test('permite reflashear firmware compatible desde la pantalla Firmware', async ({ page }) => {
+test('no ofrece flasheo desde un transporte que no es USB', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
   await connectTestBoard(page);
 
   await page.getByTestId('open-firmware').click();
   await expect(page.getByTestId('firmware-screen')).toBeVisible();
-  await expect(page.getByTestId('flash-firmware')).toHaveText('Reflashear firmware');
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('firmware-screen')).toContainText('Conectá la placa por USB');
   await expect(page.getByTestId('firmware-update-alert')).toHaveCount(0);
   await expect(page.getByTestId('back-to-app')).toBeVisible();
   await expect(page.locator('.topbar')).not.toContainText('Volver a la aplicación');
   await page.getByTestId('back-to-app').click();
   await expect(page.getByRole('heading', { name: 'Mis proyectos' })).toBeVisible();
+});
+
+test('permite reflashear firmware compatible por USB', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    const port = {
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({
+        write(chunk) {
+          const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string; requestId: number };
+          const response = request.cmd === 'ping'
+            ? { ok: true, pong: true }
+            : request.cmd === 'claim_control'
+              ? { ok: true, leaseMs: 30000 }
+              : request.cmd === 'get_status'
+                ? {
+                    ok: true,
+                    fw: '0.0.8',
+                    schemaVersion: '1.0',
+                    chipFamily: 'ESP32',
+                    boardProfileId: 'esp32-devkitc-v4',
+                    boardProfileStored: true,
+                    configLoaded: false,
+                    storageReady: true,
+                    safeMode: true,
+                    uptimeMs: 1000,
+                  }
+                : { ok: true, configLoaded: false, configHash: null, projectConfigHash: null };
+          controller.enqueue(new TextEncoder().encode(`${JSON.stringify({
+            ...response,
+            requestId: request.requestId,
+          })}\n`));
+        },
+      }),
+      open: async () => {},
+      setSignals: async () => {},
+      addEventListener: () => {},
+      close: async () => {},
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+  });
+
+  await page.getByTestId('connect-usb').click();
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+  await page.getByTestId('open-firmware').click();
+  await expect(page.getByTestId('flash-firmware')).toHaveText('Reflashear firmware');
+
+  let confirmationRequested = false;
+  page.once('dialog', async (dialog) => {
+    confirmationRequested = true;
+    await dialog.dismiss();
+  });
+  await page.getByTestId('flash-firmware').click();
+
+  expect(confirmationRequested).toBe(true);
+  await expect(page.getByTestId('firmware-screen')).not.toContainText(
+    'Conectá un ESP32 con firmware incompatible',
+  );
 });
 
 test('elige el perfil del dispositivo en Firmware y requiere alinear proyectos existentes', async ({ page }) => {
@@ -572,10 +647,20 @@ test('libera el puerto USB perdido antes de permitir reconectar', async ({ page 
         writable = new WritableStream<Uint8Array>({
           async write(chunk) {
             const line = new TextDecoder().decode(chunk).trim();
+            const request = JSON.parse(line) as { requestId: number };
             const result = await device(line);
             for (const response of Array.isArray(result) ? result : [result]) {
               if (typeof response === 'string') {
-                controller!.enqueue(new TextEncoder().encode(`${response}\n`));
+                let correlatedResponse = response;
+                try {
+                  const message = JSON.parse(response) as Record<string, unknown>;
+                  if (!('event' in message) && !('requestId' in message)) {
+                    correlatedResponse = JSON.stringify({ ...message, requestId: request.requestId });
+                  }
+                } catch {
+                  correlatedResponse = response;
+                }
+                controller!.enqueue(new TextEncoder().encode(`${correlatedResponse}\n`));
               }
             }
           },
@@ -628,11 +713,15 @@ test('espera la respuesta al ping USB mientras termina el arranque de la placa',
       }),
       writable: new WritableStream<Uint8Array>({
         write(chunk) {
-          const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string };
+          const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string; requestId: number };
           if (request.cmd === 'ping') {
             controller.enqueue(new TextEncoder().encode('ets boot log\r\n'));
             setTimeout(() => {
-              controller.enqueue(new TextEncoder().encode('{"ok":true,"pong":true}\r\n'));
+              controller.enqueue(new TextEncoder().encode(`${JSON.stringify({
+                ok: true,
+                pong: true,
+                requestId: request.requestId,
+              })}\r\n`));
             }, 2200);
             return;
           }
@@ -641,7 +730,7 @@ test('espera la respuesta al ping USB mientras termina el arranque de la placa',
             : request.cmd === 'get_status'
               ? {
                   ok: true,
-                  fw: '0.0.7',
+                  fw: '0.0.8',
                   schemaVersion: '1.0',
                   chipFamily: 'ESP32',
                   boardProfileId: 'esp32-devkitc-v4',
@@ -652,7 +741,10 @@ test('espera la respuesta al ping USB mientras termina el arranque de la placa',
                   uptimeMs: 1000,
                 }
               : { ok: true, configLoaded: false, configHash: null, projectConfigHash: null };
-          controller.enqueue(new TextEncoder().encode(`${JSON.stringify(response)}\r\n`));
+          controller.enqueue(new TextEncoder().encode(`${JSON.stringify({
+            ...response,
+            requestId: request.requestId,
+          })}\r\n`));
         },
       }),
       open: async () => {},
@@ -971,7 +1063,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
   await expect(deviceInfo).toContainText('Firmware');
-  await expect(deviceInfo).toContainText('0.0.7');
+  await expect(deviceInfo).toContainText('0.0.8');
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
@@ -1487,7 +1579,7 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
-          fw: '0.0.7',
+          fw: '0.0.8',
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -1523,7 +1615,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   const response = await request.get('/firmware/manifest.json');
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
-  expect(manifest.firmwareVersion).toBe('0.0.7');
+  expect(manifest.firmwareVersion).toBe('0.0.8');
   expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
   expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);
@@ -1548,7 +1640,8 @@ test('muestra la actualización de firmware en una pantalla guiada', async ({ pa
   await expect(page.locator('.firmware-steps')).toContainText('reutiliza el mismo puerto serie autorizado');
   await expect(page.locator('.firmware-steps')).toContainText('no abre otro selector de dispositivo');
   await expect(page.getByText(/mantené presionado BOOT/i)).toBeVisible();
-  await expect(page.getByTestId('flash-firmware')).toBeVisible();
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('firmware-screen')).toContainText('Conectá la placa por USB');
 });
 
 test('permite reintentar el flasheo tras un fallo de conexión sin volver a elegir el puerto', async ({ page }) => {
@@ -1703,7 +1796,8 @@ test('trata un firmware sin claim_control como desactualizado y ofrece actualiza
   await expect(page.getByTestId('status')).toHaveClass(/outdated/);
   await expect(page.getByTestId('firmware-update-alert')).toBeVisible();
   await page.getByTestId('open-firmware').click();
-  await expect(page.getByTestId('flash-firmware')).toBeVisible();
+  await expect(page.getByTestId('flash-firmware')).toHaveCount(0);
+  await expect(page.getByTestId('firmware-screen')).toContainText('Conectá la placa por USB');
 });
 
 test('guía docente permite armar, guardar y preparar para imprimir un plan anual', async ({ page }) => {

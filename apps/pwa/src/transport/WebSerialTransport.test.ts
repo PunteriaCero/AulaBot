@@ -114,6 +114,31 @@ describe('WebSerialTransport', () => {
     await transport.disconnect();
   });
 
+  it('detects a brownout reported in the serial boot log', async () => {
+    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const port = {
+      open: vi.fn().mockResolvedValue(undefined),
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+        },
+      }),
+      writable: new WritableStream<Uint8Array>(),
+      setSignals: vi.fn().mockResolvedValue(undefined),
+      addEventListener: vi.fn(),
+      close: vi.fn().mockResolvedValue(undefined),
+    };
+    vi.stubGlobal('navigator', { serial: { requestPort: vi.fn().mockResolvedValue(port) } });
+    const transport = new WebSerialTransport();
+    await transport.connect();
+
+    controller!.enqueue(new TextEncoder().encode('E BOD: Brownout detector was triggered\n'));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+
+    expect(transport.brownoutDetected).toBe(true);
+    await transport.disconnect();
+  });
+
   it('rejects a pending line read when the serial stream closes', async () => {
     let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
     const readable = new ReadableStream<Uint8Array>({

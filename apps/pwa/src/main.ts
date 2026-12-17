@@ -88,7 +88,7 @@ import { initializeApplicationInsights } from './telemetry';
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
-const CURRENT_FIRMWARE_VERSION = '0.0.7';
+const CURRENT_FIRMWARE_VERSION = '0.0.8';
 const USB_STARTUP_PING_TIMEOUT_MS = 5000;
 const CURRENT_APP_VERSION = '0.0.1';
 const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
@@ -241,7 +241,12 @@ function sendToDevice(
 ): Promise<Record<string, unknown>> {
   return enqueueDeviceOperation(() => {
     if (!connected || transport !== target) throw new Error('not_connected');
-    return sendCommand(target, command, timeoutMs);
+    return sendCommand(
+      target,
+      command,
+      timeoutMs,
+      firmwareProtocolAvailable && target instanceof WebSerialTransport,
+    );
   });
 }
 
@@ -1235,6 +1240,9 @@ function connect(t: DeviceTransport): Promise<void> {
       }
       recordDiagnosticError(error, 'connection', false);
       connectionStatus = 'error';
+      const brownoutHint = t instanceof WebSerialTransport && t.brownoutDetected
+        ? ' El ESP32 informó un brownout; revisá la alimentación USB y desconectá temporalmente los actuadores.'
+        : '';
       loadedConfigHash = undefined;
       loadedProjectIds.clear();
       if (connected) {
@@ -1246,13 +1254,13 @@ function connect(t: DeviceTransport): Promise<void> {
         connectionText = t instanceof WifiTransport ? `No se pudo verificar la placa por Wi-Fi: ${errorText(error)}` : 'Puerto abierto, sin respuesta';
         boardInfo = t instanceof WifiTransport
           ? 'Revisá la dirección local, el código de emparejamiento y el permiso de red del navegador.'
-          : `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}`;
+          : `Puerto abierto, pero no se pudo verificar el firmware: ${errorText(error)}.${brownoutHint}`;
         activeScreen = 'firmware';
       } else {
         connectionText = `No se pudo conectar: ${errorText(error)}`;
         boardInfo = t instanceof WifiTransport
           ? 'Revisá la dirección local, el código de emparejamiento y el permiso de red del navegador.'
-          : 'Revisá el puerto, el cable y que la placa tenga firmware AulaBot.';
+          : `Revisá el puerto, el cable y que la placa tenga firmware AulaBot.${brownoutHint}`;
       }
       render();
     }
@@ -1440,11 +1448,18 @@ async function sendProjectConfig(): Promise<void> {
     if (!(error instanceof Error && error.message === 'timeout')) throw error;
     let status: Record<string, unknown> | undefined;
     try {
-      status = await enqueueDeviceOperation(() => probeDeviceAfterTimeout(target));
+      status = await enqueueDeviceOperation(() =>
+        probeDeviceAfterTimeout(
+          target,
+          firmwareProtocolAvailable && target instanceof WebSerialTransport,
+        ));
     } catch (probeError) {
       throw new Error(`No se recibió confirmación al guardar y tampoco se pudo diagnosticar la placa: ${errorText(probeError)}`);
     }
-    throw new Error(configTimeoutMessage(status));
+    throw new Error(configTimeoutMessage(
+      status,
+      target instanceof WebSerialTransport && target.brownoutDetected,
+    ));
   }
   if (response.ok !== true) throw new Error(`La placa rechazó el proyecto (${String(response.error ?? 'error_desconocido')}).`);
   runtimeStateAvailable = false;
@@ -2529,7 +2544,8 @@ function firmwareMarkup(): string {
   const selectedProfile = getBoardProfile(selectedBoardProfileId);
   const selectedProfileMatchesChip = detectedChipFamily !== undefined &&
     selectedProfile.family === detectedChipFamily;
-  const canFlashFirmware = connected && selectedProfileMatchesChip &&
+  const canFlashFirmware = connected && transport instanceof WebSerialTransport &&
+    selectedProfileMatchesChip &&
     !deviceBoardProfileMismatch && connectionStatus !== 'error';
   const profileSelectionStatus = !connected
     ? 'El perfil se guarda localmente hasta conectar la placa.'
@@ -2585,6 +2601,8 @@ function firmwareMarkup(): string {
             <button class="primary" data-action="flash" data-testid="flash-firmware">${firmwareProtocolAvailable ? 'Reflashear firmware' : 'Actualizar firmware'}</button>`
           : connected && compatible && storageReady && !deviceBoardProfileStored
           ? '<button class="primary" data-action="save-board-profile" data-testid="save-board-profile">Guardar perfil en el ESP32</button>'
+          : connected && !(transport instanceof WebSerialTransport)
+          ? '<p class="muted">Conectá la placa por USB para actualizar o reflashear el firmware.</p>'
           : `<p class="muted">${connected ? 'Firmware AulaBot compatible y perfil verificado.' : 'Conectá una placa para verificar el firmware y guardar el perfil seleccionado.'}</p>`}
         <button class="secondary" data-action="show-project">Volver a la aplicación</button>
       </div>
@@ -3941,7 +3959,7 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'flash') {
       const connectedTransport = transport;
       let selectedPort: SerialPort;
-      if (connected && connectionStatus === 'outdated' && connectedTransport instanceof WebSerialTransport) {
+      if (connected && connectedTransport instanceof WebSerialTransport) {
         selectedPort = connectedTransport.getConnectedPort();
       } else if (connectionStatus === 'error' && flashPort) {
         selectedPort = flashPort;
