@@ -1,4 +1,4 @@
-export {};
+import { ambientAudioPath } from './audioUrl';
 
 const toggle = document.querySelector<HTMLButtonElement>('[data-testid="audio-toggle"]');
 const status = document.querySelector<HTMLElement>('[data-testid="audio-status"]');
@@ -7,7 +7,7 @@ if (!toggle || !status) {
   throw new Error('No se encontró el control global de música.');
 }
 
-const audio = new Audio('/audio/bosque_tranquilo.mp3');
+const audio = new Audio(ambientAudioPath(import.meta.env.BASE_URL));
 audio.loop = true;
 audio.volume = 0.3;
 audio.preload = 'none';
