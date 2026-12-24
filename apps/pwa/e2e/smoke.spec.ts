@@ -38,6 +38,7 @@ async function connectTestBoard(
     let servoBusyReturned = false;
     let runtimeReadsFailing = failRuntimeReads;
     const manualCommandResponses = new Map<string, string | null>();
+    const manualCommandSequences = new Map<string, Array<string | null | undefined>>();
     const manualCommandDelays = new Map<string, number>();
     w.__aulabot.setButtonPressed = device.setButtonPressed;
     w.__aulabot.setRuntimeReadsFailing = (fail: boolean) => {
@@ -49,6 +50,13 @@ async function connectTestBoard(
       if (response === undefined) manualCommandResponses.delete(key);
       else manualCommandResponses.set(key, response);
     };
+    w.__aulabot.setManualCommandSequence = (
+      cmd: string,
+      id: string,
+      responses: Array<string | null | undefined>,
+    ) => {
+      manualCommandSequences.set(commandKey(cmd, id), [...responses]);
+    };
     w.__aulabot.setManualCommandDelay = (cmd: string, id: string, delayMs: number) => {
       const key = commandKey(cmd, id);
       if (delayMs <= 0) manualCommandDelays.delete(key);
@@ -57,11 +65,17 @@ async function connectTestBoard(
     const createTransport = () => new w.__aulabot.VirtualSerialTransport(async (line: string) => {
       const request = JSON.parse(line);
       const key = commandKey(request.cmd, request.id);
+      if (request.cmd === 'claim_control') controlClaimCount += 1;
+      const sequence = manualCommandSequences.get(key);
+      if (sequence?.length) {
+        const response = sequence.shift();
+        if (sequence.length === 0) manualCommandSequences.delete(key);
+        if (response !== undefined) return response;
+      }
       if (manualCommandResponses.has(key)) return manualCommandResponses.get(key);
       if (manualCommandDelays.has(key)) {
         await new Promise((resolve) => setTimeout(resolve, manualCommandDelays.get(key)));
       }
-      if (request.cmd === 'claim_control') controlClaimCount += 1;
       if (request.cmd === 'set_actuator_state' && request.id === 'servo') {
         servoWriteValues.push(request.value);
         if (delayServoWritesMs > 0 && servoWriteValues.length === 1) {
@@ -393,6 +407,24 @@ test('recupera el control si el ESP32 reinicia y pierde la concesión', async ({
     () => page.evaluate(() => (window as any).__aulabot.getControlClaimCount()),
     { timeout: 15000 },
   ).toBe(2);
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+});
+
+test('reintenta recuperar el control después de un acuse perdido de claim_control', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  await page.evaluate(() => {
+    const api = (window as any).__aulabot;
+    api.expireVirtualControlLease();
+    api.setManualCommandSequence('heartbeat', '', ['{"ok":false,"error":"control_lease_expired"}']);
+    api.setManualCommandSequence('claim_control', '', [null, undefined]);
+  });
+
+  await expect.poll(
+    () => page.evaluate(() => (window as any).__aulabot.getControlClaimCount()),
+    { timeout: 15000 },
+  ).toBe(3);
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
 });
 

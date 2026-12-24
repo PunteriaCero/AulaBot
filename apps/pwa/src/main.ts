@@ -261,18 +261,31 @@ function stopControlHeartbeat(): void {
   controlHeartbeatTimer = undefined;
 }
 
+async function renewControlLease(target: DeviceTransport): Promise<void> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 3; attempt += 1) {
+    try {
+      const heartbeat = await sendToDevice(target, { cmd: 'heartbeat' }, 500);
+      if (heartbeat.ok === true) return;
+      if (heartbeat.error !== 'control_lease_expired') {
+        throw new Error(String(heartbeat.error ?? 'control_lease_expired'));
+      }
+
+      const claim = await sendToDevice(target, { cmd: 'claim_control' }, 500);
+      if (claim.ok === true) return;
+      throw new Error(String(claim.error ?? 'control_lease_expired'));
+    } catch (error) {
+      lastError = error;
+      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 200));
+    }
+  }
+  throw lastError instanceof Error ? lastError : new Error(String(lastError));
+}
+
 function startControlHeartbeat(target: DeviceTransport): void {
   stopControlHeartbeat();
   controlHeartbeatTimer = setInterval(() => {
-    void sendToDevice(target, { cmd: 'heartbeat' }).then((response) => {
-      if (response.ok === true) return;
-      if (response.error === 'control_lease_expired') {
-        return sendToDevice(target, { cmd: 'claim_control' }).then((claim) => {
-          if (claim.ok !== true) throw new Error(String(claim.error ?? 'control_lease_expired'));
-        });
-      }
-      throw new Error(String(response.error ?? 'control_lease_expired'));
-    }).catch((error: unknown) => {
+    void renewControlLease(target).catch((error: unknown) => {
       if (!connected || transport !== target) return;
       recordDiagnosticError(error, 'control-heartbeat', false);
       stopControlHeartbeat();
