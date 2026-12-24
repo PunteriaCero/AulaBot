@@ -25,5 +25,11 @@ export default defineConfig(({ mode }) => ({
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',
+    coverage: {
+      // La capa de comunicación con la placa debe mantenerse cubierta; la UI se cubre con Playwright.
+      include: ['src/transport/**', 'src/device/**'],
+      exclude: ['src/**/*.test.ts', 'src/transport/testing/**'],
+      thresholds: { statements: 85, branches: 75, functions: 90, lines: 85 },
+    },
   },
 }));

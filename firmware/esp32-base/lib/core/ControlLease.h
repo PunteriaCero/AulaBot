@@ -11,6 +11,8 @@ public:
     bool owns(const std::string& owner, unsigned long nowMs);
     void release(const std::string& owner);
     std::string activeOwner(unsigned long nowMs);
+    /** Milisegundos hasta que vence la concesión vigente (0 si no hay dueño). */
+    unsigned long remainingMs(unsigned long nowMs);
 
 private:
     std::string owner_;

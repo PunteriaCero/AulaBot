@@ -1,5 +1,7 @@
 import {
   DEFAULT_BOARD_PROFILE_ID,
+  FIRMWARE_VERSION,
+  PROTOCOL_VERSION,
   getBoardProfile,
   isBoardProfileId,
   parseRtttlMelody,
@@ -20,9 +22,17 @@ function projectEquivalentConfig(config: Config): Config {
   };
 }
 
+function randomBootId(): string {
+  return Array.from({ length: 16 }, () => Math.floor(Math.random() * 256).toString(16).padStart(2, '0')).join('');
+}
+
 export interface VirtualDeviceHandler {
   (line: string): Promise<string | string[]>;
   expireControlLease(): void;
+  /** Simula que otro controlador (p. ej. Wi-Fi) tiene la concesión. */
+  occupyControl(owner: string): void;
+  /** Simula un reinicio (p. ej. brownout): pierde la concesión y devuelve el evento de arranque. */
+  reboot(resetReason?: string): string;
   setButtonPressed(pressed: boolean): void;
   setSensorValue(id: string, value: unknown): void;
 }
@@ -34,6 +44,8 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   let wifiConfig: Config['device']['wifi'] = { enabled: false, ssid: '', password: '' };
   let pairingCode = '0123456789abcdef0123456789abcdef';
   let controlOwner = '';
+  let bootId = randomBootId();
+  let resetReason = 'power_on';
   let controlExpiresAt = 0;
   let wifiStatus: 'disabled' | 'connecting' | 'connected' | 'disconnected' | 'error' = 'disabled';
   let wifiScanStatus: 'idle' | 'scanning' | 'complete' | 'error' = 'idle';
@@ -188,7 +200,12 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         if (Date.now() >= controlExpiresAt) controlOwner = '';
         const owner = 'serial';
         if (controlOwner && controlOwner !== owner && request.force !== true) {
-          return JSON.stringify({ ok: false, error: 'control_busy' });
+          return JSON.stringify({
+            ok: false,
+            error: 'busy',
+            scope: 'control',
+            retryAfterMs: Math.max(0, controlExpiresAt - Date.now()),
+          });
         }
         controlOwner = owner;
         controlExpiresAt = Date.now() + 30_000;
@@ -208,7 +225,9 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
       case 'get_status':
         return JSON.stringify({
           ok: true,
-          fw: '0.0.8',
+          fw: FIRMWARE_VERSION,
+          protocol: PROTOCOL_VERSION,
+          bootId,
           schemaVersion: '1.0',
           chipFamily: getBoardProfile(activeBoardProfileId).family,
           boardProfileId: activeBoardProfileId,
@@ -216,7 +235,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           configLoaded: Boolean(config),
           storageReady,
           safeMode,
-          resetReason: 'power_on',
+          resetReason,
           uptimeMs: 0,
         });
       case 'get_config':
@@ -246,7 +265,9 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
       case 'get_pairing_code':
         return JSON.stringify({ ok: true, pairingCode });
       case 'start_wifi_scan':
-        if (wifiScanStatus === 'scanning') return JSON.stringify({ ok: false, error: 'busy' });
+        if (wifiScanStatus === 'scanning') {
+          return JSON.stringify({ ok: false, error: 'busy', scope: 'wifi_scan', retryAfterMs: 1000 });
+        }
         wifiScanStatus = 'complete';
         return JSON.stringify({ ok: true, status: 'scanning' });
       case 'get_wifi_scan_status':
@@ -366,7 +387,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         if (!config || typeof request.id !== 'string') {
           return JSON.stringify({ ok: false, error: 'invalid_config' });
         }
-        if (!safeMode) return JSON.stringify({ ok: false, error: 'busy' });
+        if (!safeMode) return JSON.stringify({ ok: false, error: 'busy', scope: 'automation' });
         const peripheral = config.peripherals.find((item) => item.id === request.id);
         if (!peripheral || !['led', 'servo'].includes(peripheral.type)) {
           return JSON.stringify({ ok: false, error: 'unknown_id' });
@@ -390,7 +411,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         if (!peripheral || !['led', 'servo', 'buzzer', 'passive_buzzer'].includes(peripheral.type)) {
           return JSON.stringify({ ok: false, error: 'unknown_id' });
         }
-        if (safeMode !== true) return JSON.stringify({ ok: false, error: 'busy' });
+        if (safeMode !== true) return JSON.stringify({ ok: false, error: 'busy', scope: 'automation' });
         if (peripheral.type === 'led' && typeof request.value === 'boolean') {
           actuatorValues[peripheral.id] = request.value;
           const firstLed = config.peripherals.find((item) => item.type === 'led');
@@ -465,6 +486,18 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   handle.expireControlLease = () => {
     controlOwner = '';
     controlExpiresAt = 0;
+  };
+  handle.occupyControl = (owner: string) => {
+    controlOwner = owner;
+    controlExpiresAt = Date.now() + 30_000;
+  };
+  handle.reboot = (reason = 'power_on') => {
+    handle.expireControlLease();
+    bootId = randomBootId();
+    resetReason = reason;
+    // Al arrancar, el firmware reanuda las automatizaciones de la configuración persistida.
+    safeMode = false;
+    return JSON.stringify({ event: 'boot', bootId, resetReason, fw: FIRMWARE_VERSION, protocol: PROTOCOL_VERSION });
   };
   return handle;
 }

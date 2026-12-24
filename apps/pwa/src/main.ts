@@ -2,8 +2,10 @@
 
 import {
   BOARD_PROFILES,
+  busyInfo,
   checkPin,
   DEFAULT_BOARD_PROFILE_ID,
+  FIRMWARE_VERSION,
   getBoardProfile,
   getBoardProfileForFamily,
   isAnalogInputPin,
@@ -14,9 +16,11 @@ import {
   MAX_RTTTL_DURATION_MS,
   MAX_RTTTL_NOTES,
   parseRtttlMelody,
+  PROTOCOL_VERSION,
   validateConfig,
   type Automation,
   type BoardProfileId,
+  type BootEvent,
   type ChipFamily,
   type Config,
   type Peripheral,
@@ -57,7 +61,9 @@ import {
 } from './circuit/CircuitBoard';
 import { sha256Hex } from './projects/hash';
 import { flashFirmware } from './firmware/flasher';
-import { sendCommand, type DeviceTransport, type SerialTrafficDirection } from './transport/SerialTransport';
+import { type DeviceTransport, type SerialTrafficDirection } from './transport/SerialTransport';
+import { DeviceRebootedError } from './transport/DeviceChannel';
+import { DeviceSession } from './device/DeviceSession';
 import { configTimeoutMessage, probeDeviceAfterTimeout } from './transport/commandRecovery';
 import {
   appendCommunicationHistoryEntry,
@@ -88,7 +94,6 @@ import { initializeApplicationInsights } from './telemetry';
 const root = document.querySelector<HTMLElement>('#app');
 if (!root) throw new Error('app_root_missing');
 
-const CURRENT_FIRMWARE_VERSION = '0.0.8';
 const USB_STARTUP_PING_TIMEOUT_MS = 5000;
 const CURRENT_APP_VERSION = '0.0.1';
 const frontendUpdateNotice = new FrontendUpdateNotice(window.sessionStorage);
@@ -146,8 +151,9 @@ let browserOnline = navigator.onLine;
 let teacherPlanError = '';
 let teacherPlanLoaded = false;
 let activeDialog: 'device-info' | 'history' | 'wifi' | 'wifi-connect' | 'profile' | 'clarity-consent' | undefined;
+/** Dueño único de la conexión. `transport` y `connected` son proyecciones de su estado. */
+const session = new DeviceSession();
 let transport: DeviceTransport | undefined;
-let pendingTransportCleanup: Promise<void> = Promise.resolve();
 let connected = false;
 let detectedChipFamily: ChipFamily | undefined;
 let deviceBoardProfileId: BoardProfileId | undefined;
@@ -174,8 +180,6 @@ let runtimeStateAvailable = false;
 let flashInProgress = false;
 let flashProgress = 0;
 let flashPort: SerialPort | undefined;
-let commandQueue: Promise<void> = Promise.resolve();
-let controlHeartbeatTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingTimer: ReturnType<typeof setInterval> | undefined;
 let sensorPollingBusy = false;
 let sensorPollingFailed = false;
@@ -239,63 +243,56 @@ function sendToDevice(
   command: Record<string, unknown>,
   timeoutMs = 2000,
 ): Promise<Record<string, unknown>> {
-  return enqueueDeviceOperation(() => {
-    if (!connected || transport !== target) throw new Error('not_connected');
-    return sendCommand(
-      target,
-      command,
-      timeoutMs,
-      firmwareProtocolAvailable && target instanceof WebSerialTransport,
-    );
-  });
+  return session.request(command, timeoutMs, target);
 }
 
+/** Serializa una secuencia de órdenes en la cola de la sesión actual. */
 function enqueueDeviceOperation<T>(operation: () => Promise<T>): Promise<T> {
-  const queuedOperation = commandQueue.then(operation);
-  commandQueue = queuedOperation.then(() => undefined, () => undefined);
-  return queuedOperation;
+  return session.enqueue(() => operation());
 }
 
-function stopControlHeartbeat(): void {
-  if (controlHeartbeatTimer) clearInterval(controlHeartbeatTimer);
-  controlHeartbeatTimer = undefined;
+function sessionEventLabel(boot: BootEvent): string {
+  return boot.resetReason ? ` (motivo: ${boot.resetReason})` : '';
 }
 
-async function renewControlLease(target: DeviceTransport): Promise<void> {
-  let lastError: unknown;
-  for (let attempt = 0; attempt < 3; attempt += 1) {
-    try {
-      const heartbeat = await sendToDevice(target, { cmd: 'heartbeat' }, 500);
-      if (heartbeat.ok === true) return;
-      if (heartbeat.error !== 'control_lease_expired') {
-        throw new Error(String(heartbeat.error ?? 'control_lease_expired'));
-      }
-
-      const claim = await sendToDevice(target, { cmd: 'claim_control' }, 500);
-      if (claim.ok === true) return;
-      throw new Error(String(claim.error ?? 'control_lease_expired'));
-    } catch (error) {
-      lastError = error;
-      if (attempt < 2) await new Promise((resolve) => setTimeout(resolve, 200));
-    }
-  }
-  throw lastError instanceof Error ? lastError : new Error(String(lastError));
-}
-
-function startControlHeartbeat(target: DeviceTransport): void {
-  stopControlHeartbeat();
-  controlHeartbeatTimer = setInterval(() => {
-    void renewControlLease(target).catch((error: unknown) => {
-      if (!connected || transport !== target) return;
-      recordDiagnosticError(error, 'control-heartbeat', false);
-      stopControlHeartbeat();
+session.subscribe((event) => {
+  switch (event.type) {
+    case 'state':
+      transport = session.transport;
+      connected = transport !== undefined;
+      return;
+    case 'disconnected':
+      handleTransportLost(event.transport);
+      return;
+    case 'rebooted':
+      void handleDeviceRebooted(event.transport, event.boot);
+      return;
+    case 'control-lost':
+      if (transport !== event.transport) return;
+      recordDiagnosticError(event.error, 'control-heartbeat', false);
       connectionStatus = 'error';
-      connectionText = 'Se perdió el control de la placa; volvé a conectar.';
+      connectionText = 'Se perdió el control de la placa; se reintentará automáticamente.';
       refreshSensorPolling();
       render();
-    });
-  }, 10_000);
-}
+      return;
+    case 'control-restored':
+      if (transport !== event.transport) return;
+      connectionStatus = compatible ? 'connected' : 'outdated';
+      connectionText = 'Conectado';
+      recordCommunication('system', 'Se recuperó el control de la placa.');
+      refreshSensorPolling();
+      render();
+      return;
+    case 'discarded-line':
+      recordDiagnosticLog(
+        'warning',
+        'serial-discarded-line',
+        `${event.reason}: ${redactCommunicationLine(event.line)}`,
+        false,
+      );
+      return;
+  }
+});
 
 const escapeHtml = (value: string) =>
   value.replace(/[&<>"']/g, (character) => ({
@@ -1065,10 +1062,63 @@ function isSerialConfigurationTransport(
   return target instanceof WebSerialTransport || target instanceof VirtualSerialTransport;
 }
 
+/** La sesión informó que el cable o la red se perdió: limpia la vista de la placa. */
+function handleTransportLost(lost: DeviceTransport): void {
+  stopSensorPolling();
+  detectedChipFamily = undefined;
+  deviceBoardProfileId = undefined;
+  deviceBoardProfileStored = false;
+  firmwareProtocolAvailable = false;
+  firmwareUpdateAlertDismissed = false;
+  deviceBoardProfileMismatch = false;
+  compatible = false;
+  loadedConfigHash = undefined;
+  loadedProjectIds.clear();
+  connectionStatus = 'disconnected';
+  runtimeStateAvailable = false;
+  sensorValues = {};
+  componentValues = {};
+  if (activeDialog === 'device-info' || activeDialog === 'wifi' || activeDialog === 'wifi-connect') {
+    if (activeDialog === 'wifi') stopWifiPolling();
+    activeDialog = undefined;
+  }
+  connectionText = lost instanceof WifiTransport
+    ? 'Se perdió la conexión Wi-Fi local'
+    : 'Se desconectó el cable, revisá la conexión';
+  boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
+  syncText = 'No verificable';
+  automationPaused = undefined;
+  render();
+}
+
+/**
+ * La placa avisó que se reinició: las órdenes manuales pendientes se perdieron y la concesión
+ * se recupera en la sesión. Aquí solo se vuelve a leer su estado para que la vista sea fiel.
+ */
+async function handleDeviceRebooted(target: DeviceTransport, boot: BootEvent): Promise<void> {
+  recordCommunication('system', `La placa se reinició${sessionEventLabel(boot)}.`);
+  if (!compatible || transport !== target) return;
+  pendingComponentCommands.clear();
+  pendingServoAngles.clear();
+  runtimeStateAvailable = false;
+  if (boot.resetReason === 'brownout') {
+    setFeedback('El ESP32 se reinició por un brownout. Revisá la alimentación USB y desconectá temporalmente los actuadores.', 'warning');
+  }
+  try {
+    const status = await sendToDevice(target, { cmd: 'get_status' });
+    session.rememberBootId(status.bootId);
+    automationPaused = typeof status.safeMode === 'boolean' ? status.safeMode : undefined;
+    await checkSync();
+  } catch (error) {
+    recordDiagnosticError(error, 'reboot-status');
+  }
+  refreshSensorPolling();
+  render();
+}
+
 function connect(t: DeviceTransport): Promise<void> {
   return (async () => {
     try {
-      await pendingTransportCleanup;
       loadedConfigHash = undefined;
       loadedProjectIds.clear();
       detectedChipFamily = undefined;
@@ -1085,54 +1135,19 @@ function connect(t: DeviceTransport): Promise<void> {
       t.onTraffic((direction, line) => recordCommunication(direction, line));
       t.onEvent(handleDeviceEvent);
       render();
-      await t.connect();
-      transport = t;
+      await session.open(t);
       flashPort = t instanceof WebSerialTransport ? t.getConnectedPort() : undefined;
       runtimeStateAvailable = false;
       sensorValues = {};
       componentValues = {};
       sensorPollingFailed = false;
       sensorPollingError = '';
-      connected = true;
       compatible = false;
       connectionText = 'Conectado';
       boardInfo = t instanceof WifiTransport
         ? 'Red local alcanzada. Verificando firmware AulaBot…'
         : 'Puerto abierto. Verificando firmware AulaBot…';
       syncText = 'No verificable';
-      t.onDisconnect(() => {
-        stopControlHeartbeat();
-        stopSensorPolling();
-        pendingTransportCleanup = t.disconnect().catch((error: unknown) => {
-          recordDiagnosticError(error, 'disconnect-cleanup', false);
-        });
-        if (transport === t) transport = undefined;
-        connected = false;
-        detectedChipFamily = undefined;
-        deviceBoardProfileId = undefined;
-        deviceBoardProfileStored = false;
-        firmwareProtocolAvailable = false;
-        firmwareUpdateAlertDismissed = false;
-        deviceBoardProfileMismatch = false;
-        compatible = false;
-        loadedConfigHash = undefined;
-        loadedProjectIds.clear();
-        connectionStatus = 'disconnected';
-        runtimeStateAvailable = false;
-        sensorValues = {};
-        componentValues = {};
-        if (activeDialog === 'device-info' || activeDialog === 'wifi' || activeDialog === 'wifi-connect') {
-          if (activeDialog === 'wifi') stopWifiPolling();
-          activeDialog = undefined;
-        }
-        connectionText = t instanceof WifiTransport
-          ? 'Se perdió la conexión Wi-Fi local'
-          : 'Se desconectó el cable, revisá la conexión';
-        boardInfo = 'La placa puede seguir ejecutando la última configuración cargada.';
-        syncText = 'No verificable';
-        automationPaused = undefined;
-        render();
-      });
       render();
       let recoveredStatus: Record<string, unknown> | undefined;
       let ping: Record<string, unknown>;
@@ -1170,24 +1185,28 @@ function connect(t: DeviceTransport): Promise<void> {
         render();
         return;
       }
-      let control = await sendToDevice(t, { cmd: 'claim_control' });
-      if (control.ok !== true && control.error === 'control_busy' && t instanceof WebSerialTransport) {
+      let control = await session.claimControl();
+      const controlTaken = busyInfo(control)?.scope === 'control';
+      if (controlTaken && t instanceof WebSerialTransport) {
         if (window.confirm('Otra conexión está controlando la placa. ¿Tomar el control por USB?')) {
-          control = await sendToDevice(t, { cmd: 'claim_control', force: true });
+          control = await session.claimControl(true);
         }
       }
       // Un firmware anterior al protocolo de control responde ping pero no conoce claim_control.
       const legacyFirmware = control.ok !== true && control.error === 'unknown_cmd';
       if (control.ok !== true && !legacyFirmware) {
-        throw new Error(control.error === 'control_busy'
+        throw new Error(busyInfo(control)?.scope === 'control'
           ? 'La placa está ocupada por otro controlador. Esperá a que se desconecte o tomá el control por USB.'
           : `No se pudo tomar el control de la placa (${String(control.error ?? 'error_desconocido')}).`);
       }
-      if (!legacyFirmware) startControlHeartbeat(t);
       const status = recoveredStatus ?? await sendToDevice(t, { cmd: 'get_status' });
+      session.rememberBootId(status.bootId);
       detectedChipFamily = isChipFamily(status.chipFamily) ? status.chipFamily : undefined;
       firmwareProtocolAvailable = !legacyFirmware &&
-        status.fw === CURRENT_FIRMWARE_VERSION && status.schemaVersion === '1.0';
+        status.fw === FIRMWARE_VERSION &&
+        status.protocol === PROTOCOL_VERSION &&
+        status.schemaVersion === '1.0';
+      session.strictCorrelation = firmwareProtocolAvailable && t instanceof WebSerialTransport;
       storageReady = status.storageReady === true;
       const reportedBoardProfileId = isBoardProfileId(status.boardProfileId) &&
         detectedChipFamily &&
@@ -1240,20 +1259,15 @@ function connect(t: DeviceTransport): Promise<void> {
       if (compatible) await checkSync();
       render();
     } catch (error) {
-      stopControlHeartbeat();
       if (t instanceof WifiTransport && connected) {
-        connected = false;
-        transport = undefined;
         try {
-          await enqueueDeviceOperation(() => t.disconnect());
+          await session.close();
         } catch (disconnectError) {
           recordDiagnosticError(disconnectError, 'wifi-connect-cleanup', false);
         }
       }
       if (error instanceof PortSelectionCancelledError) {
-        connected = false;
         compatible = false;
-        transport = undefined;
         connectionStatus = 'disconnected';
         loadedConfigHash = undefined;
         loadedProjectIds.clear();
@@ -1472,6 +1486,12 @@ async function sendProjectConfig(): Promise<void> {
   try {
     response = await sendToDevice(target, { cmd: 'set_config', config: project.config });
   } catch (error) {
+    if (error instanceof DeviceRebootedError) {
+      throw new Error(configTimeoutMessage(
+        { resetReason: error.boot.resetReason ?? 'unknown' },
+        error.boot.resetReason === 'brownout',
+      ));
+    }
     if (!(error instanceof Error && error.message === 'timeout')) throw error;
     let status: Record<string, unknown> | undefined;
     try {
@@ -3937,16 +3957,12 @@ async function handleAction(button: HTMLElement): Promise<void> {
     } else if (action === 'connect-usb') {
       flashPort = undefined;
       if (connected) {
-        const currentTransport = transport;
-        stopControlHeartbeat();
         try {
-          if (currentTransport) await enqueueDeviceOperation(() => currentTransport.disconnect());
+          await session.close();
         } catch (error) {
           recordDiagnosticError(error, 'disconnect');
           setFeedback(`Se cerró la conexión local, pero no se pudo confirmar la liberación del control: ${errorText(error)}`, 'error');
         } finally {
-          transport = undefined;
-          connected = false;
           detectedChipFamily = undefined;
           deviceBoardProfileId = undefined;
           deviceBoardProfileStored = false;
@@ -3999,9 +4015,7 @@ async function handleAction(button: HTMLElement): Promise<void> {
       }
       if (!window.confirm('Se escribirá el firmware AulaBot en el ESP32. La PWA no borrará LittleFS ni tus proyectos locales. ¿Continuar?')) return;
       flashPort = selectedPort;
-      if (connectedTransport instanceof WebSerialTransport) await connectedTransport.disconnect();
-      transport = undefined;
-      connected = false;
+      if (connectedTransport instanceof WebSerialTransport) await session.close();
       compatible = false;
       automationPaused = undefined;
       connectionStatus = 'connecting';
@@ -4110,20 +4124,19 @@ async function handleAction(button: HTMLElement): Promise<void> {
       await runComponentCommand(
         id,
         target,
-        () => enqueueDeviceOperation(async () => {
-          if (!connected || transport !== target) throw new Error('not_connected');
+        () => session.enqueue(async (active) => {
           const command = { cmd: 'set_actuator_state', id, value: nextLedState };
-          let response = await sendCommand(target, command);
-          if (response.ok !== true && response.error === 'busy') {
-            const pauseResponse = await sendCommand(target, { cmd: 'safe_mode', enabled: true });
+          let response = await session.send(active, command);
+          if (busyInfo(response)?.scope === 'automation') {
+            const pauseResponse = await session.send(active, { cmd: 'safe_mode', enabled: true });
             if (pauseResponse.ok !== true) {
               throw new Error(`No se pudo pausar el circuito para recuperar el LED (${String(pauseResponse.error ?? 'respuesta_invalida')}).`);
             }
             recoveredFromBusy = true;
-            response = await sendCommand(target, command);
+            response = await session.send(active, command);
           }
           return response;
-        }),
+        }, target),
         () => {
           if (recoveredFromBusy) automationPaused = true;
           componentValues = { ...componentValues, [id]: nextLedState };
@@ -4228,20 +4241,19 @@ async function setServoAngle(id: string, angle: number): Promise<void> {
   await runComponentCommand(
     id,
     target,
-    () => enqueueDeviceOperation(async () => {
-      if (!connected || transport !== target) throw new Error('not_connected');
+    () => session.enqueue(async (active) => {
       const command = { cmd: 'set_actuator_state', id, value: angle };
-      let response = await sendCommand(target, command);
-      if (response.ok !== true && response.error === 'busy') {
-        const pauseResponse = await sendCommand(target, { cmd: 'safe_mode', enabled: true });
+      let response = await session.send(active, command);
+      if (busyInfo(response)?.scope === 'automation') {
+        const pauseResponse = await session.send(active, { cmd: 'safe_mode', enabled: true });
         if (pauseResponse.ok !== true) {
           throw new Error(`No se pudo pausar el circuito para recuperar el servo (${String(pauseResponse.error ?? 'respuesta_invalida')}).`);
         }
         recoveredFromBusy = true;
-        response = await sendCommand(target, command);
+        response = await session.send(active, command);
       }
       return response;
-    }),
+    }, target),
     () => {
       if (recoveredFromBusy) automationPaused = true;
       componentValues = { ...componentValues, [id]: angle };
@@ -4273,7 +4285,12 @@ async function runComponentCommand(
     onSuccess();
     feedbackMessage = typeof successMessage === 'function' ? successMessage() : successMessage;
   } catch (error) {
-    if (errorText(error) === 'timeout') {
+    if (error instanceof DeviceRebootedError) {
+      feedbackMessage = `La placa se reinició mientras ejecutaba la orden${sessionEventLabel(error.boot)}.${
+        error.boot.resetReason === 'brownout'
+          ? ' Revisá la alimentación USB y desconectá temporalmente los actuadores.'
+          : ''}`;
+    } else if (errorText(error) === 'timeout') {
       const brownoutHint = target instanceof WebSerialTransport && target.brownoutDetected
         ? ' El ESP32 informó un brownout; revisá la alimentación USB y desconectá temporalmente los actuadores.'
         : '';
@@ -4571,7 +4588,11 @@ root.addEventListener('pointercancel', () => {
   render();
 });
 
-root.addEventListener('change', async (event) => {
+root.addEventListener('change', (event) => {
+  void handleChangeEvent(event).catch((error: unknown) => recordDiagnosticError(error, 'change-handler'));
+});
+
+async function handleChangeEvent(event: Event): Promise<void> {
   const target = event.target;
   if (!(target instanceof HTMLInputElement || target instanceof HTMLSelectElement || target instanceof HTMLTextAreaElement)) return;
   if (target instanceof HTMLInputElement && target.id === 'profile-image-file' && target.files?.[0]) {
@@ -4650,7 +4671,7 @@ root.addEventListener('change', async (event) => {
   } catch (error) {
     setFeedback(errorText(error), 'error');
   }
-});
+}
 
 window.addEventListener('online', () => {
   browserOnline = true;

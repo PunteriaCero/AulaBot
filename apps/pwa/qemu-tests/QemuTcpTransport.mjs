@@ -89,6 +89,10 @@ export class QemuTcpTransport {
     this.#handleClose();
   }
 
+  drain() {
+    return this.#lines.splice(0);
+  }
+
   onDisconnect(callback) {
     this.#disconnectCallbacks.push(callback);
   }

@@ -33,3 +33,8 @@ std::string ControlLease::activeOwner(unsigned long nowMs) {
     if (!owner_.empty() && static_cast<long>(nowMs - expiresAtMs_) >= 0) owner_.clear();
     return owner_;
 }
+
+unsigned long ControlLease::remainingMs(unsigned long nowMs) {
+    if (activeOwner(nowMs).empty()) return 0;
+    return expiresAtMs_ - nowMs;
+}

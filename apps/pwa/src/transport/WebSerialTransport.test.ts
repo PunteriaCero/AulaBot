@@ -248,38 +248,4 @@ describe('WebSerialTransport', () => {
     expect(requestPort).toHaveBeenCalledTimes(1);
     await flasherConnection.disconnect();
   });
-
-  it('releases the control lease before closing the USB connection', async () => {
-    let controller: ReadableStreamDefaultController<Uint8Array> | undefined;
-    const readable = new ReadableStream<Uint8Array>({
-      start(streamController) {
-        controller = streamController;
-      },
-    });
-    const commands: string[] = [];
-    const writable = new WritableStream<Uint8Array>({
-      write(chunk) {
-        const request = JSON.parse(new TextDecoder().decode(chunk)) as { cmd: string };
-        commands.push(request.cmd);
-        controller!.enqueue(new TextEncoder().encode('{"ok":true}\n'));
-      },
-    });
-    const port = {
-      open: vi.fn().mockResolvedValue(undefined),
-      readable,
-      writable,
-      setSignals: vi.fn().mockResolvedValue(undefined),
-      addEventListener: vi.fn(),
-      close: vi.fn().mockResolvedValue(undefined),
-    };
-    vi.stubGlobal('navigator', { serial: { requestPort: vi.fn().mockResolvedValue(port) } });
-    const transport = new WebSerialTransport();
-    await transport.connect();
-    await expect(sendCommand(transport, { cmd: 'claim_control' })).resolves.toMatchObject({ ok: true });
-
-    await transport.disconnect();
-
-    expect(commands).toEqual(['claim_control', 'release_control']);
-    expect(port.close).toHaveBeenCalledOnce();
-  });
 });

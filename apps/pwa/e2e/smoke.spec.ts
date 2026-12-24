@@ -117,6 +117,7 @@ async function connectTestBoard(
     };
     w.__aulabot.getServoWriteValues = () => [...servoWriteValues];
     w.__aulabot.unplugVirtual = () => transport.unplug();
+    w.__aulabot.rebootVirtual = (resetReason: string) => transport.emit(device.reboot(resetReason));
     w.__aulabot.emitTestSensorEvent = (values: Record<string, unknown>) =>
       transport.push(JSON.stringify({ event: 'sensors', values }));
     await w.__aulabot.useVirtual(transport);
@@ -331,7 +332,8 @@ test('conecta la PWA por Wi-Fi local con IP y código de emparejamiento', async 
         claim_control: { ok: true, leaseMs: 30000 },
         get_status: {
           ok: true,
-          fw: '0.0.8',
+          fw: '0.0.9',
+          protocol: 2,
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -428,6 +430,22 @@ test('reintenta recuperar el control después de un acuse perdido de claim_contr
   await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
 });
 
+test('reacciona al aviso de reinicio de la placa sin esperar timeouts', async ({ page }) => {
+  await page.goto('/');
+  await openTool(page);
+  await connectTestBoard(page);
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+
+  await page.evaluate(() => (window as any).__aulabot.rebootVirtual('brownout'));
+
+  await expect(page.getByText(/se reinició por un brownout/)).toBeVisible();
+  await expect.poll(
+    () => page.evaluate(() => (window as any).__aulabot.getControlClaimCount()),
+    { timeout: 3000 },
+  ).toBe(2);
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Conectado');
+});
+
 test('deshabilita la configuración Wi-Fi si el firmware está desactualizado', async ({ page }) => {
   await page.goto('/');
   await openTool(page);
@@ -504,7 +522,8 @@ test('permite reflashear firmware compatible por USB', async ({ page }) => {
               : request.cmd === 'get_status'
                 ? {
                     ok: true,
-                    fw: '0.0.8',
+                    fw: '0.0.9',
+                    protocol: 2,
                     schemaVersion: '1.0',
                     chipFamily: 'ESP32',
                     boardProfileId: 'esp32-devkitc-v4',
@@ -762,7 +781,8 @@ test('espera la respuesta al ping USB mientras termina el arranque de la placa',
             : request.cmd === 'get_status'
               ? {
                   ok: true,
-                  fw: '0.0.8',
+                  fw: '0.0.9',
+                  protocol: 2,
                   schemaVersion: '1.0',
                   chipFamily: 'ESP32',
                   boardProfileId: 'esp32-devkitc-v4',
@@ -821,7 +841,8 @@ test('reintenta el ping USB si la placa se reinicia mientras responde', async ({
               : request.cmd === 'get_status'
                 ? {
                     ok: true,
-                    fw: '0.0.8',
+                    fw: '0.0.9',
+                    protocol: 2,
                     schemaVersion: '1.0',
                     chipFamily: 'ESP32',
                     boardProfileId: 'esp32-devkitc-v4',
@@ -1220,7 +1241,7 @@ test('sincroniza un proyecto con el dispositivo de prueba y separa enviar de ini
   await page.getByTestId('device-info').click();
   const deviceInfo = page.getByTestId('device-info-dialog');
   await expect(deviceInfo).toContainText('Firmware');
-  await expect(deviceInfo).toContainText('0.0.8');
+  await expect(deviceInfo).toContainText('0.0.9');
   await expect(deviceInfo.locator('.config-json')).toContainText('"schemaVersion": "1.0"');
   await deviceInfo.getByRole('button', { name: 'Cerrar', exact: true }).click();
 
@@ -1736,7 +1757,8 @@ test('recupera almacenamiento no disponible desde la pantalla Firmware', async (
       if (request.cmd === 'get_status') {
         return JSON.stringify({
           ok: true,
-          fw: '0.0.8',
+          fw: '0.0.9',
+          protocol: 2,
           schemaVersion: '1.0',
           chipFamily: 'ESP32',
           boardProfileId: 'esp32-devkitc-v4',
@@ -1772,7 +1794,7 @@ test('incluye el manifiesto del firmware en el build web', async ({ request }) =
   const response = await request.get('/firmware/manifest.json');
   expect(response.ok()).toBeTruthy();
   const manifest = await response.json();
-  expect(manifest.firmwareVersion).toBe('0.0.8');
+  expect(manifest.firmwareVersion).toBe('0.0.9');
   expect(manifest.formatVersion).toBe(2);
   expect(manifest.eraseAll).toBe(false);
   expect(Object.keys(manifest.boards).sort()).toEqual(['ESP32', 'ESP32-C3', 'ESP32-C6', 'ESP32-S2', 'ESP32-S3']);

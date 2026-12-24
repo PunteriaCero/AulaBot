@@ -11,6 +11,16 @@ export {
   parseRtttlMelody,
 } from './rtttl';
 export type { RtttlNote } from './rtttl';
+export {
+  BUSY_SCOPES,
+  COMMANDS,
+  FIRMWARE_VERSION,
+  PROTOCOL_VERSION,
+  busyInfo,
+  commandPolicy,
+  isBootEvent,
+} from './protocol';
+export type { BootEvent, BusyInfo, BusyScope, CommandName, CommandPolicy } from './protocol';
 import {
   DEFAULT_BOARD_PROFILE_ID,
   getBoardProfile,

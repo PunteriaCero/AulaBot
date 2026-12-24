@@ -14,6 +14,7 @@ const platformioHome = process.env.PLATFORMIO_CORE_DIR || path.join(os.homedir()
 const platformioPackages = path.join(platformioHome, 'packages');
 let qemuProcess;
 let transport;
+let bootEvent;
 let tempDirectory;
 let qemuOutput = '';
 
@@ -138,7 +139,7 @@ async function waitForFirmwareBoot(transport, timeoutMs = 15_000) {
     const line = await transport.readLine(deadline - Date.now());
     try {
       const message = JSON.parse(line);
-      if (message?.event === 'boot') return;
+      if (message?.event === 'boot') return message;
     } catch {
       // Startup output may include non-JSON lines.
     }
@@ -172,7 +173,7 @@ describe('PWA transport to ESP32 firmware in QEMU', () => {
     transport = new QemuTcpTransport('127.0.0.1', port);
     try {
       await transport.connect(15_000);
-      await waitForFirmwareBoot(transport);
+      bootEvent = await waitForFirmwareBoot(transport);
     } catch (error) {
       throw new Error(`${error.message}\nQEMU output:\n${qemuOutput}`);
     }
@@ -182,6 +183,16 @@ describe('PWA transport to ESP32 firmware in QEMU', () => {
     if (transport) await transport.disconnect();
     await stopQemu();
     if (tempDirectory) rmSync(tempDirectory, { recursive: true, force: true });
+  });
+
+  it('announces each boot with its identity, reset reason and protocol', () => {
+    expect(bootEvent).toMatchObject({
+      event: 'boot',
+      bootId: expect.stringMatching(/^[0-9a-f]{32}$/),
+      resetReason: expect.any(String),
+      fw: '0.0.9',
+      protocol: 2,
+    });
   });
 
   it('sends a PWA ping through the simulated ESP32 UART', async () => {
@@ -196,7 +207,9 @@ describe('PWA transport to ESP32 firmware in QEMU', () => {
 
     expect(status).toMatchObject({
       ok: true,
-      fw: '0.0.8',
+      fw: '0.0.9',
+      protocol: 2,
+      bootId: bootEvent.bootId,
       schemaVersion: '1.0',
       chipFamily: 'ESP32',
       boardProfileId: 'esp32-devkitc-v4',

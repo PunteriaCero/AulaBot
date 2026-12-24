@@ -77,6 +77,30 @@ std::string error(const char* code, const char* detail = nullptr) {
     return serialize(res);
 }
 
+constexpr unsigned long kWifiScanRetryMs = 1000;
+}  // namespace
+
+std::string busyError(const char* scope, unsigned long retryAfterMs) {
+    JsonDocument res;
+    res["ok"] = false;
+    res["error"] = "busy";
+    res["scope"] = scope;
+    if (retryAfterMs > 0) res["retryAfterMs"] = retryAfterMs;
+    return serialize(res);
+}
+
+std::string bootEventJson(const DeviceState& state) {
+    JsonDocument event;
+    event["event"] = "boot";
+    event["bootId"] = state.bootId;
+    event["resetReason"] = state.resetReason;
+    event["fw"] = FW_VERSION;
+    event["protocol"] = PROTOCOL_VERSION;
+    return serialize(event);
+}
+
+namespace {
+
 bool pinExposed(int pin, const std::string& boardProfileId) {
     if (boardProfileId == "esp32-devkitc-v4") return pin <= kMaxGpio && pin != 37 && pin != 38;
     if (boardProfileId == "esp32-s2-devkitm-1-n4r2") {
@@ -720,6 +744,8 @@ std::string handleCommand(
     } else if (std::string(cmd) == "get_status") {
         res["ok"] = true;
         res["fw"] = FW_VERSION;
+        res["protocol"] = PROTOCOL_VERSION;
+        res["bootId"] = state.bootId;
         res["schemaVersion"] = "1.0";
         res["chipFamily"] = state.chipFamily;
         res["boardProfileId"] = state.boardProfileId;
@@ -865,7 +891,7 @@ std::string handleCommand(
         res["ok"] = true;
         res["pairingCode"] = state.pairingCode;
     } else if (std::string(cmd) == "start_wifi_scan") {
-        if (state.wifiScanStatus == "scanning") return error("busy");
+        if (state.wifiScanStatus == "scanning") return busyError("wifi_scan", kWifiScanRetryMs);
         state.wifiScanStatus = "scanning";
         state.wifiScanRequested = true;
         state.wifiScanError.clear();
@@ -933,7 +959,7 @@ std::string handleCommand(
         std::string id;
         if (!getId(req, id)) return error("invalid_config");
         if (!state.configLoaded) return error("invalid_config");
-        if (!state.safeMode) return error("busy");
+        if (!state.safeMode) return busyError("automation");
         PeripheralState* peripheral = nullptr;
         for (PeripheralState& item : state.peripherals) {
             if (item.id == id) {
@@ -961,7 +987,7 @@ std::string handleCommand(
         std::string id;
         if (!getId(req, id)) return error("invalid_config");
         if (!state.configLoaded) return error("invalid_config");
-        if (!state.safeMode) return error("busy");
+        if (!state.safeMode) return busyError("automation");
         PeripheralState* peripheral = nullptr;
         for (PeripheralState& item : state.peripherals) {
             if (item.id == id) {
@@ -1083,7 +1109,9 @@ std::string dispatchProtocolCommand(
     if (command == "claim_control") {
         const bool force = request["force"] == true;
         if (fromWifi && force) return error("not_allowed");
-        if (!controlLease.acquire(owner, nowMs, force)) return error("control_busy");
+        if (!controlLease.acquire(owner, nowMs, force)) {
+            return busyError("control", controlLease.remainingMs(nowMs));
+        }
         return "{\"ok\":true,\"leaseMs\":30000}";
     }
     if (command == "heartbeat") {
@@ -1091,7 +1119,10 @@ std::string dispatchProtocolCommand(
         return "{\"ok\":true}";
     }
     if (command == "release_control") {
-        if (controlLease.activeOwner(nowMs) != owner) return error("control_busy");
+        const std::string currentOwner = controlLease.activeOwner(nowMs);
+        if (!currentOwner.empty() && currentOwner != owner) {
+            return busyError("control", controlLease.remainingMs(nowMs));
+        }
         controlLease.release(owner);
         return "{\"ok\":true}";
     }
@@ -1102,9 +1133,11 @@ std::string dispatchProtocolCommand(
 
     const std::string activeOwner = controlLease.activeOwner(nowMs);
     if (!isReadOnlyCommand(command) && activeOwner != owner) {
-        if (!activeOwner.empty()) return error("control_busy");
+        if (!activeOwner.empty()) return busyError("control", controlLease.remainingMs(nowMs));
         if (fromWifi) return error("control_required");
-        if (!controlLease.acquire(owner, nowMs)) return error("control_busy");
+        if (!controlLease.acquire(owner, nowMs)) {
+            return busyError("control", controlLease.remainingMs(nowMs));
+        }
     } else if (activeOwner == owner) {
         controlLease.renew(owner, nowMs);
     }

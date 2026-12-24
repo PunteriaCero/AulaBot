@@ -1,5 +1,5 @@
 import type { DeviceTransport } from './SerialTransport';
-import { DEFAULT_BOARD_PROFILE_ID } from '@aulabot/schema';
+import { DEFAULT_BOARD_PROFILE_ID, FIRMWARE_VERSION, PROTOCOL_VERSION } from '@aulabot/schema';
 
 type DeviceHandler = (line: string) => string | string[] | null | Promise<string | string[] | null>;
 
@@ -75,6 +75,15 @@ export class VirtualSerialTransport implements DeviceTransport {
     this.disconnectCbs.forEach((cb) => cb());
   }
 
+  /** Emite una línea espontánea de la placa (log o evento, p. ej. `{"event":"boot"}`). */
+  emit(line: string) {
+    this.push(line);
+  }
+
+  drain(): string[] {
+    return this.queue.splice(0);
+  }
+
   private push(line: string) {
     this.notifyTraffic('received', line);
     if (line.startsWith('{')) {
@@ -128,7 +137,8 @@ export function defaultDevice(line: string): string {
     case 'get_status':
       return JSON.stringify({
         ok: true,
-        fw: '0.0.8',
+        fw: FIRMWARE_VERSION,
+        protocol: PROTOCOL_VERSION,
         schemaVersion: '1.0',
         chipFamily: 'ESP32',
         boardProfileId: DEFAULT_BOARD_PROFILE_ID,

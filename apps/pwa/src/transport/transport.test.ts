@@ -104,7 +104,7 @@ describe('VirtualDevice command coverage', () => {
 
     await expect(sendVirtualCommand(device, { cmd: 'get_status' })).resolves.toMatchObject({
       ok: true,
-      fw: '0.0.8',
+      fw: '0.0.9',
       chipFamily: 'ESP32-C3',
       boardProfileId: 'esp32-c3-devkitm-1-v1-mini-1',
       configLoaded: false,

@@ -13,6 +13,9 @@
 #define AULABOT_DEFAULT_BOARD_PROFILE_ID "esp32-devkitc-v4"
 #endif
 
+// Versión del contrato de comandos; debe coincidir con PROTOCOL_VERSION de packages/schema.
+constexpr int PROTOCOL_VERSION = 2;
+
 struct PeripheralState {
     std::string id;
     std::string type;
@@ -57,6 +60,7 @@ struct DeviceState {
     bool storageReady = false;
     bool safeMode = false;
     std::string resetReason = "unknown";
+    std::string bootId;
     bool automationEnabled = false;
     std::vector<AutomationRule> automationRules;
     bool ledOn = false;
@@ -108,6 +112,11 @@ void updateButtonState(DeviceState& state, bool pressed, unsigned long nowMs);
 void updatePeripheralButtonState(DeviceState& state, PeripheralState& peripheral, bool pressed, unsigned long nowMs);
 std::string sensorEventJson(const DeviceState& state);
 void expireActuatorTests(DeviceState& state, unsigned long nowMs);
+
+// `{"ok":false,"error":"busy","scope":...,"retryAfterMs":...}`; scope: control, automation, wifi_scan, device.
+std::string busyError(const char* scope, unsigned long retryAfterMs = 0);
+// Evento emitido al terminar el arranque para que la PWA detecte reinicios sin inferirlos por timeouts.
+std::string bootEventJson(const DeviceState& state);
 
 // Procesa una línea de comando y devuelve la línea de respuesta (sin '\n').
 std::string handleCommand(

@@ -1,0 +1,132 @@
+{
+  "$comment": "Contrato ejecutable PWA ↔ ESP32. Lo consumen packages/schema (catálogo), apps/pwa (VirtualDevice) y firmware/esp32-base/test/test_contract (Protocol.cpp). Cada caso ejecuta `steps` y compara la respuesta de `request` con `expect` (subconjunto; null exige null). `as: other` ejecuta el paso como otro controlador.",
+  "protocolVersion": 2,
+  "commands": {
+    "ping": { "idempotent": true, "readOnly": true },
+    "get_status": { "idempotent": true, "readOnly": true },
+    "get_config": { "idempotent": true, "readOnly": true },
+    "get_config_hash": { "idempotent": true, "readOnly": true },
+    "get_runtime_state": { "idempotent": true, "readOnly": true },
+    "read_sensor": { "idempotent": true, "readOnly": true },
+    "get_wifi_status": { "idempotent": true, "readOnly": true },
+    "get_wifi_scan_status": { "idempotent": true, "readOnly": true },
+    "get_wifi_scan_results": { "idempotent": true, "readOnly": true },
+    "get_pairing_code": { "idempotent": true, "readOnly": true },
+    "claim_control": { "idempotent": true, "readOnly": false },
+    "heartbeat": { "idempotent": true, "readOnly": false },
+    "release_control": { "idempotent": false, "readOnly": false },
+    "set_board_profile": { "idempotent": true, "readOnly": false },
+    "set_actuator_state": { "idempotent": true, "readOnly": false },
+    "safe_mode": { "idempotent": true, "readOnly": false },
+    "stream_sensors": { "idempotent": true, "readOnly": false },
+    "set_config": { "idempotent": false, "readOnly": false },
+    "set_wifi_config": { "idempotent": false, "readOnly": false },
+    "start_wifi_scan": { "idempotent": false, "readOnly": false },
+    "test_actuator": { "idempotent": false, "readOnly": false },
+    "format_storage": { "idempotent": false, "readOnly": false }
+  },
+  "config": {
+    "schemaVersion": "1.0",
+    "device": { "name": "Contrato", "wifi": { "enabled": false, "ssid": "", "password": "" } },
+    "peripherals": [
+      { "id": "boton", "name": "Botón", "type": "button", "role": "sensor", "pins": { "signal": 26 }, "config": { "activeLow": true, "internalPullup": true, "debounceMs": 50 } },
+      { "id": "luz", "name": "LED", "type": "led", "role": "actuator", "pins": { "signal": 25 }, "config": { "activeLow": false, "pwm": false } }
+    ],
+    "automations": []
+  },
+  "cases": [
+    {
+      "name": "ping responde pong",
+      "request": { "cmd": "ping" },
+      "expect": { "ok": true, "pong": true }
+    },
+    {
+      "name": "get_status informa la versión de protocolo",
+      "request": { "cmd": "get_status" },
+      "expect": { "ok": true, "protocol": 2, "schemaVersion": "1.0", "storageReady": true }
+    },
+    {
+      "name": "un comando desconocido se rechaza",
+      "request": { "cmd": "no_existe" },
+      "expect": { "ok": false, "error": "unknown_cmd" }
+    },
+    {
+      "name": "claim_control otorga la concesión",
+      "request": { "cmd": "claim_control" },
+      "expect": { "ok": true, "leaseMs": 30000 }
+    },
+    {
+      "name": "heartbeat sin concesión informa que venció",
+      "request": { "cmd": "heartbeat" },
+      "expect": { "ok": false, "error": "control_lease_expired" }
+    },
+    {
+      "name": "claim_control con otro controlador activo responde busy de control",
+      "steps": [{ "as": "other", "request": { "cmd": "claim_control" } }],
+      "request": { "cmd": "claim_control" },
+      "expect": { "ok": false, "error": "busy", "scope": "control" }
+    },
+    {
+      "name": "release_control sin dueño es idempotente",
+      "request": { "cmd": "release_control" },
+      "expect": { "ok": true }
+    },
+    {
+      "name": "get_runtime_state sin configuración",
+      "request": { "cmd": "get_runtime_state" },
+      "expect": { "ok": false, "error": "invalid_config" }
+    },
+    {
+      "name": "get_config_hash sin configuración devuelve huellas nulas",
+      "request": { "cmd": "get_config_hash" },
+      "expect": { "ok": true, "configLoaded": false, "configHash": null, "projectConfigHash": null }
+    },
+    {
+      "name": "set_config deja el circuito en pausa",
+      "steps": [{ "request": { "cmd": "set_config", "config": "$config" } }],
+      "request": { "cmd": "get_status" },
+      "expect": { "ok": true, "configLoaded": true, "safeMode": true }
+    },
+    {
+      "name": "control manual del LED con el circuito en pausa",
+      "steps": [{ "request": { "cmd": "set_config", "config": "$config" } }],
+      "request": { "cmd": "set_actuator_state", "id": "luz", "value": true },
+      "expect": { "ok": true }
+    },
+    {
+      "name": "control manual con el circuito activo responde busy de automatización",
+      "steps": [
+        { "request": { "cmd": "set_config", "config": "$config" } },
+        { "request": { "cmd": "safe_mode", "enabled": false } }
+      ],
+      "request": { "cmd": "set_actuator_state", "id": "luz", "value": true },
+      "expect": { "ok": false, "error": "busy", "scope": "automation" }
+    },
+    {
+      "name": "prueba de actuador con el circuito activo responde busy de automatización",
+      "steps": [
+        { "request": { "cmd": "set_config", "config": "$config" } },
+        { "request": { "cmd": "safe_mode", "enabled": false } }
+      ],
+      "request": { "cmd": "test_actuator", "id": "luz", "value": true },
+      "expect": { "ok": false, "error": "busy", "scope": "automation" }
+    },
+    {
+      "name": "control manual de un componente inexistente",
+      "steps": [{ "request": { "cmd": "set_config", "config": "$config" } }],
+      "request": { "cmd": "set_actuator_state", "id": "nada", "value": true },
+      "expect": { "ok": false, "error": "unknown_id" }
+    },
+    {
+      "name": "lectura de un sensor inexistente",
+      "steps": [{ "request": { "cmd": "set_config", "config": "$config" } }],
+      "request": { "cmd": "read_sensor", "id": "nada" },
+      "expect": { "ok": false, "error": "unknown_id" }
+    },
+    {
+      "name": "safe_mode exige un booleano",
+      "request": { "cmd": "safe_mode" },
+      "expect": { "ok": false, "error": "invalid_config" }
+    }
+  ]
+}

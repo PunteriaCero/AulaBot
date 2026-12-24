@@ -1,4 +1,4 @@
-import { sendCommand, type DeviceTransport } from './SerialTransport';
+import type { DeviceTransport } from './SerialTransport';
 
 export class PortSelectionCancelledError extends Error {
   constructor() {
@@ -18,8 +18,6 @@ export class WebSerialTransport implements DeviceTransport {
   private readFailure?: Error;
   private hasDetectedBrownout = false;
   private disconnecting = false;
-  private controlClaimed = false;
-  private pendingControlCommand?: 'claim_control' | 'release_control';
   private disconnectCbs: Array<() => void> = [];
   private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
   private eventCbs: Array<(event: Record<string, unknown>) => void> = [];
@@ -31,8 +29,6 @@ export class WebSerialTransport implements DeviceTransport {
     this.readFailure = undefined;
     this.hasDetectedBrownout = false;
     this.disconnecting = false;
-    this.controlClaimed = false;
-    this.pendingControlCommand = undefined;
     if (this.selectedPort) {
       this.port = this.selectedPort;
     } else {
@@ -58,15 +54,6 @@ export class WebSerialTransport implements DeviceTransport {
 
   async write(line: string) {
     if (!this.writer) throw new Error('not_connected');
-    let command: unknown;
-    try {
-      command = (JSON.parse(line) as { cmd?: unknown }).cmd;
-    } catch {
-      command = undefined;
-    }
-    if (command === 'claim_control' || command === 'release_control') {
-      this.pendingControlCommand = command;
-    }
     try {
       await this.writer.write(new TextEncoder().encode(line + '\n'));
     } catch (error) {
@@ -80,28 +67,21 @@ export class WebSerialTransport implements DeviceTransport {
     const deadline = Date.now() + timeoutMs;
     while (Date.now() < deadline) {
       const next = this.lines.shift();
-      if (next !== undefined) {
-        this.observeControlResponse(next);
-        return next;
-      }
+      if (next !== undefined) return next;
       if (this.readFailure) throw this.readFailure;
       await new Promise((r) => setTimeout(r, 10));
     }
     throw new Error('timeout');
   }
 
+  drain(): string[] {
+    return this.lines.splice(0);
+  }
+
   async disconnect() {
     this.disconnecting = true;
     const port = this.port;
     let cleanupError: unknown;
-    if (this.controlClaimed && !this.readFailure) {
-      try {
-        const response = await sendCommand(this, { cmd: 'release_control' });
-        if (response.ok !== true) throw new Error('No se pudo liberar el control USB del ESP32.');
-      } catch (error) {
-        cleanupError = error;
-      }
-    }
     const reader = this.reader;
     const writer = this.writer;
     const pipePromise = this.pipePromise;
@@ -133,8 +113,6 @@ export class WebSerialTransport implements DeviceTransport {
     this.pipePromise = undefined;
     this.port = undefined;
     this.disconnecting = false;
-    this.controlClaimed = false;
-    this.pendingControlCommand = undefined;
     try {
       await port?.close();
     } catch (error) {
@@ -173,25 +151,6 @@ export class WebSerialTransport implements DeviceTransport {
     if (this.disconnecting || this.readFailure) return;
     this.readFailure = error instanceof Error ? error : new Error(String(error));
     this.disconnectCbs.forEach((cb) => cb());
-  }
-
-  private observeControlResponse(line: string) {
-    if (!this.pendingControlCommand || !line.startsWith('{')) return;
-    let response: unknown;
-    try {
-      response = JSON.parse(line);
-    } catch {
-      return;
-    }
-    if (typeof response !== 'object' || response === null || Array.isArray(response) || 'event' in response) {
-      return;
-    }
-    if (this.pendingControlCommand === 'claim_control') {
-      this.controlClaimed = 'ok' in response && response.ok === true;
-    } else if ('ok' in response && response.ok === true) {
-      this.controlClaimed = false;
-    }
-    this.pendingControlCommand = undefined;
   }
 
   private async pump() {

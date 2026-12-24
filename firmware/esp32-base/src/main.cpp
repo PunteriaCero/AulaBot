@@ -673,7 +673,7 @@ static WifiCommandResult processWifiCommand(
     if (!claiming && !ownsControl && !isReadOnlyCommand(command)) {
         return {409, currentOwner.empty()
             ? "{\"ok\":false,\"error\":\"control_required\"}"
-            : "{\"ok\":false,\"error\":\"control_busy\"}"};
+            : busyError("control", controlLease.remainingMs(millis()))};
     }
     if (ownsControl && sequence <= lastWifiSequence) {
         return {409, "{\"ok\":false,\"error\":\"replayed_request\"}"};
@@ -738,7 +738,7 @@ static esp_err_t handleWifiCommand(httpd_req_t* request) {
     if (sequence == 0) return sendWifiJson(request, 400, "{\"ok\":false,\"error\":\"invalid_request\"}");
 
     if (!deviceStateMutex || xSemaphoreTake(deviceStateMutex, portMAX_DELAY) != pdTRUE) {
-        return sendWifiJson(request, 500, "{\"ok\":false,\"error\":\"device_busy\"}");
+        return sendWifiJson(request, 500, busyError("device", 100));
     }
     const WifiCommandResult result = processWifiCommand(body, clientId, sequence, signature);
     xSemaphoreGive(deviceStateMutex);
@@ -802,6 +802,7 @@ static void unlockDeviceState() {
 
 void setup() {
     bootId = randomHex(16).c_str();
+    state.bootId = bootId.c_str();
     Serial.begin(115200);
     state.resetReason = resetReasonName(esp_reset_reason());
     deviceStateMutex = xSemaphoreCreateMutex();
@@ -840,7 +841,7 @@ void setup() {
     state.nextSensorSampleMs = millis();
     beginWifiConnection();
     writeOutputs();
-    Serial.println("{\"event\":\"boot\"}");
+    Serial.println(bootEventJson(state).c_str());
 }
 
 void loop() {

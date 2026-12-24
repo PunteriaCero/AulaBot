@@ -14,6 +14,17 @@ Los tipos TypeScript equivalentes viven en `packages/schema`.
 - Líneas que no empiezan con `{` son logs de arranque del ESP32 y deben ignorarse.
 - El JSON de una configuración se serializa de forma compacta en UTF-8. `configHash` es SHA-256 de los bytes exactos persistidos en `/config.json`; firmware y PWA deben calcularlo sobre los mismos bytes.
 
+### Versión de protocolo, arranque y reintentos
+
+- La versión del contrato de comandos es `PROTOCOL_VERSION = 2` (`packages/schema/src/protocol.ts` y `lib/core/Protocol.h`). `get_status` la informa en `protocol`; la PWA solo considera compatible un firmware con la misma versión de protocolo y de firmware. Con un firmware anterior, la PWA se limita a ofrecer la actualización.
+- Al terminar de arrancar, el firmware emite `{"event":"boot","bootId":"…","resetReason":"…","fw":"…","protocol":2}`. `bootId` es aleatorio por arranque y también aparece en `get_status`. La PWA usa este evento para detectar reinicios (brownout, botón EN, watchdog) en lugar de deducirlos por timeouts: recupera la concesión de control de inmediato y vuelve a leer el estado.
+- Todas las órdenes pasan por un único canal por conexión (`DeviceChannel`) que las serializa, descarta lo recibido antes de enviar y correlaciona la respuesta por `requestId`. Cada comando declara en el catálogo `COMMANDS` si es **idempotente** (repetirlo no tiene efectos adicionales) y si es de **solo lectura**. Ante una respuesta corrupta o un evento `boot` en medio de la orden, el canal reenvía únicamente los comandos idempotentes (hasta 2 veces); un comando no idempotente nunca se reenvía: falla con `timeout` o con `device_rebooted` y la PWA verifica el estado real (p. ej. la huella de la configuración).
+- El estado de la conexión pertenece a `DeviceSession` (`apps/pwa/src/device`): un único dueño del transporte, la cola de órdenes, la concesión, el heartbeat y la reacción ante reinicios o desconexiones. La interfaz solo lee ese estado.
+
+### Contrato ejecutable
+
+`packages/schema/contract/protocol.json` contiene el catálogo de comandos y casos de petición/respuesta. Se ejecuta contra el firmware real (`firmware/esp32-base/test/test_contract`, entorno `native`), contra el dispositivo virtual de la PWA (`VirtualDevice.contract.test.ts`) y contra el catálogo TypeScript (`protocol.test.ts`). Cualquier cambio de contrato debe actualizar ese archivo; si una implementación diverge, falla su suite.
+
 ### Wi-Fi local
 
 La conexión Wi-Fi local es directa entre navegador y ESP32; no requiere backend. El ESP32 debe estar configurado previamente para unirse a una red Wi-Fi existente. La PWA se conecta a la IP local que informa el estado de la placa por USB, y no explora la red. La primera configuración Wi-Fi y cualquier actualización de firmware se realizan por USB serie; no hay actualización OTA.
@@ -22,24 +33,24 @@ El firmware expone `GET /api/hello` y `POST /api/command` en el puerto HTTP 80 c
 
 El HMAC autentica las solicitudes y evita su repetición dentro de un arranque, pero HTTP en la red local no cifra comandos ni respuestas. El código es individual por placa y debe tratarse como secreto. El historial y los informes de diagnóstico redactan ese código. `get_config` por Wi-Fi no incluye la contraseña de la red.
 
-USB y Wi-Fi comparten una única concesión de controlador por placa: solo el controlador activo puede modificarla. La PWA renueva la concesión cada 10 segundos; vence a los 30 segundos sin renovación y se libera al desconectar. Un controlador USB puede tomar el control de manera explícita; una conexión Wi-Fi no puede forzar el takeover.
+USB y Wi-Fi comparten una única concesión de controlador por placa: solo el controlador activo puede modificarla. La PWA renueva la concesión cada 10 segundos; vence a los 30 segundos sin renovación y se libera al desconectar. Si no puede renovarla, la PWA lo informa y sigue intentando recuperarla en cada heartbeat sin exigir reconectar. Un controlador USB puede tomar el control de manera explícita; una conexión Wi-Fi no puede forzar el takeover.
 
 ## Comandos
 
 | cmd | Parámetros | Respuesta |
 |---|---|---|
 | `ping` | – | `{"ok":true,"pong":true}` |
-| `claim_control` | opcional `force` (solo USB) | Adquiere el control exclusivo por 30 segundos; responde `control_busy` si otro controlador lo conserva. |
+| `claim_control` | opcional `force` (solo USB) | Adquiere el control exclusivo por 30 segundos; responde `busy` con `scope:"control"` si otro controlador lo conserva. |
 | `heartbeat` | – | Renueva la concesión del controlador activo; responde `control_lease_expired` si ya venció. |
-| `release_control` | – | Libera la concesión del controlador que envía el comando. |
+| `release_control` | – | Libera la concesión del controlador que envía el comando. Si nadie la tiene, responde `{"ok":true}`; si la tiene otro controlador, `busy` con `scope:"control"`. |
 | `get_pairing_code` | – (solo USB) | Devuelve el código individual de 32 caracteres hexadecimales, creándolo y guardándolo en LittleFS si aún no existe. No se puede consultar por Wi-Fi. |
-| `get_status` | – | Incluye `fw`, `schemaVersion`, `chipFamily`, `boardProfileId`, `boardProfileStored`, `configLoaded`, `storageReady`, `safeMode`, `resetReason` (motivo del último arranque, por ejemplo `brownout`) y `uptimeMs`. |
+| `get_status` | – | Incluye `fw`, `protocol`, `bootId`, `schemaVersion`, `chipFamily`, `boardProfileId`, `boardProfileStored`, `configLoaded`, `storageReady`, `safeMode`, `resetReason` (motivo del último arranque, por ejemplo `brownout`) y `uptimeMs`. |
 | `set_board_profile` | `boardProfileId` | Valida que el perfil pertenezca a la familia compilada y lo persiste fuera de `/config.json`; responde `{"ok":true,"boardProfileId":"..."}` o un error explícito. |
 | `get_runtime_state` | – | Incluye `buttonPressed`, `ledOn` y `components`, un mapa de ID a valor actual: entradas físicas, lecturas de sensores, LED/zumbador booleanos y posición del servo en grados. Requiere una configuración cargada. |
 | `set_config` | `config` (objeto completo) | valida, escribe `/config.tmp` y reemplaza `/config.json` atómicamente; deja las automatizaciones pausadas hasta una acción explícita de inicio, pero mantiene las lecturas físicas disponibles y conserva la configuración Wi-Fi de la placa. Responde con `configHash` y `projectConfigHash` antes de reconfigurar los pines. |
 | `set_wifi_config` | `ssid`, `password`, `openNetwork` | guarda la red propia del dispositivo dentro de `/config.json`, devuelve ambas huellas e inicia la conexión; una clave vacía conserva la ya guardada solo si el SSID no cambia. Para otra red protegida se requiere una clave; `openNetwork:true` admite redes abiertas. No devuelve la clave. |
 | `get_wifi_status` | – | informa `status` (`disabled`, `connecting`, `connected`, `disconnected` o `error`), `enabled`, `configuredSsid`, `hasPassword` y `openNetwork`; cuando está conectado incluye `ssid` e `ip`. Nunca devuelve la contraseña. |
-| `start_wifi_scan` | – | inicia una búsqueda no bloqueante y responde `{"ok":true,"status":"scanning"}`. Si ya hay una búsqueda activa, responde `busy`. |
+| `start_wifi_scan` | – | inicia una búsqueda no bloqueante y responde `{"ok":true,"status":"scanning"}`. Si ya hay una búsqueda activa, responde `busy` con `scope:"wifi_scan"`. |
 | `get_wifi_scan_status` | – | informa `status` (`idle`, `scanning`, `complete` o `error`), `total` y un código `error` si corresponde. |
 | `get_wifi_scan_results` | `offset`, `limit` (1–10) | devuelve `networks` con `ssid`, `rssi` y `secured`, además de `offset` y `total`. La PWA pagina hasta presentar todas las redes detectadas, ordenadas por señal. |
 | `get_config` | – | `{"ok":true,"config":{...}}` |
@@ -51,15 +62,17 @@ USB y Wi-Fi comparten una única concesión de controlador por placa: solo el co
 | `safe_mode` | `enabled` | `true` pausa automatizaciones y apaga salidas, sin detener lecturas; `false` habilita las automatizaciones. |
 | `format_storage` | `confirm:true` | formatea LittleFS solo cuando no se pudo montar; rechaza si ya está disponible o hay una configuración cargada |
 
-Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required`, `line_too_large`, `wifi_password_required`, `wifi_scan_not_ready`, `busy` (control manual solicitado mientras el circuito está activo o ya hay una búsqueda Wi-Fi), `control_busy`, `control_required`, `control_lease_expired`, `pairing_required`, `pairing_invalid`, `replayed_request`, `serial_only` y `not_allowed`.
+Códigos de error: `bad_json`, `unknown_cmd`, `invalid_config`, `unknown_id`, `pin_not_allowed`, `not_implemented`, `storage_error`, `format_not_required`, `line_too_large`, `wifi_password_required`, `wifi_scan_not_ready`, `busy`, `control_required`, `control_lease_expired`, `pairing_required`, `pairing_invalid`, `replayed_request`, `serial_only` y `not_allowed`.
 
-Si recibe `busy` al ajustar un servo, la PWA pausa el circuito y reintenta esa posición una vez, manteniendo ambos comandos seriales juntos para evitar interferencias con otros movimientos.
+`busy` siempre indica qué recurso impide atender la orden: `{"ok":false,"error":"busy","scope":"…","retryAfterMs":n}`. `scope` es `control` (otra conexión tiene la concesión; `retryAfterMs` es lo que le queda), `automation` (control manual con el circuito activo), `wifi_scan` (búsqueda en curso) o `device` (la placa atiende otra solicitud Wi-Fi). `retryAfterMs` es opcional. El protocolo 1 usaba `control_busy` y `device_busy`; la PWA los sigue interpretando con `busyInfo` solo para diagnosticar firmware anterior.
+
+Si recibe `busy` con `scope:"automation"` al ajustar un servo o el LED, la PWA pausa el circuito y reintenta esa orden una vez, manteniendo ambos comandos seriales juntos para evitar interferencias con otros movimientos.
 
 `configHash` permite verificar la configuración persistida con SHA-256 sobre los bytes UTF-8 compactos de `/config.json`; `set_config` y `set_wifi_config` devuelven esa huella tras una escritura correcta. `projectConfigHash` normaliza `device.wifi` a los valores predeterminados antes de calcular la huella, de modo que cambiar la red del dispositivo no desincroniza ni reemplaza el proyecto local. La sincronización de un proyecto conserva la configuración Wi-Fi propia de la placa. Si no está cargada una configuración, ambas huellas son `null`.
 
 `get_config` devuelve la configuración persistida completa como `{"ok":true,"config":{...}}` y no modifica el dispositivo. La PWA lo consulta desde el detalle del dispositivo cuando existe una configuración cargada y también al descargarla explícitamente desde **Mis proyectos** cuando no coincide con ningún proyecto local. La descarga valida la configuración y crea un proyecto local nuevo sin sobrescribir otros; normaliza `device.wifi` para que las credenciales permanezcan solo en el ESP32. El detalle del dispositivo oculta la contraseña. Por Wi-Fi, `get_config` vacía la contraseña antes de responder. El historial redacta contraseñas y códigos de emparejamiento; el informe descargable omite los campos `config` y redacta credenciales detectables.
 
-La configuración Wi-Fi del dispositivo se guarda en `device.wifi` y se aplica al instante. Si está habilitada, el firmware intenta conectarse al arrancar y reintenta después de una desconexión. La PWA muestra el estado, SSID e IP disponibles y consulta el estado cada 3 segundos mientras el popup permanece abierto. La búsqueda se inicia explícitamente, no bloquea el procesamiento serie ni el streaming y sus resultados se transfieren en páginas de hasta 10 redes. Para redes ocultas se puede escribir el SSID manualmente. Configurar la red, consultar el código de emparejamiento y escanear redes requieren USB serie; una vez conectada, la PWA puede realizar las operaciones normales por Wi-Fi local. El firmware compatible es `0.0.8`; la versión del esquema de configuración permanece en `1.0`.
+La configuración Wi-Fi del dispositivo se guarda en `device.wifi` y se aplica al instante. Si está habilitada, el firmware intenta conectarse al arrancar y reintenta después de una desconexión. La PWA muestra el estado, SSID e IP disponibles y consulta el estado cada 3 segundos mientras el popup permanece abierto. La búsqueda se inicia explícitamente, no bloquea el procesamiento serie ni el streaming y sus resultados se transfieren en páginas de hasta 10 redes. Para redes ocultas se puede escribir el SSID manualmente. Configurar la red, consultar el código de emparejamiento y escanear redes requieren USB serie; una vez conectada, la PWA puede realizar las operaciones normales por Wi-Fi local. El firmware compatible es `0.0.9`; la versión del esquema de configuración permanece en `1.0`.
 
 El envío de `set_config` no inicia la automatización. La PWA requiere una acción explícita para enviar y otra para iniciar (`safe_mode: false`). Las lecturas de sensores siguen disponibles mientras la automatización está pausada. Una vez iniciadas, las automatizaciones continúan en el ESP32 aunque se desconecte USB o Wi-Fi. Al reiniciar, el firmware reanuda las automatizaciones habilitadas de la última configuración válida.
 

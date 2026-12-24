@@ -48,7 +48,6 @@ export class WifiTransport implements DeviceTransport {
   private sequence = 0;
   private bootId = '';
   private connected = false;
-  private controlClaimed = false;
   private pendingLine: ((line: string) => void) | undefined;
 
   constructor(address: string, private readonly pairingCode: string) {
@@ -119,19 +118,6 @@ export class WifiTransport implements DeviceTransport {
       resolve(this.lines.shift()!);
     }
 
-    try {
-      const parsedResponse: unknown = JSON.parse(responseLine);
-      if (isRecord(request) && request.cmd === 'claim_control' && isRecord(parsedResponse) &&
-          parsedResponse.ok === true) {
-        this.controlClaimed = true;
-      } else if (isRecord(request) && request.cmd === 'release_control' && isRecord(parsedResponse) &&
-          parsedResponse.ok === true) {
-        this.controlClaimed = false;
-      }
-    } catch {
-      return;
-    }
-
     if (isRecord(request) && request.cmd === 'get_runtime_state') {
       try {
         const parsed: unknown = JSON.parse(responseLine);
@@ -160,22 +146,13 @@ export class WifiTransport implements DeviceTransport {
   }
 
   async disconnect(): Promise<void> {
-    if (!this.connected) return;
-    try {
-      if (this.controlClaimed) {
-        await this.write(JSON.stringify({ cmd: 'release_control' }));
-        const response = await this.readLine();
-        const parsed: unknown = JSON.parse(response);
-        if (!isRecord(parsed) || parsed.ok !== true) {
-          throw new Error('No se pudo liberar el control Wi-Fi del ESP32.');
-        }
-      }
-    } finally {
-      this.connected = false;
-      this.controlClaimed = false;
-      this.lines.length = 0;
-      this.pendingLine = undefined;
-    }
+    this.connected = false;
+    this.lines.length = 0;
+    this.pendingLine = undefined;
+  }
+
+  drain(): string[] {
+    return this.lines.splice(0);
   }
 
   onDisconnect(callback: () => void): void {

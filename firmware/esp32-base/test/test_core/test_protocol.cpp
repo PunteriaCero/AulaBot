@@ -912,8 +912,39 @@ void test_actuator_tests_are_typed_and_bounded() {
     TEST_ASSERT_EQUAL_UINT32(0, st.peripherals[5].buzzerUntilMs);
 }
 
+void test_boot_event_identifies_restart_and_protocol() {
+    DeviceState st;
+    st.bootId = "0123456789abcdef0123456789abcdef";
+    st.resetReason = "brownout";
+    JsonDocument event = parse(bootEventJson(st));
+    TEST_ASSERT_EQUAL_STRING("boot", event["event"] | "");
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef", event["bootId"] | "");
+    TEST_ASSERT_EQUAL_STRING("brownout", event["resetReason"] | "");
+    TEST_ASSERT_EQUAL(PROTOCOL_VERSION, event["protocol"].as<int>());
+
+    JsonDocument status = parse(handleCommand("{\"cmd\":\"get_status\"}", st, 0));
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef", status["bootId"] | "");
+}
+
+void test_control_busy_reports_remaining_lease() {
+    DeviceState st;
+    ControlLease lease;
+    TEST_ASSERT_TRUE(lease.acquire("wifi:a", 1000));
+
+    JsonDocument busy = parse(dispatchProtocolLine("{\"cmd\":\"claim_control\"}", st, lease, "serial", false, 11000));
+    TEST_ASSERT_EQUAL_STRING("busy", busy["error"] | "");
+    TEST_ASSERT_EQUAL_STRING("control", busy["scope"] | "");
+    TEST_ASSERT_EQUAL_UINT32(20000, busy["retryAfterMs"].as<unsigned long>());
+
+    JsonDocument release = parse(dispatchProtocolLine("{\"cmd\":\"release_control\"}", st, lease, "serial", false, 11000));
+    TEST_ASSERT_EQUAL_STRING("control", release["scope"] | "");
+    TEST_ASSERT_EQUAL_STRING("wifi:a", lease.activeOwner(11000).c_str());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_boot_event_identifies_restart_and_protocol);
+    RUN_TEST(test_control_busy_reports_remaining_lease);
     RUN_TEST(test_ping);
     RUN_TEST(test_get_status);
     RUN_TEST(test_wifi_status_never_returns_credentials);
