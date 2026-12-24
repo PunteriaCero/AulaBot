@@ -83,9 +83,11 @@ pnpm --filter @aulabot/pwa exec playwright install chromium
 |---|---|
 | `pnpm dev` | PWA en modo desarrollo |
 | `pnpm typecheck` | TypeScript en todos los paquetes |
-| `pnpm test:unit` | Vitest (schema + PWA) |
+| `pnpm lint` | ESLint: toda promesa debe esperarse o marcarse explícitamente |
+| `pnpm test:unit` | Vitest (schema + PWA), incluye contrato y pruebas con fallos aleatorios |
+| `pnpm test:coverage` | Vitest con umbral de cobertura para la capa de comunicación con la placa |
 | `pnpm test:e2e` | Playwright (build + preview + Chromium) |
-| `pnpm test:fw:native` | Tests C++ de la lógica del firmware en el PC |
+| `pnpm test:fw:native` | Tests C++ de la lógica del firmware y del contrato compartido en el PC |
 | `pnpm fw:build` / `pnpm fw:upload` | Compilar / flashear ESP32 |
 | `pnpm fw:bundle` | Compilar y empaquetar el firmware offline para la PWA |
 | `pnpm hw:ports` | Listar puertos serie |

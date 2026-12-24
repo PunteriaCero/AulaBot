@@ -9,6 +9,7 @@ Este documento describe la arquitectura implementada para el MVP y distingue sus
 - Formulario, bloques y código editan el mismo modelo `Config`; no hay tres formatos de automatización.
 - La configuración se valida en la PWA y en el firmware antes de aplicarse.
 - Toda comunicación de comandos de la PWA pasa por `DeviceTransport`: USB usa Web Serial y Wi-Fi local usa HTTP autenticado. `VirtualSerialTransport` permite probar los mismos casos de uso sin hardware.
+- Una conexión tiene un único dueño, `DeviceSession`: posee el transporte, la cola de órdenes, la concesión de control, el heartbeat y la reacción a reinicios (`{"event":"boot"}`) y desconexiones. Cada orden pasa por `DeviceChannel`, que correlaciona respuestas por `requestId` y reintenta solo comandos idempotentes según el catálogo de `@aulabot/schema`. La UI no repara fallos en cada pantalla: lee el estado de la sesión.
 - La PWA mantiene perfiles locales y una biblioteca aislada por perfil, incluyendo borradores incompletos; esta separación no autentica a la persona ni protege los datos del navegador.
 - Los perfiles y sus avatares se guardan en el navegador; importar un proyecto lo asigna al perfil activo y exportarlo no incluye datos del perfil.
 - La prueba funcional del proyecto requiere una ESP32 compatible; la PWA no ofrece un modo simulador.
