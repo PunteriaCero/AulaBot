@@ -41,6 +41,9 @@ jobs:
 
       - name: Download and verify Espressif QEMU
         run: |
+          # El binario de Espressif enlaza SDL2 aunque se ejecute con -nographic.
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends libsdl2-2.0-0
           archive="$RUNNER_TEMP/qemu-xtensa.tar.xz"
           qemu_dir="$RUNNER_TEMP/espressif-qemu"
           curl --fail --location --silent --show-error \
