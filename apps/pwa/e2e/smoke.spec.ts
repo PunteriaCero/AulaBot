@@ -921,6 +921,42 @@ test('explica un ciclo de reinicios por brownout en lugar de informar solo un ti
   await expect(page.getByTestId('device-info-dialog')).toContainText('se reinicia continuamente');
 });
 
+test('avisa que el puerto tiene otro firmware en lugar de informar solo un timeout (issue #36)', async ({ page }) => {
+  test.setTimeout(30_000);
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    const esphomeLog = [
+      "[D][wifi:606]: - 'Red del aula' (2A:9E:FC:08:33:C2)",
+      "[I][wifi:329]: Connecting to 'Red del aula'",
+      '[C][api:205]: Server:',
+      '  Address: dispositivo.local:6053',
+    ];
+    const port = {
+      readable: new ReadableStream<Uint8Array>({
+        start(controller) {
+          setInterval(() => controller.enqueue(new TextEncoder().encode(`${esphomeLog.join('\r\n')}\r\n`)), 400);
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({ write() {} }),
+      open: async () => {},
+      setSignals: async () => {},
+      addEventListener: () => {},
+      close: async () => {},
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+  });
+
+  await page.getByTestId('connect-usb').click();
+
+  const problem = page.getByTestId('connection-problem');
+  await expect(problem).toContainText('tiene firmware ESPHome', { timeout: 15_000 });
+  await expect(problem).toContainText('Elegí el puerto correcto');
+});
+
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
   await page.goto('/');
   await openTool(page);

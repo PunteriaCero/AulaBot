@@ -76,6 +76,37 @@ describe('DeviceChannel', () => {
     await expect(channel.request({ cmd: 'set_config', n: 4 })).resolves.toEqual({ ok: true, n: 4 });
   });
 
+  it('reenvía una consulta cuando la placa recibió la línea corrupta durante el arranque (issue #35)', async () => {
+    const writes: Array<Record<string, unknown>> = [];
+    let replies = 0;
+    const inner = new VirtualSerialTransport((line) => {
+      const request = JSON.parse(line) as Record<string, unknown>;
+      writes.push(request);
+      replies += 1;
+      return replies === 1
+        ? '{"ok":false,"error":"bad_json"}'
+        : JSON.stringify({ ok: true, pong: true, requestId: request.requestId });
+    });
+    await inner.connect();
+
+    await expect(new DeviceChannel(inner).request({ cmd: 'ping' }, { requireRequestId: true }))
+      .resolves.toEqual({ ok: true, pong: true });
+    expect(writes).toHaveLength(2);
+  });
+
+  it('no reenvía una orden no idempotente rechazada con bad_json', async () => {
+    const writes: string[] = [];
+    const inner = new VirtualSerialTransport((line) => {
+      writes.push(line);
+      return '{"ok":false,"error":"bad_json"}';
+    });
+    await inner.connect();
+
+    await expect(new DeviceChannel(inner).request({ cmd: 'set_config' }))
+      .resolves.toEqual({ ok: false, error: 'bad_json' });
+    expect(writes).toHaveLength(1);
+  });
+
   it('serializa las órdenes concurrentes en el orden en que se pidieron', async () => {
     const { channel, writes } = await connectedChannel(() => undefined);
 

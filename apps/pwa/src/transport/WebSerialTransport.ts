@@ -1,4 +1,4 @@
-import { BootMonitor } from './BootMonitor';
+import { SerialLogMonitor, type ForeignFirmware } from './SerialLogMonitor';
 import type { DeviceTransport } from './SerialTransport';
 
 export class PortSelectionCancelledError extends Error {
@@ -17,7 +17,7 @@ export class WebSerialTransport implements DeviceTransport {
   private lines: string[] = [];
   private buffer = '';
   private readFailure?: Error;
-  private readonly bootMonitor = new BootMonitor();
+  private readonly logMonitor = new SerialLogMonitor();
   private disconnecting = false;
   private disconnectCbs: Array<() => void> = [];
   private trafficCbs: Array<(direction: 'sent' | 'received', line: string) => void> = [];
@@ -28,7 +28,7 @@ export class WebSerialTransport implements DeviceTransport {
   async connect() {
     if (!('serial' in navigator)) throw new Error('web_serial_unsupported');
     this.readFailure = undefined;
-    this.bootMonitor.reset();
+    this.logMonitor.reset();
     this.disconnecting = false;
     if (this.selectedPort) {
       this.port = this.selectedPort;
@@ -128,12 +128,17 @@ export class WebSerialTransport implements DeviceTransport {
   }
 
   get brownoutDetected(): boolean {
-    return this.bootMonitor.brownoutDetected;
+    return this.logMonitor.brownoutDetected;
   }
 
   /** La placa se reinició varias veces en pocos segundos (típico de una alimentación insuficiente). */
   get bootLoopDetected(): boolean {
-    return this.bootMonitor.bootLoopDetected;
+    return this.logMonitor.bootLoopDetected;
+  }
+
+  /** El puerto transmite, pero no con el protocolo AulaBot (p. ej. ESPHome u otro dispositivo). */
+  get foreignFirmware(): ForeignFirmware | undefined {
+    return this.logMonitor.foreignFirmware;
   }
 
   onDisconnect(cb: () => void) {
@@ -171,7 +176,7 @@ export class WebSerialTransport implements DeviceTransport {
         const parts = this.buffer.split(/\r?\n/);
         this.buffer = parts.pop() ?? '';
         parts.forEach((line) => {
-          this.bootMonitor.observe(line);
+          this.logMonitor.observe(line);
           this.notifyTraffic('received', line);
           if (!line.startsWith('{')) return;
           try {

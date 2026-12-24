@@ -100,18 +100,22 @@ export class DeviceChannel {
         continue;
       }
 
+      // La placa no pudo leer la línea (p. ej. llegó a mitad de un arranque): repetirla si es inocuo.
+      const isBadJson = message.ok === false && message.error === 'bad_json';
       if ('requestId' in message) {
         if (typeof message.requestId === 'number' && sentRequestIds.has(message.requestId)) {
+          if (isBadJson && await resendIfIdempotent()) continue;
           delete message.requestId;
           return message;
         }
         this.notifyDiscarded(received, 'stale');
         continue;
       }
-      if (requireRequestId && !(message.ok === false && message.error === 'bad_json')) {
+      if (requireRequestId && !isBadJson) {
         this.notifyDiscarded(received, 'unidentified');
         continue;
       }
+      if (isBadJson && await resendIfIdempotent()) continue;
       return message;
     }
   }
