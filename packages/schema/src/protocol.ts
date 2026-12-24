@@ -87,6 +87,8 @@ export interface BootEvent {
   resetReason?: string;
   fw?: string;
   protocol?: number;
+  /** El arranque vino de un brownout: el firmware dejó el circuito pausado y el servo sin pulsos. */
+  powerProtection?: boolean;
 }
 
 export function isBootEvent(message: unknown): message is BootEvent {

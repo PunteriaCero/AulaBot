@@ -941,8 +941,61 @@ void test_control_busy_reports_remaining_lease() {
     TEST_ASSERT_EQUAL_STRING("wifi:a", lease.activeOwner(11000).c_str());
 }
 
+void test_brownout_boot_keeps_circuit_paused_until_explicit_command() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+    TEST_ASSERT_FALSE(st.safeMode);
+    st.resetReason = "brownout";
+
+    applyBootPowerProtection(st);
+
+    TEST_ASSERT_TRUE(st.safeMode);
+    TEST_ASSERT_TRUE(st.powerProtection);
+    JsonDocument boot = parse(bootEventJson(st));
+    TEST_ASSERT_EQUAL_STRING("boot", boot["event"] | "");
+    TEST_ASSERT_EQUAL_STRING("brownout", boot["resetReason"] | "");
+    TEST_ASSERT_TRUE(boot["powerProtection"].as<bool>());
+    TEST_ASSERT_TRUE(parse(handleCommand("{\"cmd\":\"get_status\"}", st, 0))["powerProtection"].as<bool>());
+
+    parse(handleCommand("{\"cmd\":\"safe_mode\",\"enabled\":true}", st, 0));
+    TEST_ASSERT_TRUE(st.powerProtection);
+    parse(handleCommand("{\"cmd\":\"safe_mode\",\"enabled\":false}", st, 0));
+    TEST_ASSERT_FALSE(st.powerProtection);
+    TEST_ASSERT_FALSE(parse(handleCommand("{\"cmd\":\"get_status\"}", st, 0))["powerProtection"].as<bool>());
+}
+
+void test_brownout_protection_ends_with_manual_actuator_command() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+    st.resetReason = "brownout";
+    applyBootPowerProtection(st);
+
+    JsonDocument led = parse(handleCommand("{\"cmd\":\"set_actuator_state\",\"id\":\"luz\",\"value\":true}", st, 0));
+
+    TEST_ASSERT_TRUE(led["ok"].as<bool>());
+    TEST_ASSERT_FALSE(st.powerProtection);
+}
+
+void test_normal_boot_does_not_enable_power_protection() {
+    DeviceState st;
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+    st.resetReason = "power_on";
+
+    applyBootPowerProtection(st);
+
+    TEST_ASSERT_FALSE(st.safeMode);
+    TEST_ASSERT_FALSE(st.powerProtection);
+    TEST_ASSERT_FALSE(parse(bootEventJson(st))["powerProtection"].as<bool>());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
+    RUN_TEST(test_brownout_boot_keeps_circuit_paused_until_explicit_command);
+    RUN_TEST(test_brownout_protection_ends_with_manual_actuator_command);
+    RUN_TEST(test_normal_boot_does_not_enable_power_protection);
     RUN_TEST(test_boot_event_identifies_restart_and_protocol);
     RUN_TEST(test_control_busy_reports_remaining_lease);
     RUN_TEST(test_ping);

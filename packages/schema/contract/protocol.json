@@ -43,7 +43,7 @@
     {
       "name": "get_status informa la versión de protocolo",
       "request": { "cmd": "get_status" },
-      "expect": { "ok": true, "protocol": 2, "schemaVersion": "1.0", "storageReady": true }
+      "expect": { "ok": true, "protocol": 2, "schemaVersion": "1.0", "storageReady": true, "powerProtection": false }
     },
     {
       "name": "un comando desconocido se rechaza",

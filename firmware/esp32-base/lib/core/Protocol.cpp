@@ -96,6 +96,7 @@ std::string bootEventJson(const DeviceState& state) {
     event["resetReason"] = state.resetReason;
     event["fw"] = FW_VERSION;
     event["protocol"] = PROTOCOL_VERSION;
+    event["powerProtection"] = state.powerProtection;
     return serialize(event);
 }
 
@@ -690,6 +691,12 @@ void updatePeripheralButtonState(DeviceState& state, PeripheralState& peripheral
     }
 }
 
+void applyBootPowerProtection(DeviceState& state) {
+    if (state.resetReason != "brownout") return;
+    state.powerProtection = true;
+    state.safeMode = true;
+}
+
 std::string sensorEventJson(const DeviceState& state) {
     JsonDocument event;
     event["event"] = "sensors";
@@ -1065,6 +1072,14 @@ std::string handleCommand(
     } else {
         return error("unknown_cmd");
     }
+    // Una orden que activa actuadores es la confirmación explícita para salir de la protección.
+    const std::string command(cmd);
+    if (state.powerProtection &&
+        (command == "set_actuator_state" || command == "test_actuator" ||
+         (command == "safe_mode" && !state.safeMode))) {
+        state.powerProtection = false;
+    }
+    if (std::string(cmd) == "get_status") res["powerProtection"] = state.powerProtection;
     return serialize(res);
 }
 

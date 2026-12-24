@@ -1,5 +1,7 @@
 export const MAX_DIAGNOSTIC_LOG_ENTRIES = 200;
 export const MAX_DIAGNOSTIC_COMMUNICATION_ENTRIES = 100;
+/** Órdenes enviadas y mensajes del sistema que se conservan aunque el log de arranque los desplace. */
+export const MAX_DIAGNOSTIC_CONTEXT_ENTRIES = 30;
 
 export type DiagnosticSeverity = 'error' | 'warning';
 
@@ -96,6 +98,12 @@ export function createDiagnosticBundle(
   communication: readonly DiagnosticCommunicationEntry[],
   metadata: DiagnosticBundleMetadata,
 ): string {
+  const recentStart = Math.max(0, communication.length - MAX_DIAGNOSTIC_COMMUNICATION_ENTRIES);
+  const olderContext = communication
+    .slice(0, recentStart)
+    .filter((entry) => entry.direction !== 'received')
+    .slice(-MAX_DIAGNOSTIC_CONTEXT_ENTRIES);
+  const selectedCommunication = [...olderContext, ...communication.slice(recentStart)];
   return JSON.stringify({
     format: 'aulabot-diagnostic-bundle',
     formatVersion: 1,
@@ -110,7 +118,7 @@ export function createDiagnosticBundle(
       source: redactDiagnosticText(entry.source),
       message: redactDiagnosticText(entry.message),
     })),
-    communicationHistory: communication.slice(-MAX_DIAGNOSTIC_COMMUNICATION_ENTRIES).map((entry) => ({
+    communicationHistory: selectedCommunication.map((entry) => ({
       ...entry,
       message: redactDiagnosticText(entry.message),
     })),

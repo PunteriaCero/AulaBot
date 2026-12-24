@@ -877,6 +877,50 @@ test('reintenta el ping USB si la placa se reinicia mientras responde', async ({
   expect(await page.evaluate(() => (window as any).__startupPingAttempts())).toBe(2);
 });
 
+test('explica un ciclo de reinicios por brownout en lugar de informar solo un timeout (issue #34)', async ({ page }) => {
+  test.setTimeout(60_000);
+  await page.goto('/');
+  await openTool(page);
+  await page.evaluate(() => {
+    let controller: ReadableStreamDefaultController<Uint8Array>;
+    const bootLog = [
+      ' E BD: Brownout detector was triggered',
+      'ets Jul 29 2019 12:21:46',
+      'rst:0x3 (SW_RESET),boot:0x13 (SPI_FAST_FLASH_BOOT)',
+      'entry 0x4008059c',
+      ' {"event":"boot"}',
+    ];
+    const port = {
+      readable: new ReadableStream<Uint8Array>({
+        start(streamController) {
+          controller = streamController;
+          setInterval(() => {
+            controller.enqueue(new TextEncoder().encode(`${bootLog.join('\r\n')}\r\n`));
+          }, 850);
+        },
+      }),
+      writable: new WritableStream<Uint8Array>({ write() {} }),
+      open: async () => {},
+      setSignals: async () => {},
+      addEventListener: () => {},
+      close: async () => {},
+    };
+    Object.defineProperty(navigator, 'serial', {
+      configurable: true,
+      value: { requestPort: async () => port },
+    });
+  });
+
+  await page.getByTestId('connect-usb').click();
+
+  await expect(page.getByTestId('status')).toHaveAttribute('aria-label', 'Error de conexión', { timeout: 30_000 });
+  const problem = page.getByTestId('connection-problem');
+  await expect(problem).toContainText('La placa se reinicia continuamente');
+  await expect(problem).toContainText('brownout');
+  await page.getByTestId('device-info').click();
+  await expect(page.getByTestId('device-info-dialog')).toContainText('se reinicia continuamente');
+});
+
 test('explica cómo resolver un ping sin respuesta del firmware', async ({ page }) => {
   await page.goto('/');
   await openTool(page);

@@ -60,6 +60,8 @@ struct DeviceState {
     bool storageReady = false;
     bool safeMode = false;
     std::string resetReason = "unknown";
+    // Tras un reinicio por brownout: circuito pausado y sin pulsos de servo hasta una orden explícita.
+    bool powerProtection = false;
     std::string bootId;
     bool automationEnabled = false;
     std::vector<AutomationRule> automationRules;
@@ -111,6 +113,8 @@ bool loadConfiguration(const std::string& configJson, DeviceState& state, std::s
 void updateButtonState(DeviceState& state, bool pressed, unsigned long nowMs);
 void updatePeripheralButtonState(DeviceState& state, PeripheralState& peripheral, bool pressed, unsigned long nowMs);
 std::string sensorEventJson(const DeviceState& state);
+// Evita el ciclo de reinicios: si el arranque viene de un brownout, no reanuda automatizaciones ni actuadores.
+void applyBootPowerProtection(DeviceState& state);
 void expireActuatorTests(DeviceState& state, unsigned long nowMs);
 
 // `{"ok":false,"error":"busy","scope":...,"retryAfterMs":...}`; scope: control, automation, wifi_scan, device.

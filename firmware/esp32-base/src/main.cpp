@@ -280,6 +280,11 @@ static void resetPins(const std::vector<PeripheralState>& previous) {
 
 static void writeServo(const PeripheralState& peripheral) {
     if (peripheral.pwmChannel < 0) return;
+    if (state.powerProtection) {
+        // Sin pulsos el servo no se mueve ni consume el pico que provoca el brownout.
+        ledcWrite(peripheral.signalPin, 0);
+        return;
+    }
     const int pulseUs = SERVO_MIN_PULSE_US +
         (SERVO_MAX_PULSE_US - SERVO_MIN_PULSE_US) * peripheral.servoAngle / 180;
     const uint32_t duty = static_cast<uint32_t>(pulseUs) * 65535UL / 20000UL;
@@ -835,6 +840,7 @@ void setup() {
         Serial.println("{\"event\":\"storage_unavailable\"}");
     }
     state.storageReady = fsReady;
+    applyBootPowerProtection(state);
     configurePins();
     state.sensorStreamEnabled = state.configLoaded;
     state.nextSensorStreamMs = millis();

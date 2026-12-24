@@ -34,14 +34,35 @@ describe('diagnostic bundle', () => {
     expect(bundle.format).toBe('aulabot-diagnostic-bundle');
     expect(bundle.browserLogs[0].message).toContain('[REDACTADA]');
     expect(bundle.browserLogs[0].message).not.toContain('web-secret');
-    expect(bundle.communicationHistory).toHaveLength(MAX_DIAGNOSTIC_COMMUNICATION_ENTRIES);
-    expect(bundle.communicationHistory[0].message).toBe('event-5');
+    expect(bundle.communicationHistory).toHaveLength(MAX_DIAGNOSTIC_COMMUNICATION_ENTRIES + 3);
+    expect(bundle.communicationHistory.slice(0, 4).map((entry: { message: string }) => entry.message))
+      .toEqual(['event-0', 'event-2', 'event-4', 'event-5']);
     expect(bundle.communicationHistory.at(-1).message).toContain('[REDACTADA]');
     expect(bundle.communicationHistory.at(-1).message).toContain('[OMITIDA]');
     expect(JSON.stringify(bundle)).not.toContain('wifi-secret');
     expect(JSON.stringify(bundle)).not.toContain('private-network');
     expect(JSON.stringify(bundle)).not.toContain('comm-secret');
     expect(JSON.stringify(bundle)).not.toContain('pairing-secret');
+  });
+
+  it('conserva la orden enviada aunque un ciclo de reinicios llene el historial (issue #34)', () => {
+    const communication: DiagnosticCommunicationEntry[] = [
+      { timestamp: 't0', direction: 'sent', message: '{"cmd":"ping","requestId":1}' },
+      ...Array.from({ length: 150 }, (_, index) => ({
+        timestamp: `t${index + 1}`,
+        direction: 'received',
+        message: index % 15 === 0 ? 'E BD: Brownout detector was triggered' : 'rst:0x3 (SW_RESET),boot:0x13',
+      })),
+    ];
+
+    const bundle = JSON.parse(createDiagnosticBundle([], communication, {
+      appVersion: '1.2.3',
+      page: 'http://localhost:5173/',
+      userAgent: 'test-browser',
+    }));
+
+    expect(bundle.communicationHistory[0]).toMatchObject({ direction: 'sent', message: '{"cmd":"ping","requestId":1}' });
+    expect(bundle.communicationHistory).toHaveLength(MAX_DIAGNOSTIC_COMMUNICATION_ENTRIES + 1);
   });
 
   it('limits stored browser logs to the most recent entries', () => {

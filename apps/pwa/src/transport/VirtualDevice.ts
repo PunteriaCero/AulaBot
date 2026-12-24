@@ -46,6 +46,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
   let controlOwner = '';
   let bootId = randomBootId();
   let resetReason = 'power_on';
+  let powerProtection = false;
   let controlExpiresAt = 0;
   let wifiStatus: 'disabled' | 'connecting' | 'connected' | 'disconnected' | 'error' = 'disabled';
   let wifiScanStatus: 'idle' | 'scanning' | 'complete' | 'error' = 'idle';
@@ -187,7 +188,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
     }
   };
 
-  const handle = async (line: string): Promise<string | string[]> => {
+  const respond = async (line: string): Promise<string | string[]> => {
     let request: Record<string, unknown>;
     try {
       request = JSON.parse(line) as Record<string, unknown>;
@@ -236,6 +237,7 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
           storageReady,
           safeMode,
           resetReason,
+          powerProtection,
           uptimeMs: 0,
         });
       case 'get_config':
@@ -468,6 +470,16 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
         return JSON.stringify({ ok: false, error: 'unknown_cmd' });
     }
   };
+  const handle = async (line: string): Promise<string | string[]> => {
+    const reply = await respond(line);
+    if (powerProtection && !Array.isArray(reply) && reply.startsWith('{"ok":true')) {
+      const { cmd } = JSON.parse(line) as { cmd?: unknown };
+      if (cmd === 'set_actuator_state' || cmd === 'test_actuator' || (cmd === 'safe_mode' && !safeMode)) {
+        powerProtection = false;
+      }
+    }
+    return reply;
+  };
   handle.setButtonPressed = (pressed: boolean) => {
     const wasPressed = buttonPressed;
     buttonPressed = pressed;
@@ -495,9 +507,17 @@ export function createVirtualDevice(boardProfileId: BoardProfileId = DEFAULT_BOA
     handle.expireControlLease();
     bootId = randomBootId();
     resetReason = reason;
-    // Al arrancar, el firmware reanuda las automatizaciones de la configuración persistida.
-    safeMode = false;
-    return JSON.stringify({ event: 'boot', bootId, resetReason, fw: FIRMWARE_VERSION, protocol: PROTOCOL_VERSION });
+    // Igual que el firmware: tras un brownout arranca pausado; si no, reanuda las automatizaciones.
+    powerProtection = reason === 'brownout';
+    safeMode = powerProtection;
+    return JSON.stringify({
+      event: 'boot',
+      bootId,
+      resetReason,
+      fw: FIRMWARE_VERSION,
+      protocol: PROTOCOL_VERSION,
+      powerProtection,
+    });
   };
   return handle;
 }

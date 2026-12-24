@@ -1257,6 +1257,9 @@ function connect(t: DeviceTransport): Promise<void> {
         : `${t instanceof WifiTransport ? 'La placa respondió por Wi-Fi, pero' : 'Puerto abierto, pero'} el firmware o el esquema no son compatibles.${familyStatus}`;
       syncText = 'No verificable';
       if (compatible) await checkSync();
+      if (status.powerProtection === true) {
+        setFeedback('El ESP32 se reinició por un brownout y arrancó con el circuito pausado para protegerse. Revisá la alimentación de los actuadores antes de iniciarlo.', 'warning');
+      }
       render();
     } catch (error) {
       if (t instanceof WifiTransport && connected) {
@@ -1281,12 +1284,26 @@ function connect(t: DeviceTransport): Promise<void> {
       }
       recordDiagnosticError(error, 'connection', false);
       connectionStatus = 'error';
+      const bootLoop = t instanceof WebSerialTransport && t.bootLoopDetected;
+      if (bootLoop) {
+        recordDiagnosticLog(
+          'error',
+          'connection-boot-loop',
+          `La placa se reinicia en bucle${t.brownoutDetected ? ' por brownout' : ''}; el ping no pudo completarse.`,
+          false,
+        );
+      }
       const brownoutHint = t instanceof WebSerialTransport && t.brownoutDetected
         ? ' El ESP32 informó un brownout; revisá la alimentación USB y desconectá temporalmente los actuadores.'
         : '';
       loadedConfigHash = undefined;
       loadedProjectIds.clear();
-      if (connected) {
+      if (bootLoop) {
+        compatible = false;
+        firmwareProtocolAvailable = false;
+        connectionText = 'La placa se reinicia continuamente';
+        boardInfo = `El ESP32 arranca y vuelve a reiniciarse cada pocos segundos${t.brownoutDetected ? ' por una caída de tensión (brownout)' : ''}. Desconectá servos, motores y otros actuadores o alimentalos con una fuente externa, probá otro cable o puerto USB y volvé a conectar. El firmware AulaBot ${FIRMWARE_VERSION} arranca con el circuito pausado después de un brownout para cortar este ciclo.`;
+      } else if (connected) {
         compatible = false;
         detectedChipFamily = undefined;
         deviceBoardProfileId = undefined;
@@ -2225,6 +2242,23 @@ function workspaceMarkup(project: ProjectRecord): string {
   `;
 }
 
+/** Explica por qué falló la conexión; antes este diagnóstico se calculaba pero no se mostraba. */
+function connectionProblemMarkup(): string {
+  if (activeScreen === 'landing' || connectionStatus !== 'error') return '';
+  return `<section class="feedback error" role="alert" data-testid="connection-problem">
+    <strong>${escapeHtml(connectionText)}</strong>
+    <p>${escapeHtml(boardInfo)}</p>
+  </section>`;
+}
+
+/** Un timeout mientras la placa se reinicia en bucle se informa por su causa, no como timeout. */
+function deviceErrorText(error: unknown, target: DeviceTransport | undefined): string {
+  if (errorText(error) === 'timeout' && target instanceof WebSerialTransport && target.bootLoopDetected) {
+    return `La placa se reinicia continuamente${target.brownoutDetected ? ' por una caída de tensión (brownout)' : ''}. Desconectá los actuadores o usá una fuente externa y volvé a conectar.`;
+  }
+  return errorText(error);
+}
+
 function deviceInfoMarkup(): string {
   const status = deviceStatus;
   const configMarkup = status?.configLoaded === true
@@ -3034,6 +3068,7 @@ function render(): void {
         ${connectionMarkup}
       </header>
       <div id="diagnostic-download-area">${diagnosticDownloadMarkup()}</div>
+      ${connectionProblemMarkup()}
       <div id="frontend-update-area">${frontendUpdateAlertMarkup()}</div>
       <div id="network-status-area">${networkNoticeMarkup()}</div>
       ${clarityConsentBannerMarkup()}
@@ -3494,7 +3529,7 @@ async function openDeviceInfo(): Promise<void> {
     }
   } catch (error) {
     recordDiagnosticError(error, 'device-info', false);
-    deviceInfoError = errorText(error);
+    deviceInfoError = deviceErrorText(error, transport);
   } finally {
     deviceInfoLoading = false;
     render();
