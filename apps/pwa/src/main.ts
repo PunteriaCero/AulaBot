@@ -2245,9 +2245,12 @@ function serialTimeoutDiagnosis(
 ): { title: string; detail: string } | undefined {
   if (errorText(error) !== 'timeout' || !(target instanceof WebSerialTransport)) return undefined;
   if (target.bootLoopDetected) {
+    const firmwareHint = target.legacyBootEventDetected
+      ? `La placa informa un arranque sin versión ni protección de brownout; actualizá el firmware desde la pantalla Firmware a AulaBot ${FIRMWARE_VERSION}.`
+      : `Confirmá en la pantalla Firmware que esté instalado AulaBot ${FIRMWARE_VERSION}, que pausa el circuito después de un brownout.`;
     return {
       title: 'La placa se reinicia continuamente',
-      detail: `El ESP32 arranca y vuelve a reiniciarse cada pocos segundos${target.brownoutDetected ? ' por una caída de tensión (brownout)' : ''}. Desconectá servos, motores y otros actuadores o alimentalos con una fuente externa, probá otro cable o puerto USB y volvé a conectar. El firmware AulaBot ${FIRMWARE_VERSION} arranca con el circuito pausado después de un brownout para cortar este ciclo.`,
+      detail: `El ESP32 arranca y vuelve a reiniciarse cada pocos segundos${target.brownoutDetected ? ' por una caída de tensión (brownout)' : ''}. Desconectá servos, motores y otros actuadores o alimentalos con una fuente externa, probá otro cable o puerto USB y volvé a conectar. ${firmwareHint}`,
     };
   }
   const foreign = target.foreignFirmware;

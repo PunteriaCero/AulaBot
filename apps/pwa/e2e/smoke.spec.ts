@@ -917,6 +917,8 @@ test('explica un ciclo de reinicios por brownout en lugar de informar solo un ti
   const problem = page.getByTestId('connection-problem');
   await expect(problem).toContainText('La placa se reinicia continuamente');
   await expect(problem).toContainText('brownout');
+  await expect(problem).toContainText('sin versión ni protección de brownout');
+  await expect(problem).toContainText('actualizá el firmware desde la pantalla Firmware a AulaBot 0.0.9');
   await page.getByTestId('device-info').click();
   await expect(page.getByTestId('device-info-dialog')).toContainText('se reinicia continuamente');
 });

@@ -25,6 +25,16 @@ describe('SerialLogMonitor', () => {
     expect(monitor.foreignFirmware).toBeUndefined();
   });
 
+  it('detecta eventos de arranque sin metadatos de firmware o protección', () => {
+    const monitor = new SerialLogMonitor();
+    monitor.observe('{"event":"boot"}');
+    expect(monitor.legacyBootEventDetected).toBe(true);
+
+    monitor.reset();
+    monitor.observe('{"event":"boot","bootId":"id","fw":"0.0.9","protocol":2,"powerProtection":false}');
+    expect(monitor.legacyBootEventDetected).toBe(false);
+  });
+
   it('detecta un ciclo de reinicios y lo olvida cuando la placa se estabiliza', () => {
     let now = 0;
     const monitor = new SerialLogMonitor(() => now);

@@ -136,6 +136,10 @@ export class WebSerialTransport implements DeviceTransport {
     return this.logMonitor.bootLoopDetected;
   }
 
+  get legacyBootEventDetected(): boolean {
+    return this.logMonitor.legacyBootEventDetected;
+  }
+
   /** El puerto transmite, pero no con el protocolo AulaBot (p. ej. ESPHome u otro dispositivo). */
   get foreignFirmware(): ForeignFirmware | undefined {
     return this.logMonitor.foreignFirmware;

@@ -6,6 +6,10 @@ export const FOREIGN_FIRMWARE_MIN_TEXT_LINES = 20;
 
 export type ForeignFirmware = 'esphome' | 'unknown';
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
 /**
  * El aviso del ROM suele llegar con bytes corruptos porque la tensión cae mientras se transmite
  * (p. ej. «E BD: Brownout…», «BDÉ½Ý¹… detector was triggered»), así que no se exige la frase exacta.
@@ -25,6 +29,7 @@ export class SerialLogMonitor {
   private brownout = false;
   private boots: number[] = [];
   private jsonLines = 0;
+  private legacyBootEvent = false;
   private textLines = 0;
   private esphomeLines = 0;
 
@@ -35,6 +40,7 @@ export class SerialLogMonitor {
     if (!trimmed) return;
     if (trimmed.startsWith('{')) {
       this.jsonLines += 1;
+      this.observeBootEvent(trimmed);
       return;
     }
     this.textLines += 1;
@@ -48,6 +54,11 @@ export class SerialLogMonitor {
 
   get brownoutDetected(): boolean {
     return this.brownout;
+  }
+
+  /** El firmware actual incluye datos de versión y protección en cada evento de arranque. */
+  get legacyBootEventDetected(): boolean {
+    return this.legacyBootEvent;
   }
 
   /** La placa arrancó varias veces en pocos segundos: está reiniciándose en bucle. */
@@ -67,7 +78,22 @@ export class SerialLogMonitor {
     this.brownout = false;
     this.boots = [];
     this.jsonLines = 0;
+    this.legacyBootEvent = false;
     this.textLines = 0;
     this.esphomeLines = 0;
+  }
+
+  private observeBootEvent(line: string): void {
+    let message: unknown;
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    if (!isRecord(message) || message.event !== 'boot') return;
+    this.legacyBootEvent ||= typeof message.bootId !== 'string' ||
+      typeof message.fw !== 'string' ||
+      typeof message.protocol !== 'number' ||
+      typeof message.powerProtection !== 'boolean';
   }
 }
