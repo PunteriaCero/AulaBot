@@ -393,6 +393,15 @@ bool buildConfiguration(const JsonVariantConst& config, DeviceState& candidate, 
     next.chipFamily = candidate.chipFamily;
     next.boardProfileId = candidate.boardProfileId;
     next.boardProfileStored = candidate.boardProfileStored;
+    next.storageReady = candidate.storageReady;
+    next.resetReason = candidate.resetReason;
+    next.powerProtection = candidate.powerProtection;
+    next.bootId = candidate.bootId;
+    next.pairingCode = candidate.pairingCode;
+    next.sensorStreamEnabled = candidate.sensorStreamEnabled;
+    next.sensorStreamPeriodMs = candidate.sensorStreamPeriodMs;
+    next.nextSensorStreamMs = candidate.nextSensorStreamMs;
+    next.nextSensorSampleMs = candidate.nextSensorSampleMs;
     next.wifiEnabled = wifi["enabled"].as<bool>();
     next.wifiSsid = wifiSsid;
     next.wifiPassword = wifiPassword;

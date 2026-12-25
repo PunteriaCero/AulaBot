@@ -991,11 +991,45 @@ void test_normal_boot_does_not_enable_power_protection() {
     TEST_ASSERT_FALSE(parse(bootEventJson(st))["powerProtection"].as<bool>());
 }
 
+void test_configuration_load_preserves_runtime_boot_state() {
+    DeviceState st;
+    st.bootId = "0123456789abcdef0123456789abcdef";
+    st.resetReason = "brownout";
+    st.powerProtection = true;
+    st.storageReady = true;
+    st.pairingCode = "fedcba9876543210fedcba9876543210";
+    st.sensorStreamEnabled = true;
+    st.sensorStreamPeriodMs = 2000;
+    st.nextSensorStreamMs = 3000;
+    st.nextSensorSampleMs = 4000;
+
+    std::string errorCode;
+    TEST_ASSERT_TRUE(loadConfiguration(validConfig, st, errorCode));
+
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef", st.bootId.c_str());
+    TEST_ASSERT_EQUAL_STRING("brownout", st.resetReason.c_str());
+    TEST_ASSERT_TRUE(st.powerProtection);
+    TEST_ASSERT_TRUE(st.storageReady);
+    TEST_ASSERT_EQUAL_STRING("fedcba9876543210fedcba9876543210", st.pairingCode.c_str());
+    TEST_ASSERT_TRUE(st.sensorStreamEnabled);
+    TEST_ASSERT_EQUAL_UINT32(2000, st.sensorStreamPeriodMs);
+    TEST_ASSERT_EQUAL_UINT32(3000, st.nextSensorStreamMs);
+    TEST_ASSERT_EQUAL_UINT32(4000, st.nextSensorSampleMs);
+
+    applyBootPowerProtection(st);
+    TEST_ASSERT_TRUE(st.safeMode);
+    JsonDocument boot = parse(bootEventJson(st));
+    TEST_ASSERT_EQUAL_STRING("0123456789abcdef0123456789abcdef", boot["bootId"] | "");
+    TEST_ASSERT_EQUAL_STRING("brownout", boot["resetReason"] | "");
+    TEST_ASSERT_TRUE(boot["powerProtection"].as<bool>());
+}
+
 int main(int, char**) {
     UNITY_BEGIN();
     RUN_TEST(test_brownout_boot_keeps_circuit_paused_until_explicit_command);
     RUN_TEST(test_brownout_protection_ends_with_manual_actuator_command);
     RUN_TEST(test_normal_boot_does_not_enable_power_protection);
+    RUN_TEST(test_configuration_load_preserves_runtime_boot_state);
     RUN_TEST(test_boot_event_identifies_restart_and_protocol);
     RUN_TEST(test_control_busy_reports_remaining_lease);
     RUN_TEST(test_ping);
