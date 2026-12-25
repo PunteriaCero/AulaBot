@@ -4109,8 +4109,11 @@ async function handleAction(button: HTMLElement): Promise<void> {
         const bootHelp = /connect|timeout|sync/i.test(message)
           ? ' Mantené presionado BOOT, hacé clic en reintentar y soltá BOOT cuando comience la conexión.'
           : '';
+        const brownoutHelp = connectedTransport instanceof WebSerialTransport && connectedTransport.brownoutDetected
+          ? ' La placa informó un brownout antes del flasheo; desconectá servos y motores y asegurá una alimentación estable antes de reintentar.'
+          : '';
         if (!bootHelp) flashPort = undefined;
-        setFeedback(`${message}${bootHelp}`, 'error');
+        setFeedback(`${message}${bootHelp}${brownoutHelp}`, 'error');
         render();
       }
       if (compatible) {

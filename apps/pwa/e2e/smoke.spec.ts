@@ -1922,6 +1922,7 @@ test('permite reintentar el flasheo tras un fallo de conexión sin volver a eleg
         return new ReadableStream<Uint8Array>({
           start(controller) {
             inputController = controller;
+            controller.enqueue(new TextEncoder().encode('E BOD: Brownout detector was triggered\n'));
           },
         });
       },
@@ -1973,6 +1974,9 @@ test('permite reintentar el flasheo tras un fallo de conexión sin volver a eleg
   await expect(page.getByTestId('retry-flash-firmware')).toBeVisible();
   await expect(page.getByTestId('firmware-screen')).toContainText(
     'Failed to connect with the device Mantené presionado BOOT, hacé clic en reintentar y soltá BOOT cuando comience la conexión.',
+  );
+  await expect(page.getByTestId('firmware-screen')).toContainText(
+    'La placa informó un brownout antes del flasheo; desconectá servos y motores y asegurá una alimentación estable antes de reintentar.',
   );
 
   page.once('dialog', (dialog) => dialog.accept());
