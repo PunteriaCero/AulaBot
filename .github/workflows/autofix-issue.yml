@@ -1,0 +1,304 @@
+name: Autofix de issues reportados desde la PWA
+
+# Corrige automáticamente los issues que crea el botón «Reportar error» de la PWA
+# (título "Error en AulaBot"). Ver la sección «Autofix de issues» del README.
+on:
+  issues:
+    types: [opened]
+  workflow_dispatch:
+    inputs:
+      issue:
+        description: Número del issue a procesar
+        required: true
+
+permissions: {}
+
+# Un issue a la vez sobre main. GitHub cancela las ejecuciones pendientes que se acumulan,
+# por eso el job publish lanza al final el siguiente issue sin procesar.
+concurrency:
+  group: autofix-main
+  cancel-in-progress: false
+
+env:
+  TITLE_PREFIX: Error en AulaBot
+  DAILY_LIMIT: '5'
+  COPILOT_MODEL: gpt-6-luna
+
+jobs:
+  prepare:
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (startsWith(github.event.issue.title, 'Error en AulaBot') &&
+       !contains(github.event.issue.labels.*.name, 'autofix-done') &&
+       !contains(github.event.issue.labels.*.name, 'autofix-failed'))
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+      issues: write
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+      number: ${{ steps.check.outputs.number }}
+    steps:
+      - name: Validar issue y límite diario
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ inputs.issue || github.event.issue.number }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          echo "number=$NUMBER" >> "$GITHUB_OUTPUT"
+          gh issue view "$NUMBER" --json number,title,body,state,labels > issue.json
+          if ! jq -e --arg p "$TITLE_PREFIX" '
+              .state == "OPEN"
+              and (.title | startswith($p))
+              and ([.labels[].name] | index("autofix-done") | not)
+              and ([.labels[].name] | index("autofix-failed") | not)' issue.json > /dev/null; then
+            echo "El issue #$NUMBER no corresponde a un reporte pendiente de la PWA."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          since=$(date -u -d '24 hours ago' +%Y-%m-%dT%H:%M:%SZ)
+          used=$(gh api "repos/$GH_REPO/actions/workflows/autofix-issue.yml/runs?created=>=$since&per_page=100" \
+            --jq "[.workflow_runs[] | select(.id != $RUN_ID and .conclusion != \"skipped\" and .conclusion != \"cancelled\")] | length")
+          if [ "$used" -ge "$DAILY_LIMIT" ]; then
+            gh issue edit "$NUMBER" --add-label bug --add-label autofix-failed
+            gh issue comment "$NUMBER" --body "🤖 Se alcanzó el límite de $DAILY_LIMIT correcciones automáticas en 24 h. Un mantenedor revisará este reporte."
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # La URL de la PWA pide la etiqueta bug, pero GitHub la descarta para usuarios sin permisos.
+          gh issue edit "$NUMBER" --add-label bug
+          jq -r '"# " + .title + "\n\n" + (.body // "")' issue.json > issue.md
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+
+      - name: Guardar issue
+        if: steps.check.outputs.proceed == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: autofix-issue
+          path: issue.md
+          retention-days: 7
+
+  # Ejecuta el agente con solo permiso de lectura: no puede publicar nada por sí mismo.
+  fix:
+    needs: prepare
+    if: needs.prepare.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 12.29.0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: pnpm
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Cache PlatformIO
+        uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: platformio-${{ runner.os }}-${{ hashFiles('firmware/esp32-base/platformio.ini') }}
+
+      - name: Install PlatformIO
+        run: python -m pip install platformio
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Install Copilot CLI
+        run: npm install -g @github/copilot
+
+      - name: Descargar issue
+        uses: actions/download-artifact@v4
+        with:
+          name: autofix-issue
+          path: ${{ runner.temp }}/autofix
+
+      - name: Ejecutar agente
+        env:
+          COPILOT_GITHUB_TOKEN: ${{ secrets.COPILOT_GITHUB_TOKEN }}
+          ISSUE_FILE: ${{ runner.temp }}/autofix/issue.md
+          RESULT_FILE: ${{ runner.temp }}/autofix/result.md
+        run: |
+          set -euo pipefail
+          git rev-parse HEAD > "$RUNNER_TEMP/autofix/base-sha"
+          prompt="$(cat .github/autofix/prompt.md)
+
+          ISSUE_FILE=$ISSUE_FILE
+          RESULT_FILE=$RESULT_FILE"
+          copilot -p "$prompt" \
+            --model "$COPILOT_MODEL" \
+            --allow-all-tools \
+            --deny-tool='shell(git push)' \
+            --deny-tool='shell(git remote)' \
+            --deny-tool='shell(gh)' \
+            --deny-tool='shell(curl)' \
+            --deny-tool='shell(wget)' \
+            --no-ask-user
+
+      - name: Leer resultado
+        id: result
+        env:
+          RESULT_FILE: ${{ runner.temp }}/autofix/result.md
+        run: |
+          status=$(head -n 1 "$RESULT_FILE" 2>/dev/null | tr -d '[:space:]' || true)
+          echo "status=${status:-NO_FIX}" >> "$GITHUB_OUTPUT"
+
+      - name: Typecheck
+        if: steps.result.outputs.status == 'FIXED'
+        run: pnpm typecheck
+
+      - name: Lint
+        if: steps.result.outputs.status == 'FIXED'
+        run: pnpm lint
+
+      - name: Test PWA and schema
+        if: steps.result.outputs.status == 'FIXED'
+        run: pnpm test:unit
+
+      - name: Test firmware core natively
+        if: steps.result.outputs.status == 'FIXED'
+        run: pnpm test:fw:native
+
+      - name: Generar parche
+        if: steps.result.outputs.status == 'FIXED'
+        run: |
+          set -euo pipefail
+          git add -A
+          git diff --cached --binary --no-renames "$(cat "$RUNNER_TEMP/autofix/base-sha")" > "$RUNNER_TEMP/autofix/fix.patch"
+
+      - name: Guardar resultado
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: autofix-result
+          path: |
+            ${{ runner.temp }}/autofix/result.md
+            ${{ runner.temp }}/autofix/fix.patch
+          if-no-files-found: ignore
+          retention-days: 7
+
+  # Runner limpio: aplica el parche como datos, sin ejecutar código generado por el agente.
+  publish:
+    needs: [prepare, fix]
+    if: always() && needs.prepare.outputs.proceed == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+      contents: write
+      issues: write
+    steps:
+      - name: Checkout main
+        uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Descargar resultado
+        if: needs.fix.result == 'success'
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: autofix-result
+          path: ${{ runner.temp }}/autofix
+
+      - name: Aplicar, validar rutas y publicar
+        id: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.prepare.outputs.number }}
+          FIX_RESULT: ${{ needs.fix.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/autofix"
+          mkdir -p "$dir"
+          comment="$dir/comment.md"
+
+          fail() {
+            {
+              echo "🤖 No se pudo corregir automáticamente: $1"
+              if [ -s "$dir/result.md" ]; then echo; tail -n +3 "$dir/result.md" | head -c 3000 || true; fi
+              echo
+              echo "Detalle: $RUN_URL"
+            } > "$comment"
+            gh issue edit "$NUMBER" --add-label autofix-failed
+            gh issue comment "$NUMBER" --body-file "$comment"
+            exit 0
+          }
+
+          [ "$FIX_RESULT" = "success" ] || fail "el agente o las validaciones fallaron."
+          [ "$(head -n 1 "$dir/result.md" 2>/dev/null | tr -d '[:space:]')" = "FIXED" ] || fail "el agente no logró reproducir o corregir el error."
+          [ -s "$dir/fix.patch" ] || fail "el agente no generó cambios."
+
+          git config user.name "github-actions[bot]"
+          git config user.email "41898341+github-actions[bot]@users.noreply.github.com"
+          git apply --index --3way "$dir/fix.patch" || fail "el parche no aplica sobre main."
+
+          allowed='^(apps/pwa/(src|e2e)/|packages/[^/]+/(src|contract)/|firmware/esp32-base/(src|lib|test)/|docs/)'
+          blocked=$(git diff --cached --name-only --no-renames | grep -Ev "$allowed" || true)
+          [ -z "$blocked" ] || fail "el cambio toca rutas no permitidas: $(echo "$blocked" | tr '\n' ' ')"
+
+          title=$(gh issue view "$NUMBER" --json title --jq .title | tr -d '\r\n' | cut -c1-72)
+          {
+            echo "fix: $title (closes #$NUMBER)"
+            echo
+            tail -n +3 "$dir/result.md" | head -c 2000 || true
+            echo
+            echo
+            echo "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+          } > "$dir/message.txt"
+          git commit -F "$dir/message.txt"
+
+          for attempt in 1 2 3; do
+            git pull --rebase origin main || fail "conflicto al integrar con main."
+            if git push origin HEAD:main; then break; fi
+            [ "$attempt" -lt 3 ] || fail "no se pudo hacer push a main."
+          done
+          sha=$(git rev-parse HEAD)
+
+          # Los push hechos con GITHUB_TOKEN no disparan otros workflows.
+          gh workflow run deploy-pages.yml --ref main
+
+          {
+            echo "🤖 Corregido automáticamente en $sha."
+            echo
+            tail -n +3 "$dir/result.md" | head -c 3000 || true
+          } > "$comment"
+          gh issue edit "$NUMBER" --add-label autofix-done
+          gh issue comment "$NUMBER" --body-file "$comment"
+          gh issue close "$NUMBER" --reason completed || true
+
+      - name: Lanzar el siguiente issue pendiente
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          NUMBER: ${{ needs.prepare.outputs.number }}
+        run: |
+          next=$(gh issue list --state open --limit 100 \
+            --search "\"$TITLE_PREFIX\" in:title -label:autofix-done -label:autofix-failed" \
+            --json number,title,createdAt \
+            --jq "[.[] | select(.number != $NUMBER and (.title | startswith(\"$TITLE_PREFIX\")))] | sort_by(.createdAt) | .[0].number // empty")
+          if [ -n "$next" ]; then gh workflow run autofix-issue.yml --ref main -f issue="$next"; fi

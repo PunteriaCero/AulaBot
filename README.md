@@ -111,4 +111,18 @@ Microsoft Clarity es una analítica opcional y separada de Application Insights.
 
 El ID se incluye en el JavaScript público y no es un secreto. Sin esta variable, Clarity no se carga. La PWA se dirige a alumnos de 8–14 años y la [guía de Microsoft](https://learn.microsoft.com/clarity/setup-and-installation/clarity-api) desaconseja usar Clarity en aplicaciones dirigidas a menores de 18; por decisión del proyecto, la integración solo se habilita tras una confirmación explícita de una persona adulta responsable. La app no verifica su edad ni identidad.
 
+## Autofix de issues
+
+El workflow [`autofix-issue.yml`](.github/workflows/autofix-issue.yml) intenta corregir automáticamente cada issue abierto con el botón «Reportar error» de la PWA (título `Error en AulaBot…`) y publica la corrección directamente en `main`:
+
+1. **prepare**: verifica el título, agrega la etiqueta `bug` y aplica un límite de 5 ejecuciones cada 24 h.
+2. **fix**: ejecuta Copilot CLI con el modelo `gpt-6-luna` y las reglas de [`.github/autofix/prompt.md`](.github/autofix/prompt.md), con permisos de solo lectura y sin credenciales de git. Exige un test que reproduzca el error y luego corre `typecheck`, `lint`, `test:unit` y `test:fw:native`.
+3. **publish**: en un runner limpio aplica el parche, rechaza cambios fuera de `apps/pwa/{src,e2e}`, `packages/*/{src,contract}`, `firmware/esp32-base/{src,lib,test}` y `docs/`, hace commit y push a `main`, lanza `deploy-pages.yml`, comenta y cierra el issue con `autofix-done`. Si algo falla, comenta el motivo y deja el issue abierto con `autofix-failed`.
+
+Se procesa un issue a la vez; al terminar, el workflow lanza el siguiente pendiente. Para reintentar un issue, quita su etiqueta `autofix-failed` y ejecuta el workflow a mano (**Actions → Autofix… → Run workflow**) con su número.
+
+Requiere el secret de repositorio `COPILOT_GITHUB_TOKEN`: un PAT *fine-grained* con el permiso **Copilot Requests** de una cuenta con Copilot. Se configura con `gh secret set COPILOT_GITHUB_TOKEN -R PunteriaCero/AulaBot`.
+
+> ⚠️ El repositorio es público: cualquiera puede abrir un issue con ese título y el agente lee su contenido. Las defensas (permisos separados por job, rutas permitidas, tests obligatorios y límite diario) reducen el riesgo, pero los cambios llegan a producción sin revisión humana.
+
 > Si PowerShell no encuentra `pio`/`python` tras instalarlos, reabrir la terminal.
